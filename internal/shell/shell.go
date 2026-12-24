@@ -38,6 +38,8 @@ type Command struct {
 	Script  string   // the argument that Parse read as a script, as in sh -c SCRIPT
 	Words   []string // every word as written, wrappers and assignments included
 	Files   []string // redirection targets
+	Starts  []string // for a command of find -exec: the folders find starts in,
+	Name    string   // and its -name, or *
 	Texts   []string // here-documents and here-strings it reads, or that a substitution in its words reads
 	Vars    []Var    // assignments this command makes
 	Unset   []string // variables that env -u takes from it
@@ -50,7 +52,6 @@ type Command struct {
 // Script is everything Parse found.
 type Script struct {
 	Commands []Command
-	Heredocs []string            // the text of each here-document
 	Bound    map[string][]string // values the script gives each variable
 }
 
@@ -138,6 +139,7 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 	c := Command{
 		Unset: slices.Clone(outer.Unset), Cleared: outer.Cleared,
 		Dirs: slices.Clone(outer.Dirs), Root: slices.Clone(outer.Root),
+		Starts: outer.Starts, Name: outer.Name,
 	}
 	syntax.Walk(stmt, func(node syntax.Node) bool {
 		if r, ok := node.(*syntax.Redirect); ok && r.Hdoc != nil {
@@ -151,7 +153,6 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 	for _, r := range stmt.Redirs {
 		switch {
 		case r.Hdoc != nil:
-			s.Heredocs = append(s.Heredocs, text(r.Hdoc))
 			input = append(input, heredoc(r))
 		case r.Op == syntax.WordHdoc:
 			input = append(input, text(r.Word))
@@ -458,7 +459,14 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		i = wrap.skip(c, args, start)
 		has := func(letters string) bool {
 			return slices.ContainsFunc(args[start:i], func(a word) bool {
-				return len(a.text) > 1 && a.text[0] == '-' && a.text[1] != '-' && strings.ContainsAny(a.text, letters)
+				if len(a.text) < 2 || a.text[0] != '-' || a.text[1] == '-' {
+					return false
+				}
+				flags := a.text
+				if at := strings.IndexAny(flags, wrap.short); at >= 0 {
+					flags = flags[:at] // the rest is that option's value
+				}
+				return strings.ContainsAny(flags, letters)
 			})
 		}
 		switch {
@@ -488,21 +496,24 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		}
 		s.parse(strings.Join(rest, " "), *c, depth+1)
 	case c.Program == "find":
-		for _, command := range findCommands(c.Args) {
-			s.parse(command, *c, depth+1)
+		inner := *c
+		var commands []string
+		commands, inner.Starts, inner.Name = findCommands(c.Args)
+		for _, command := range commands {
+			s.parse(command, inner, depth+1)
 		}
 	}
 }
 
-// findCommands gives the commands that find runs with -exec and its kind. {} becomes a
-// pattern for the files that find can pass: each start folder with the -name, if any.
-func findCommands(args []string) (out []string) {
-	starts, name := []string{}, "*"
-	for i, a := range args {
+// findCommands gives the commands that find runs with -exec and its kind, the folders it
+// starts in, and its -name.
+func findCommands(args []string) (out, starts []string, name string) {
+	name = "*"
+	for _, a := range args {
 		if strings.HasPrefix(a, "-") || a == "(" || a == "!" {
 			break
 		}
-		starts = append(starts, args[i])
+		starts = append(starts, a)
 	}
 	if len(starts) == 0 {
 		starts = []string{"."}
@@ -516,17 +527,11 @@ func findCommands(args []string) (out []string) {
 		}
 		var command []word
 		for i++; i < len(args) && args[i] != ";" && (args[i] != "+" || args[i-1] != "{}"); i++ {
-			if args[i] != "{}" {
-				command = append(command, word{text: args[i]})
-				continue
-			}
-			for _, start := range starts {
-				command = append(command, word{text: strings.TrimSuffix(start, "/") + "/" + name})
-			}
+			command = append(command, word{text: args[i]})
 		}
 		out = append(out, join(command))
 	}
-	return out
+	return out, starts, name
 }
 
 // programName is the base name of a program. Under WSL, git.exe is Windows' git.

@@ -31,7 +31,7 @@ get past it can. If a hook itself fails, the call goes through.
 ```toml
 [guard]
 force-push = true      # block pushes that replace commits on the server
-private-keys = true    # block opening or copying private keys in ~/.ssh
+private-keys = true    # block programs that show or copy a private key in ~/.ssh
 paths = []             # more files and folders that agents may not open
 root = "allow"         # sudo and its kind: "allow", "pkexec" (asks you in a dialog) or "block"
 signing = false        # block commands that change how commits are signed

@@ -17,25 +17,25 @@ var stockWords = regexp.MustCompile(`(?i)\b(delv(?:e|ing)|tapestry|testament to|
 	`it's worth noting|in today's fast-paced)(?:s|d|ed|ing|ly)?\b`)
 
 // checkText lints commit messages, and pull request and issue text, for em dashes and
-// stock words.
-func checkText(script *shell.Script, s *space) string {
+// stock words. after gives the space that the commands before a command leave.
+func checkText(script *shell.Script, after func([]shell.Command) *space) string {
 	var texts []string
-	for _, c := range script.Commands {
+	for i, c := range script.Commands {
 		messages, files := messageParts(c)
 		texts = append(texts, messages...)
-		input := c.Texts
-		if len(input) == 0 { // from a pipe or a variable: any here-document can be the one
-			input = script.Heredocs
-		}
 		if slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, shell.Hidden) }) {
-			texts = append(texts, input...)
+			texts = append(texts, inputTexts(script, c)...)
 		}
 		for _, name := range files {
 			if name == "-" || name == "/dev/stdin" {
-				texts = append(texts, input...)
+				texts = append(texts, inputTexts(script, c)...)
 				continue
 			}
-			for _, path := range slices.Backward(s.at(c).in(c).paths(name)) { // the last cd first
+			if w := slices.IndexFunc(script.Commands[:i], func(w shell.Command) bool { return slices.Contains(w.Files, name) }); w >= 0 {
+				texts = append(texts, script.Commands[w].Texts...) // this script writes the file first
+				continue
+			}
+			for _, path := range slices.Backward(after(script.Commands[:i]).at(c).in(c).paths(name)) { // the last cd first
 				if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > maxText {
 					continue
 				}
@@ -61,6 +61,20 @@ func checkText(script *shell.Script, s *space) string {
 	}
 	return "Blocked: the message has " + strings.Join(found, ", ") +
 		". Write it in plain words, with a period, comma or colon for a dash, and try again."
+}
+
+// inputTexts gives the here-documents that a command can read: its own, or else, through a
+// pipe or a variable, those that no other command writes to a file.
+func inputTexts(script *shell.Script, c shell.Command) (out []string) {
+	if len(c.Texts) > 0 {
+		return c.Texts
+	}
+	for _, other := range script.Commands {
+		if len(other.Files) == 0 {
+			out = append(out, other.Texts...)
+		}
+	}
+	return out
 }
 
 // messageParts gives the message texts and message files of a git commit, or of a gh

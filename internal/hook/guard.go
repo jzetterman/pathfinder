@@ -28,7 +28,7 @@ func (g *guard) check(e Event, project string) string {
 	}
 	s := &space{home: g.home, pool: []string{e.workdir()}}
 	for _, p := range e.paths() {
-		if why := g.word(p, "", "", s); why != "" {
+		if why := g.word(p, s); why != "" {
 			return why
 		}
 	}
@@ -58,7 +58,9 @@ func (g *guard) command(command, cwd, workdir, project string) string {
 		}
 	}
 	if g.cfg.CommitText {
-		if why := checkText(script, s); why != "" {
+		if why := checkText(script, func(before []shell.Command) *space {
+			return newSpace(&shell.Script{Commands: before, Bound: script.Bound}, g.home, workdir, project)
+		}); why != "" {
 			return why
 		}
 	}
@@ -209,8 +211,8 @@ var (
 	signerKeys    = regexp.MustCompile(`(?i)^(user\.signingkey|gpg\.(format|program)|gpg\.\w+\.program|(commit|tag)\.gpgsign)$`)
 	signerSection = regexp.MustCompile(`(?i)^(user|gpg(\..+)?|commit|tag)$`)
 	signerFlag    = regexp.MustCompile(`^(--no-gpg-sign|-S.+|--gpg-sign=.+|--local-user=.+)$`)
-	signerTag     = regexp.MustCompile(`^-[A-Za-z]*u`)              // git tag -u KEY
-	messageFlag   = regexp.MustCompile(`^(-[A-Za-z]*m|--message)$`) // the next word is text
+	signerTag     = regexp.MustCompile(`^-[^-mF]*u`)                   // git tag -u KEY
+	messageFlag   = regexp.MustCompile(`^(-[^-mCFSctu]*m|--message)$`) // the next word is text
 	configWrites  = []string{"--add", "--remove-section", "--rename-section", "--replace-all", "--unset", "--unset-all"}
 	configReads   = []string{"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
 	tagReads      = []string{"--contains", "--delete", "--list", "--merged", "--no-contains", "--no-merged", "--points-at", "--verify", "-d", "-l", "-n", "-v"}
@@ -317,11 +319,12 @@ func changesSigner(args []string) bool {
 	command, rest := args[i], beforeDashes(args[i+1:])
 	if slices.Contains(signingCommands, command) {
 		for i, a := range rest {
-			if signerFlag.MatchString(a) && (i == 0 || !messageFlag.MatchString(rest[i-1])) {
+			message := i > 0 && messageFlag.MatchString(rest[i-1])
+			if !message && (signerFlag.MatchString(a) || command == "tag" && signerTag.MatchString(a)) {
 				return true
 			}
 		}
-		return command == "tag" && slices.ContainsFunc(rest, signerTag.MatchString)
+		return false
 	}
 	if command != "config" || len(rest) == 0 {
 		return false

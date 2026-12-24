@@ -36,9 +36,11 @@ func (h *Hook) postMerge(e Event) Result {
 	if help {
 		return Result{}
 	}
-	if repo == "" {
-		repo = os.Getenv("GH_REPO")
-		for _, v := range script.Commands[at].Vars {
+	if merge := script.Commands[at]; repo == "" {
+		if !merge.Cleared && !slices.Contains(merge.Unset, "GH_REPO") {
+			repo = os.Getenv("GH_REPO")
+		}
+		for _, v := range merge.Vars {
 			if v.Name == "GH_REPO" {
 				repo = v.Value
 			}
@@ -152,6 +154,28 @@ func pullState(root, selector string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// usesFilter reports whether a file in one of the commits can go through a Git filter:
+// one that .gitattributes, the clone's own attributes or the user's attributes name.
+func usesFilter(root string, commits ...string) bool {
+	args := append([]string{"grep", "-qE", `(^|[[:space:]])filter=`}, commits...)
+	if _, err := git(root, append(args, "--", ":(glob)**/.gitattributes")...); err == nil {
+		return true
+	}
+	own, _ := gitLine(root, "rev-parse", "--git-path", "info/attributes")
+	users, err := gitLine(root, "config", "--type=path", "--get", "core.attributesFile")
+	if err != nil {
+		config := os.Getenv("XDG_CONFIG_HOME")
+		if config == "" {
+			config = os.Getenv("HOME") + "/.config"
+		}
+		users = config + "/git/attributes"
+	}
+	return slices.ContainsFunc([]string{own, users}, func(path string) bool {
+		data, err := os.ReadFile(abs(path, root))
+		return err == nil && strings.Contains(string(data), "filter=")
+	})
+}
+
 // syncMain fast-forwards the local default branch to origin's and says what it did. A
 // checkout of that branch with uncommitted or untracked files is left alone. With
 // write false it changes nothing, and only reports a branch that already matches.
@@ -202,7 +226,7 @@ func syncMain(root string, write bool) (string, error) {
 	} else {
 		// A filter such as Git LFS's may need a sign-in, and one that fails leaves the
 		// files half updated.
-		if _, err := git(root, "grep", "-qE", `(^|[[:space:]])filter=`, local, remote, "--", ":(glob)**/.gitattributes"); err == nil {
+		if usesFilter(root, local, remote) {
 			return "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git filter, such " +
 				"as Git LFS, so it was not synced. If that checkout is yours, run git pull --ff-only there.", nil
 		}

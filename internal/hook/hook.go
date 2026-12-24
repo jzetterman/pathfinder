@@ -165,6 +165,9 @@ func (e Event) workdir() string {
 // and Delete. Codex moves with `*** Move to: B`, Hermes with `*** Move File: A -> B`.
 var patchHeader = regexp.MustCompile(`^\*\*\*\s*(?:(?:Add|Update|Delete)\s+File:\s*(.+)|Move\s+to:\s*(.+)|Move\s+File:\s*(.+?)\s*->\s*(.+))`)
 
+// patchCommand is a patch in place of a command, or one that Codex's apply_patch gets.
+var patchCommand = regexp.MustCompile(`^\s*\*\*\* Begin Patch|\bapply_patch\b`)
+
 // paths gives the files that a file tool or a patch names.
 func (e Event) paths() (out []string) {
 	add := func(p string) {
@@ -182,7 +185,7 @@ func (e Event) paths() (out []string) {
 		add(p)
 	}
 	patch, _ := e.Input["patch"].(string)
-	if command, _ := e.Input["command"].(string); strings.Contains(command, "*** Begin Patch") {
+	if command, _ := e.Input["command"].(string); patchCommand.MatchString(command) {
 		patch += "\n" + command
 	}
 	for line := range strings.SplitSeq(patch, "\n") { // one at a time, as the parsers do
