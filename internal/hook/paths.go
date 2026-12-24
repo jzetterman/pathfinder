@@ -206,7 +206,7 @@ var (
 	// showers print, edit, pack or send the files they are given.
 	showers = []string{"7z", "awk", "base64", "bat", "bzip2", "cat", "cmp", "code", "comm", "curl", "cut", "dd", "diff",
 		"emacs", "gawk", "gbase64", "gsed", "gzip", "head", "hexdump", "jq", "less", "more", "nano", "nl", "nvim", "od",
-		"paste", "sed", "sort", "split", "strings", "sudoedit", "tac", "tail", "vi", "vim", "wget", "xxd", "xz", "yq",
+		"paste", "sed", "sort", "split", "strings", "sudoedit", "tac", "tail", "vi", "vim", "wget", "xclip", "xxd", "xz", "yq",
 		"zip", "zstd"}
 	// copiers copy every operand to the last one.
 	copiers = []string{"cp", "install", "mv", "rsync", "scp"}
@@ -330,6 +330,18 @@ func sendsFiles(c shell.Command) bool {
 		c.Program == "git" && slices.Contains(c.Args, "--no-index")
 }
 
+// withoutText gives the arguments, without the text that gh gist and gh release take.
+func withoutText(c shell.Command) (args []string) {
+	text := []string{"--desc", "--notes", "--title", "-d", "-n", "-t"}
+	for i, a := range c.Args {
+		name, _, _ := strings.Cut(a, "=")
+		if c.Program != "gh" || !slices.Contains(text, name) && (i == 0 || !slices.Contains(text, c.Args[i-1])) {
+			args = append(args, a)
+		}
+	}
+	return args
+}
+
 // namedFiles gives every path in a command's arguments, except in those that are text.
 func namedFiles(c shell.Command) []named {
 	switch {
@@ -338,7 +350,7 @@ func namedFiles(c shell.Command) []named {
 	case slices.Contains(searchers, c.Program):
 		return allCandidates(searchedFiles(c.Program, c.Args))
 	}
-	return allCandidates(slices.DeleteFunc(slices.Clone(c.Args), func(a string) bool {
+	return allCandidates(slices.DeleteFunc(withoutText(c), func(a string) bool {
 		return c.Script != "" && a == c.Script || isRemote(c, a)
 	}))
 }
@@ -357,7 +369,7 @@ func shownFiles(c shell.Command, s *space) (files []named, folder bool) {
 	case c.Program == "tar":
 		return allCandidates(packed(c.Args, s)), true
 	case sendsFiles(c):
-		return allCandidates(c.Args), false
+		return allCandidates(withoutText(c)), false
 	case coders.MatchString(c.Program):
 		for i, a := range c.Args {
 			if i > 0 && slices.Contains([]string{"-c", "-e", "-p", "-r", "--eval", "--print"}, c.Args[i-1]) {
@@ -387,7 +399,7 @@ func copied(c shell.Command) (args []string) {
 		}
 	}
 	for i, a := range c.Args {
-		if c.Program != "scp" && c.Program != "rsync" && (a == "-t" || a == "--target-directory") {
+		if c.Program != "scp" && c.Program != "rsync" && (targetFlag.MatchString(a) || a == "--target-directory") {
 			target = i + 1
 			break
 		}
@@ -407,6 +419,8 @@ func copied(c shell.Command) (args []string) {
 	}
 	return args
 }
+
+var targetFlag = regexp.MustCompile(`^-[A-Za-z]*t$`) // -t, -vt
 
 // packed gives the files that tar puts in an archive, or none when it reads one. Each -C
 // moves s, as it moves tar.
@@ -484,7 +498,7 @@ func searchedFiles(program string, args []string) (files []string) {
 			i = len(args)
 		case strings.HasPrefix(a, "--"):
 			name, value, inline := strings.Cut(a[2:], "=")
-			if !inline && slices.Contains(searchValues, name) {
+			if !inline && slices.Contains(searchValues, name) && (program == "rg" || !strings.HasPrefix(name, "color")) {
 				value = next()
 			}
 			if name == "file" || name == "ignore-file" || name == "exclude-from" {

@@ -16,7 +16,7 @@ var (
 	// secretPrefixes are dropped from every program a hook starts: credentials, the
 	// harnesses' own settings, and Git settings that point at another repo or signer.
 	secretPrefixes = []string{"OP_", "ANTHROPIC_", "OPENAI_", "XAI_", "GROK_", "CLAUDE_", "CODEX_", "CURSOR_", "GIT_"}
-	secretName     = regexp.MustCompile(`(?i)TOKEN|SECRET|PASS|API_?KEY|PRIVATE_?KEY|CREDENTIAL|(?:^|_)(?:AUTH|KEY|PAT)(?:_|$)`)
+	secretName     = regexp.MustCompile(`(?i)TOKEN|SECRET|PASS|API_?KEY|(?:^|_)PRIVATE|CREDENTIAL|_PWD(?:_|$)|(?:^|_)(?:AUTH|KEYS?|PAT)(?:_|$)`)
 )
 
 // cleanEnv is the environment for git and gh. It keeps SSH_AUTH_SOCK and the forge

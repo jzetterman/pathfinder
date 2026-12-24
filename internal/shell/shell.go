@@ -509,6 +509,9 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 // starts in, and its -name.
 func findCommands(args []string) (out, starts []string, name string) {
 	name = "*"
+	for len(args) > 0 && slices.Contains([]string{"-H", "-L", "-P"}, args[0]) {
+		args = args[1:]
+	}
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") || a == "(" || a == "!" {
 			break
@@ -518,8 +521,12 @@ func findCommands(args []string) (out, starts []string, name string) {
 	if len(starts) == 0 {
 		starts = []string{"."}
 	}
-	if i := slices.IndexFunc(args, func(a string) bool { return a == "-name" || a == "-iname" }); i >= 0 && i+1 < len(args) {
-		name = args[i+1]
+	for i, a := range args {
+		negated := i > 0 && (args[i-1] == "!" || args[i-1] == "-not")
+		if (a == "-name" || a == "-iname") && !negated && i+1 < len(args) {
+			name = args[i+1]
+			break
+		}
 	}
 	for i := 0; i < len(args); i++ {
 		if !slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, args[i]) {

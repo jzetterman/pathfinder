@@ -23,8 +23,11 @@ func checkText(script *shell.Script, after func([]shell.Command) *space) string 
 	for i, c := range script.Commands {
 		messages, files := messageParts(c)
 		texts = append(texts, messages...)
-		if slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, shell.Hidden) }) {
+		if slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, "$") }) {
 			texts = append(texts, inputTexts(script, c)...)
+			for _, m := range messages {
+				texts = append(texts, after(script.Commands[:i]).expand(m)...)
+			}
 		}
 		for _, name := range files {
 			if name == "-" || name == "/dev/stdin" {
@@ -64,13 +67,13 @@ func checkText(script *shell.Script, after func([]shell.Command) *space) string 
 }
 
 // inputTexts gives the here-documents that a command can read: its own, or else, through a
-// pipe or a variable, those that no other command writes to a file.
+// pipe or a variable, those that cat, read or an assignment takes and writes to no file.
 func inputTexts(script *shell.Script, c shell.Command) (out []string) {
 	if len(c.Texts) > 0 {
 		return c.Texts
 	}
 	for _, other := range script.Commands {
-		if len(other.Files) == 0 {
+		if len(other.Files) == 0 && slices.Contains([]string{"", "cat", "read"}, other.Program) {
 			out = append(out, other.Texts...)
 		}
 	}

@@ -14,7 +14,7 @@ A harness calls `pf hook NAME` and sends the event as JSON on standard input.
 | `guard` | Before a tool call | Blocks a call that breaks a rule below |
 | `post-edit` | After an edit | Runs the repo's `bin/check-file` on the changed files |
 | `turn-start` | When you send a prompt | Records the state of the files |
-| `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed. A failure sends the agent back, twice at most |
+| `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed in the checkout where the turn started. A failure sends the agent back, twice at most |
 | `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
 
 A repo without `bin/check` or `bin/check-file` gets no checks. The checks run without
