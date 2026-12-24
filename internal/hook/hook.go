@@ -1,0 +1,191 @@
+// Package hook runs the hooks that the harnesses call as `pf hook NAME`.
+//
+// The guard prevents accidents. It is not a security boundary.
+package hook
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/jzetterman/pathfinder/internal/config"
+)
+
+const (
+	exitFailed = 1 // the hook itself failed; every harness goes on
+	exitBlock  = 2 // block the call, or send the text back to the agent
+)
+
+// Result is what the process prints and exits with.
+type Result struct {
+	Exit           int
+	Stdout, Stderr string
+}
+
+// Hook is one call from a harness.
+type Hook struct {
+	cfg   config.Config
+	home  string
+	agent string // from --agent; "" when the harness did not say
+}
+
+// names are the hooks. A name is permanent, because a session that is open keeps calling
+// the names it started with: add names, and never rename or remove one.
+var names = map[string]func(*Hook, Event) Result{
+	"guard":      (*Hook).guard,
+	"post-edit":  (*Hook).postEdit,
+	"post-merge": (*Hook).postMerge,
+	"stop":       (*Hook).stop,
+	"turn-start": (*Hook).turnStart,
+}
+
+// Run runs the hook called name on the event in stdin. An unknown name allows the call:
+// a newer or older pf may have written it into the harness's settings.
+//
+// Run turns a panic into exit 1. Go would exit 2, which Claude Code reads as "deny".
+func Run(name string, args []string, stdin io.Reader) (result Result) {
+	defer func() {
+		if p := recover(); p != nil {
+			result = failed(fmt.Errorf("internal error: %v", p))
+		}
+	}()
+	run, ok := names[name]
+	if !ok {
+		return Result{}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return failed(err)
+	}
+	event, err := readEvent(stdin)
+	if err != nil {
+		return failed(err)
+	}
+	cfg, broken := config.Load(home)
+	h := &Hook{cfg: cfg, home: home}
+	for i, a := range args {
+		if a == "--agent" && i+1 < len(args) {
+			h.agent = args[i+1]
+		}
+	}
+	result = run(h, event)
+	if broken != nil && result.Exit == 0 {
+		// The defaults apply. Exit 1 shows the reason to the user and blocks nothing.
+		result = failed(fmt.Errorf("%w. The default rules apply until you fix it", broken))
+	}
+	return result
+}
+
+func failed(err error) Result {
+	if err == nil {
+		return Result{}
+	}
+	return Result{Exit: exitFailed, Stderr: "pathfinder: " + clip(err.Error(), 500)}
+}
+
+func encode(value any) string {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(value) // only maps of strings come here
+	return b.String()
+}
+
+func (h *Hook) guard(e Event) Result {
+	project := ""
+	if h.agent == "" || h.agent == "claude" { // another harness can inherit the variable
+		project = os.Getenv("CLAUDE_PROJECT_DIR")
+	}
+	g := &guard{cfg: h.cfg.Guard, home: h.home}
+	why := g.check(e, project)
+	if why == "" {
+		return Result{}
+	}
+	return Result{Exit: exitBlock, Stderr: why, Stdout: encode(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}})}
+}
+
+// Event is the part of a harness's JSON that the hooks use.
+type Event struct {
+	Cwd     string
+	Session string
+	Prompt  string
+	Input   map[string]any
+}
+
+func readEvent(r io.Reader) (Event, error) {
+	var raw struct {
+		Cwd     string `json:"cwd"`
+		Session string `json:"session_id"`
+		Prompt  any    `json:"prompt"`
+		Input   any    `json:"tool_input"`
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return Event{}, err
+	}
+	if len(bytes.TrimSpace(data)) > 0 {
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return Event{}, fmt.Errorf("cannot read the event: %w", err)
+		}
+	}
+	e := Event{Cwd: raw.Cwd, Session: raw.Session}
+	e.Prompt, _ = raw.Prompt.(string)
+	e.Input, _ = raw.Input.(map[string]any)
+	if e.Cwd == "" {
+		e.Cwd, err = os.Getwd()
+	}
+	return e, err
+}
+
+// command is the shell command of the tool call. A patch in the same field is not one.
+func (e Event) command() (string, bool) {
+	command, ok := e.Input["command"].(string)
+	return command, ok && !strings.Contains(command, "*** Begin Patch")
+}
+
+// workdir is where the command starts. Codex names it apart from the session's cwd.
+func (e Event) workdir() string {
+	if dir, _ := e.Input["workdir"].(string); dir != "" {
+		return abs(dir, e.Cwd)
+	}
+	return e.Cwd
+}
+
+// patchHeader matches the file headers of a patch. Codex and Hermes share Add, Update
+// and Delete. Codex moves with `*** Move to: B`, Hermes with `*** Move File: A -> B`.
+var patchHeader = regexp.MustCompile(`^\*\*\*\s*(?:(?:Add|Update|Delete)\s+File:\s*(.+)|Move\s+to:\s*(.+)|Move\s+File:\s*(.+?)\s*->\s*(.+))`)
+
+// paths gives the files that a file tool or a patch names.
+func (e Event) paths() (out []string) {
+	add := func(p string) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	for _, key := range []string{"file_path", "path", "notebook_path", "target_file", "target_notebook"} {
+		p, _ := e.Input[key].(string)
+		add(p)
+	}
+	list, _ := e.Input["paths"].([]any)
+	for _, item := range list {
+		p, _ := item.(string)
+		add(p)
+	}
+	patch, _ := e.Input["patch"].(string)
+	if command, _ := e.Input["command"].(string); strings.Contains(command, "*** Begin Patch") {
+		patch += "\n" + command
+	}
+	for line := range strings.SplitSeq(patch, "\n") { // one at a time, as the parsers do
+		if m := patchHeader.FindStringSubmatch(line); m != nil {
+			for _, p := range m[1:] {
+				add(p)
+			}
+		}
+	}
+	return out
+}

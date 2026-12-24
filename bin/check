@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Fast check for this repo. Exit 0 means pass. The parts run side by side.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+if ! command -v go >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
+  exec mise exec -- "$0" "$@" # mise.toml has the Go version
+fi
+command -v go >/dev/null 2>&1 || { echo 'bin/check needs Go; mise.toml has the version.' >&2; exit 1; }
+
+format() { local out; out="$(gofmt -l cmd internal)" && [ -z "$out" ] || { echo "run gofmt -w on: $out"; return 1; }; }
+tests()  { go vet ./... && go test ./...; }
+build()  { GOOS="$1" GOARCH="$2" go build -o /dev/null ./cmd/pf; }
+tidy()   { go mod tidy -diff; }
+
+# A maintainer can keep a list of words that must stay out of this public repo:
+#   git config --local check.privateWords 'word|another word'
+words() {
+  local pattern
+  pattern="$(git config --local check.privateWords)" || return 0
+  ! git grep -nIiwE --untracked -e "$pattern" -- . ':(exclude)LICENSE'
+}
+
+logs="$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")" || exit 1
+trap 'rm -rf "$logs"' EXIT
+names=()
+part() {
+  local name="$1"
+  shift
+  names+=("$name")
+  ( "$@" > "$logs/$name" 2>&1 || touch "$logs/$name.failed" ) &
+}
+part format format
+part tests tests
+part tidy tidy
+part words words
+part mac-arm build darwin arm64
+part mac-intel build darwin amd64
+part linux-arm build linux arm64
+wait
+
+status=0
+for name in "${names[@]}"; do
+  if [ -e "$logs/$name.failed" ]; then
+    printf 'FAILED: %s\n' "$name"
+    tail -n 60 "$logs/$name"
+    status=1
+  fi
+done
+[ "$status" -eq 0 ] && echo 'bin/check: pass'
+exit "$status"

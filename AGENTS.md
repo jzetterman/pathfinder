@@ -1,0 +1,25 @@
+# pathfinder
+
+A Go program, `pf`, that sets up coding agents. This repo is public: keep names, hosts,
+paths and accounts of real people and companies out of it.
+
+| Path | What it is |
+|---|---|
+| `cmd/pf` | The command |
+| `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
+| `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
+| `internal/config` | The settings file and its defaults |
+
+Rules:
+
+- **Never rename or remove a hook name.** Sessions that are open keep calling it. An
+  unknown name allows the call.
+- **A crash must not block work.** Exit 2 means "deny" to a harness, and Go exits 2 on a
+  panic. Go through `hook.Run`, and never add a goroutine to a hook without its own recover.
+- A guard rule returns the reason to block, or "". The reason tells the agent what to do instead.
+- Hooks start no program that a repo configures, other than `bin/check` and `bin/check-file`.
+- `shared_test.go` and `testdata/shared.json` also hold for version 1. Its script can run
+  them; see the top of that file. Behavior that is new in version 2 goes in `hook_test.go`.
+- A change to a setting or a hook changes `README.md` in the same pull request.
+
+Run `bin/check` before you finish.

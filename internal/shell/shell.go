@@ -1,0 +1,557 @@
+// Package shell reads a shell command line and lists the simple commands it can run:
+// those in pipelines, substitutions, functions and loops, and those behind `sh -c`,
+// eval and wrappers such as env, timeout and sudo.
+//
+// It does not run or expand anything, so it answers "could this run X", not "will it".
+package shell
+
+import (
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+const (
+	// maxSource is the longest text to parse. Linux allows 128 KiB for one argument, so
+	// a longer `sh -c` cannot run. The limit also keeps the parser's recursion far from
+	// a stack overflow, which Go cannot recover from.
+	maxSource = 256 << 10
+	maxDepth  = 8   // scripts inside scripts
+	maxWords  = 256 // words one brace expansion may add
+)
+
+// Hidden stands in a word for a command substitution, whose result is not known.
+const Hidden = "$(...)"
+
+// Var is an assignment, as in NAME=value cmd, env NAME=value cmd or export NAME=value.
+type Var struct{ Name, Value string }
+
+// Command is one simple command with its wrappers taken off.
+type Command struct {
+	Program string   // base name; "" when only assignments, redirections or a lookup are left
+	Args    []string // the program's arguments
+	Words   []string // every word as written, wrappers and assignments included
+	Files   []string // redirection targets
+	Vars    []Var    // assignments this command makes
+	Unset   []string // variables that env -u takes from it
+	Cleared bool     // env -i, sudo or pkexec gives it a new environment
+	Dirs    []string // directories env -C and sudo -D move it to, in order
+	Root    []string // the tools it takes root with, such as sudo
+}
+
+// Script is everything Parse found.
+type Script struct {
+	Commands []Command
+	Heredocs []string            // the text of each here-document
+	Bound    map[string][]string // values the script gives each variable
+}
+
+// Parse lists the commands in src. Text that no shell can parse gives the commands
+// before the error, and those on any line that parses alone.
+func Parse(src string) *Script {
+	s := &Script{Bound: map[string][]string{}}
+	s.parse(src, Command{}, 0)
+	return s
+}
+
+func (s *Script) parse(src string, outer Command, depth int) {
+	if len(src) > maxSource || depth > maxDepth {
+		return
+	}
+	var partial []*syntax.Stmt
+	for _, lang := range []syntax.LangVariant{syntax.LangBash, syntax.LangZsh} {
+		stmts, err := statements(src, lang)
+		if err == nil {
+			s.walk(stmts, outer, depth)
+			return
+		}
+		partial = append(partial, stmts...)
+	}
+	s.walk(partial, outer, depth)
+	for line := range strings.Lines(src) {
+		if stmts, err := statements(line, syntax.LangBash); err == nil {
+			s.walk(stmts, outer, depth)
+		}
+	}
+}
+
+func statements(src string, lang syntax.LangVariant) (stmts []*syntax.Stmt, err error) {
+	for stmt, err := range syntax.NewParser(syntax.Variant(lang)).StmtsSeq(strings.NewReader(src)) {
+		if err != nil {
+			return stmts, err
+		}
+		stmts = append(stmts, stmt)
+	}
+	return stmts, nil
+}
+
+func (s *Script) walk(stmts []*syntax.Stmt, outer Command, depth int) {
+	for _, stmt := range stmts {
+		syntax.Walk(stmt, func(node syntax.Node) bool {
+			switch n := node.(type) {
+			case *syntax.Stmt:
+				s.statement(n, outer, depth)
+			case *syntax.WordIter:
+				if n.Name != nil {
+					for _, w := range words(n.Items) {
+						s.bind(n.Name.Value, w.text)
+					}
+				}
+			case *syntax.DblQuoted:
+				s.quotedDefaults(n, outer, depth)
+			}
+			return true
+		})
+	}
+}
+
+// quotedDefaults parses the text between single quotes in "${x:-'...'}". Inside double
+// quotes those are plain characters, so a substitution between them runs. The parser
+// reads them as quotes.
+func (s *Script) quotedDefaults(d *syntax.DblQuoted, outer Command, depth int) {
+	for _, p := range d.Parts {
+		param, ok := p.(*syntax.ParamExp)
+		if !ok || param.Exp == nil || param.Exp.Word == nil {
+			continue
+		}
+		for _, q := range param.Exp.Word.Parts {
+			if q, ok := q.(*syntax.SglQuoted); ok && !q.Dollar && strings.ContainsAny(q.Value, "$`") {
+				s.parse(": \""+q.Value+"\"", outer, depth+1)
+			}
+		}
+	}
+}
+
+func (s *Script) bind(name, value string) { s.Bound[name] = append(s.Bound[name], value) }
+
+// statement records the simple command of one statement, and its redirections. Walk
+// reaches the statements inside it on its own.
+func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
+	c := Command{
+		Unset: slices.Clone(outer.Unset), Cleared: outer.Cleared,
+		Dirs: slices.Clone(outer.Dirs), Root: slices.Clone(outer.Root),
+	}
+	for _, r := range stmt.Redirs {
+		switch {
+		case r.Hdoc != nil:
+			s.Heredocs = append(s.Heredocs, text(r.Hdoc))
+		case r.Word != nil && r.Op != syntax.WordHdoc && r.Op != syntax.DplIn && r.Op != syntax.DplOut:
+			c.Files = append(c.Files, text(r.Word))
+		}
+	}
+	var args []word
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		s.assign(&c, cmd.Assigns)
+		args = words(cmd.Args)
+	case *syntax.DeclClause:
+		s.assign(&c, cmd.Assigns)
+		args = []word{{text: cmd.Variant.Value}}
+		for _, a := range cmd.Args {
+			args = append(args, word{text: assignText(a)})
+			if !a.Naked && a.Name != nil {
+				v := Var{a.Name.Value, text(a.Value)}
+				c.Vars = append(c.Vars, v)
+				s.bind(v.Name, v.Value)
+			}
+		}
+	}
+	for _, w := range args {
+		c.Words = append(c.Words, w.text)
+	}
+	if len(c.Words) == 0 && len(c.Files) == 0 {
+		return
+	}
+	s.unwrap(&c, args, depth)
+	s.Commands = append(s.Commands, c)
+}
+
+func (s *Script) assign(c *Command, assigns []*syntax.Assign) {
+	for _, a := range assigns {
+		if a.Name == nil {
+			continue
+		}
+		v := Var{a.Name.Value, text(a.Value)}
+		c.Vars = append(c.Vars, v)
+		c.Words = append(c.Words, assignText(a))
+		s.bind(v.Name, v.Value)
+	}
+}
+
+func assignText(a *syntax.Assign) string {
+	switch {
+	case a.Name == nil:
+		return text(a.Value)
+	case a.Naked:
+		return a.Name.Value
+	case a.Append:
+		return a.Name.Value + "+=" + text(a.Value)
+	}
+	return a.Name.Value + "=" + text(a.Value)
+}
+
+// word is a word's text, and whether it can expand to nothing, so that the next word
+// is the program: $(true) sudo ls.
+type word struct {
+	text   string
+	vanish bool
+}
+
+// words gives the text of each word after brace expansion: {,}sudo is two words.
+func words(in []*syntax.Word) (out []word) {
+	for _, w := range in {
+		parts := []*syntax.Word{w}
+		if syntax.SplitBraces(w) {
+			parts = nil
+			for e, err := range expand.BracesSeq(nil, w) {
+				if err != nil || len(parts) == maxWords {
+					break
+				}
+				parts = append(parts, e)
+			}
+		}
+		for _, p := range parts {
+			t := text(p)
+			// An unquoted {,}sudo gives an empty first word, which the shell drops.
+			if t == "" && len(parts) > 1 {
+				continue
+			}
+			out = append(out, word{t, vanishes(p)})
+		}
+	}
+	return out
+}
+
+func vanishes(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		switch p.(type) {
+		case *syntax.CmdSubst, *syntax.ParamExp:
+		default:
+			return false
+		}
+	}
+	return len(w.Parts) > 0
+}
+
+// text is a word without its quotes. Variables stay as written ($X), and a command
+// substitution becomes Hidden.
+func text(w *syntax.Word) string {
+	if w == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range w.Parts {
+		part(&b, p, false)
+	}
+	return b.String()
+}
+
+func part(b *strings.Builder, p syntax.WordPart, quoted bool) {
+	switch p := p.(type) {
+	case *syntax.Lit:
+		unescape(b, p.Value, quoted)
+	case *syntax.SglQuoted:
+		if v, err := expand.Literal(nil, &syntax.Word{Parts: []syntax.WordPart{p}}); p.Dollar && err == nil {
+			b.WriteString(v)
+		} else {
+			b.WriteString(p.Value)
+		}
+	case *syntax.DblQuoted:
+		for _, q := range p.Parts {
+			part(b, q, true)
+		}
+	case *syntax.CmdSubst:
+		b.WriteString(Hidden)
+	default:
+		_ = syntax.NewPrinter().Print(b, &syntax.Word{Parts: []syntax.WordPart{p}})
+	}
+}
+
+// unescape writes a literal without its backslashes. Inside double quotes a backslash
+// counts only before $, `, " and itself.
+func unescape(b *strings.Builder, s string, quoted bool) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && (!quoted || strings.IndexByte("$`\"\\", s[i+1]) >= 0) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+}
+
+// wrapper describes a program that runs the command in its arguments.
+type wrapper struct {
+	short    string   // short options that take a value
+	long     []string // long options that take a value, which can be the next word
+	operands int      // words before the command, such as timeout's duration
+	root     bool     // it runs the command as another user, with a new environment
+	vars     bool     // NAME=value words may come before the command
+}
+
+var wrappers = map[string]wrapper{
+	"builtin":    {},
+	"caffeinate": {short: "tw"},
+	"command":    {},
+	"exec":       {short: "a"},
+	"ionice":     {short: "cnpPu"},
+	"nice":       {short: "n", long: []string{"adjustment"}},
+	"nohup":      {},
+	"setsid":     {},
+	"stdbuf":     {short: "ioe", long: []string{"input", "output", "error"}},
+	"time":       {short: "fo", long: []string{"format", "output"}},
+	"timeout":    {short: "ks", long: []string{"kill-after", "signal"}, operands: 1},
+	"xargs": {short: "adEILnPs", long: []string{"arg-file", "delimiter", "max-lines",
+		"max-args", "max-procs", "max-chars", "process-slot-var"}},
+
+	"doas":   {short: "Cu", root: true},
+	"pkexec": {short: "u", long: []string{"user"}, root: true},
+	"run0": {short: "ugD", root: true, long: []string{"user", "group", "chdir", "nice", "setenv",
+		"slice", "description", "unit", "property", "machine", "background"}},
+	"sudo": {short: "CDghpRrTtUu", root: true, vars: true, long: []string{"chdir", "chroot",
+		"close-from", "command-timeout", "group", "host", "other-user", "prompt", "role", "type", "user"}},
+	"systemd-run": {short: "EHMpu", root: true, long: []string{"description", "gid", "host",
+		"machine", "nice", "property", "service-type", "setenv", "slice", "uid", "unit",
+		"working-directory", "on-active", "on-boot", "on-calendar"}},
+}
+
+var (
+	shells    = []string{"sh", "bash", "zsh", "dash", "ksh"}
+	assigning = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\+?=`)
+)
+
+// unwrap finds the program behind assignments and wrappers, and parses the script that
+// a shell, eval, su or `env -S` runs.
+func (s *Script) unwrap(c *Command, args []word, depth int) {
+	i := 0
+	vars := false // after env or sudo, NAME=value is an assignment
+	for i < len(args) {
+		w := args[i]
+		if w.vanish {
+			i++
+			continue
+		}
+		if m := assigning.FindStringSubmatch(w.text); vars && m != nil {
+			value := w.text[len(m[0]):]
+			c.Vars = append(c.Vars, Var{m[1], value})
+			s.bind(m[1], value)
+			i++
+			continue
+		}
+		name := programName(w.text)
+		if name == "env" {
+			var script string
+			i, script = env(c, args, i+1)
+			vars = true
+			if script != "" {
+				s.parse(script+" "+join(args[min(i, len(args)):]), *c, depth+1)
+				return
+			}
+			continue
+		}
+		if name == "su" {
+			c.Program, c.Args = name, texts(args[i+1:])
+			c.Root, c.Cleared = append(c.Root, name), true
+			s.parse(suScript(c.Args), *c, depth+1)
+			return
+		}
+		wrap, ok := wrappers[name]
+		if !ok {
+			c.Program, c.Args = name, texts(args[i+1:])
+			break
+		}
+		if name == "command" && i+1 < len(args) && (args[i+1].text == "-v" || args[i+1].text == "-V") {
+			return // a lookup, not a launch
+		}
+		vars = wrap.vars
+		start := i + 1
+		i = wrap.skip(c, args, start)
+		if wrap.root && !(name == "systemd-run" && slices.Contains(texts(args[start:i]), "--user")) {
+			c.Root, c.Cleared = append(c.Root, name), true
+		}
+	}
+	switch {
+	case slices.Contains(shells, c.Program):
+		if script, ok := shellScript(c.Args); ok {
+			s.parse(script, *c, depth+1)
+		}
+	case c.Program == "eval":
+		rest := c.Args
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		s.parse(strings.Join(rest, " "), *c, depth+1)
+	}
+}
+
+// programName is the base name of a program. Under WSL, git.exe is Windows' git.
+func programName(word string) string {
+	name := filepath.Base(strings.ReplaceAll(word, Hidden, ""))
+	if strings.HasSuffix(strings.ToLower(name), ".exe") {
+		name = strings.ToLower(name[:len(name)-4])
+	}
+	return name
+}
+
+// skip returns the index after the wrapper's options and operands.
+func (w wrapper) skip(c *Command, args []word, i int) int {
+	for i < len(args) {
+		arg := args[i].text
+		if arg == "--" {
+			i++
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			break
+		}
+		i++
+		if name, value, inline := strings.Cut(arg[2:], "="); strings.HasPrefix(arg, "--") {
+			if !inline && slices.Contains(w.long, name) && i < len(args) {
+				value = args[i].text
+				i++
+			}
+			if name == "chdir" || name == "working-directory" {
+				c.Dirs = append(c.Dirs, value)
+			}
+			continue
+		}
+		if at := strings.IndexAny(arg[1:], w.short); at >= 0 && w.short != "" {
+			value := arg[at+2:]
+			if value == "" && i < len(args) {
+				value = args[i].text
+				i++
+			}
+			if arg[at+1] == 'D' && w.root {
+				c.Dirs = append(c.Dirs, value)
+			}
+		}
+	}
+	return min(i+w.operands, len(args))
+}
+
+// env reads env's options from args[i]. It returns the index after them, and the
+// command line of -S, which env splits as a shell would.
+func env(c *Command, args []word, i int) (int, string) {
+	// value is what an option holds: the rest of its word, or the next word.
+	next := func(inline string, has bool) string {
+		if !has && i < len(args) {
+			i++
+			return args[i-1].text
+		}
+		return inline
+	}
+	for i < len(args) {
+		arg := args[i].text
+		switch {
+		case arg == "--":
+			return i + 1, ""
+		case arg == "-":
+			i++
+			c.Cleared = true
+		case strings.HasPrefix(arg, "--"):
+			i++
+			name, inline, has := strings.Cut(arg[2:], "=")
+			is := func(option string) bool { return name != "" && strings.HasPrefix(option, name) }
+			switch { // GNU takes any prefix that names one option
+			case is("split-string"):
+				return i, next(inline, has)
+			case is("unset"):
+				c.Unset = append(c.Unset, next(inline, has))
+			case is("chdir"):
+				c.Dirs = append(c.Dirs, next(inline, has))
+			case is("argv0"):
+				next(inline, has)
+			case is("ignore-environment"):
+				c.Cleared = true
+			}
+		case strings.HasPrefix(arg, "-"):
+			i++
+		cluster:
+			for k := 1; k < len(arg); k++ {
+				rest := arg[k+1:]
+				switch arg[k] {
+				case 'i':
+					c.Cleared = true
+				case 'S':
+					// i already points past the word when the value is inline.
+					value := next(rest, rest != "")
+					return i, value
+				case 'u':
+					c.Unset = append(c.Unset, next(rest, rest != ""))
+					break cluster
+				case 'C':
+					c.Dirs = append(c.Dirs, next(rest, rest != ""))
+					break cluster
+				case 'a', 'P':
+					next(rest, rest != "")
+					break cluster
+				}
+			}
+		default:
+			return i, ""
+		}
+	}
+	return i, ""
+}
+
+// shellScript is the script a shell runs with -c. As bash, sh and zsh read their
+// options, -c is a flag anywhere in a cluster, each o or O takes the next word, and the
+// script is the first word after the options.
+func shellScript(args []string) (string, bool) {
+	command, i := false, 0
+	for i < len(args) {
+		arg := args[i]
+		if arg == "--" || arg == "-" {
+			i++
+			break
+		}
+		if arg == "--rcfile" || arg == "--init-file" {
+			i += 2
+		} else if strings.HasPrefix(arg, "--") {
+			i++
+		} else if len(arg) > 1 && (arg[0] == '-' || arg[0] == '+') {
+			command = command || arg[0] == '-' && strings.Contains(arg, "c")
+			i += 1 + strings.Count(arg, "o") + strings.Count(arg, "O")
+		} else {
+			break
+		}
+	}
+	if !command || i >= len(args) {
+		return "", false
+	}
+	return args[i], true
+}
+
+// suScript is the command of `su [USER] -c COMMAND`.
+func suScript(args []string) string {
+	for i, arg := range args {
+		if value, ok := strings.CutPrefix(arg, "--command="); ok {
+			return value
+		}
+		if (arg == "-c" || arg == "--command") && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func texts(in []word) []string {
+	out := make([]string, len(in))
+	for i, w := range in {
+		out[i] = w.text
+	}
+	return out
+}
+
+// join quotes words for another parse.
+func join(in []word) string {
+	out := make([]string, 0, len(in))
+	for _, w := range in {
+		if q, err := syntax.Quote(w.text, syntax.LangBash); err == nil {
+			out = append(out, q)
+		}
+	}
+	return strings.Join(out, " ")
+}

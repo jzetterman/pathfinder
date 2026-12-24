@@ -1,0 +1,317 @@
+package hook
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/jzetterman/pathfinder/internal/shell"
+)
+
+// maxDirs bounds the directories one command can name. A command with more is a script.
+const maxDirs = 64
+
+// space holds what a command line says about directories and variables, so a rule can
+// ask which paths a word may mean.
+type space struct {
+	home  string
+	bound map[string][]string
+	pool  []string // where the shell may be: its start, and each cd or pushd target
+}
+
+// newSpace reads the variables and the cd targets of a script that starts in start.
+// Every cd counts for the whole command, so a subshell, popd or loop cannot hide one.
+func newSpace(script *shell.Script, home, start, project string) *space {
+	s := &space{home: home, bound: script.Bound}
+	for name, value := range map[string]string{"HOME": home, "PWD": start, "CLAUDE_PROJECT_DIR": project} {
+		if value != "" {
+			s.bound[name] = append(s.bound[name], value)
+		}
+	}
+	s.add(filepath.Clean(start), realpath(start))
+	for _, c := range script.Commands {
+		if c.Program != "cd" && c.Program != "pushd" {
+			continue
+		}
+		operands, physical := cdTargets(c.Program, c.Args)
+		for _, word := range operands {
+			for _, w := range s.expand(word) {
+				s.add(resolve(w, s.pool, physical)...)
+			}
+		}
+	}
+	return s
+}
+
+func (s *space) add(paths ...string) {
+	for _, p := range paths {
+		if len(s.pool) < maxDirs && !slices.Contains(s.pool, p) {
+			s.pool = append(s.pool, p)
+		}
+	}
+}
+
+var cdFlags = regexp.MustCompile(`^-[LPe@]+$`)
+
+// cdTargets gives the operands of cd or pushd. A bare cd goes home. The last of -L and
+// -P wins; -P follows links before `..`.
+func cdTargets(program string, args []string) (operands []string, physical bool) {
+	var flags string
+	for i, a := range args {
+		if a == "--" {
+			operands = args[i+1:]
+			break
+		}
+		if cdFlags.MatchString(a) {
+			flags += a
+		}
+		if a != "" && a[0] != '-' && a[0] != '+' {
+			operands = append(operands, a)
+		}
+	}
+	if len(operands) == 0 && program == "cd" && !slices.Contains(args, "-") {
+		operands = []string{"~"}
+	}
+	return operands, strings.LastIndex(flags, "P") > strings.LastIndex(flags, "L")
+}
+
+var variable = regexp.MustCompile(`\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?:[%#][^}]*)?\})`)
+
+// expand gives the words that a word can become with the variables the command sets
+// itself, and HOME and PWD. ${NAME%...} counts as NAME. A word that needs a value the
+// guard cannot see gives nothing.
+func (s *space) expand(word string) (out []string) {
+	words := []string{word}
+	for range 8 { // a variable may name another
+		var todo []string
+		for _, w := range words {
+			found := false
+			for _, m := range variable.FindAllStringSubmatchIndex(w, -1) {
+				at := 2
+				if m[2] < 0 {
+					at = 4
+				}
+				values, ok := s.bound[w[m[at]:m[at+1]]]
+				if !ok {
+					continue
+				}
+				found = true
+				for _, v := range values {
+					todo = append(todo, w[:m[0]]+v+w[m[1]:])
+				}
+				break
+			}
+			if !found && !strings.ContainsAny(w, "$`") {
+				out = append(out, s.tilde(w))
+			}
+		}
+		words = todo[:min(len(todo), maxDirs)]
+	}
+	return out[:min(len(out), maxDirs)]
+}
+
+// at is the space as one command sees it, after its env -C and sudo -D.
+func (s *space) at(c shell.Command) *space {
+	moved := *s
+	for _, dir := range c.Dirs {
+		moved.move(dir)
+	}
+	return &moved
+}
+
+// move changes the pool to the folders that a word names from it. An unknown one leaves
+// the pool as it is.
+func (s *space) move(word string) {
+	if to := s.paths(word); len(to) > 0 {
+		s.pool = to
+	}
+}
+
+// paths gives the real paths that a word can mean.
+func (s *space) paths(word string) (out []string) {
+	for _, w := range s.expand(word) {
+		out = append(out, resolve(w, s.pool, true)...)
+	}
+	return out
+}
+
+func (s *space) tilde(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		return s.home + path[1:]
+	}
+	return path
+}
+
+// resolve gives the absolute paths that a word can mean from each base. A shell's cd is
+// logical: `..` undoes the last step, even through a link. Everything else is physical.
+func resolve(word string, bases []string, physical bool) (out []string) {
+	paths := []string{word}
+	if !filepath.IsAbs(word) {
+		paths = nil
+		for _, b := range bases {
+			paths = append(paths, b+"/"+word)
+		}
+	}
+	for _, p := range paths {
+		matches := []string{p}
+		if strings.ContainsAny(p, "*?[") {
+			if found, err := filepath.Glob(strings.TrimRight(p, "/")); err == nil && len(found) > 0 {
+				matches = found
+			}
+		}
+		for _, m := range matches {
+			if physical {
+				out = append(out, realpath(m))
+			} else {
+				out = append(out, filepath.Clean(m))
+			}
+		}
+	}
+	return out[:min(len(out), maxDirs)]
+}
+
+var (
+	// textPrograms search for or describe text. Their arguments are not files to open.
+	textPrograms = []string{"echo", "gh", "git", "printf"}
+	// searchers take a pattern first, and files after it.
+	searchers = []string{"ack", "ag", "egrep", "fgrep", "grep", "rg"}
+	// keyPrograms use a private key, or its file's metadata, without showing the key.
+	keyPrograms = []string{"[", "basename", "chmod", "chown", "dirname", "file", "ls", "mosh", "readlink",
+		"realpath", "sftp", "ssh", "ssh-add", "ssh-copy-id", "ssh-keygen", "stat", "test", "touch"}
+	// copiers take a whole folder.
+	copiers = []string{"7z", "cp", "mv", "rsync", "scp", "tar", "zip"}
+)
+
+// checkPaths blocks a command that opens a private key or a path the user listed.
+func (g *guard) checkPaths(c shell.Command, s *space) string {
+	if !g.cfg.PrivateKeys && len(g.cfg.Paths) == 0 {
+		return ""
+	}
+	for _, f := range c.Files { // the shell opens these before env -C moves
+		if why := g.word(f, "", "", s); why != "" {
+			return why
+		}
+	}
+	if slices.Contains(textPrograms, c.Program) || g.runsScript(c) {
+		return ""
+	}
+	s = s.at(c)
+	args := c.Args
+	if slices.Contains(searchers, c.Program) {
+		args = searchedFiles(args)
+	}
+	before := ""
+	for _, a := range args {
+		if why := g.word(a, before, c.Program, s); why != "" {
+			return why
+		}
+		before = a
+	}
+	return ""
+}
+
+// runsScript is true for `sh -c SCRIPT` and its kind. Parse lists the script's commands
+// on their own, so its text is not checked a second time.
+func (g *guard) runsScript(c shell.Command) bool {
+	switch c.Program {
+	case "eval", "su":
+		return true
+	case "sh", "bash", "zsh", "dash", "ksh":
+		return slices.ContainsFunc(c.Args, func(a string) bool {
+			return len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.Contains(a, "c")
+		})
+	}
+	return false
+}
+
+// searchedFiles is grep's arguments without the pattern.
+func searchedFiles(args []string) []string {
+	for i, a := range args {
+		if a == "-e" || a == "-f" || strings.HasPrefix(a, "--regexp") || strings.HasPrefix(a, "--file") {
+			return args
+		}
+		if a == "--" {
+			return args[min(i+2, len(args)):]
+		}
+		if !strings.HasPrefix(a, "-") {
+			return args[i+1:]
+		}
+	}
+	return nil
+}
+
+// homePath finds a path in the home folder anywhere in a word, as in
+// python -c "open('/home/sam/.ssh/id_rsa')".
+func (g *guard) homePath() *regexp.Regexp {
+	return regexp.MustCompile("(?:~|\\$HOME|\\$\\{HOME\\}|" + regexp.QuoteMeta(g.home) + ")/[^\\s'\"`;,()|&<>]+")
+}
+
+// word checks every path that one word can name. before is the word before it.
+func (g *guard) word(word, before, program string, s *space) string {
+	if len(word) > 4096 {
+		word = word[:4096]
+	}
+	type path struct {
+		text  string
+		asKey bool // the argument of -i, which ssh and its relatives read a key from
+	}
+	found := []path{{word, before == "-i"}}
+	if _, value, ok := strings.Cut(word, "="); ok {
+		found = append(found, path{value, false})
+	}
+	if rest, ok := strings.CutPrefix(word, "@"); ok { // curl -d @FILE
+		found = append(found, path{rest, false})
+	}
+	for _, m := range g.homePath().FindAllStringIndex(word, -1) {
+		lead := strings.TrimRight(word[:m[0]], " ")
+		found = append(found, path{word[m[0]:m[1]], strings.HasSuffix(lead, "-i") || lead == "" && before == "-i"})
+	}
+	for _, f := range found {
+		for _, p := range s.paths(f.text) {
+			if g.listed(p) {
+				return "Blocked: " + p + " is on the list of paths that agents may not open."
+			}
+			if f.asKey || slices.Contains(keyPrograms, program) {
+				continue
+			}
+			if g.privateKey(p) || slices.Contains(copiers, program) && g.cfg.PrivateKeys && p == realpath(g.home+"/.ssh") {
+				return "Blocked: " + p + " holds a private key. ssh and git use it on their own; do not open or copy it."
+			}
+		}
+	}
+	return ""
+}
+
+// listed reports whether a real path is one of the user's own protected paths.
+func (g *guard) listed(path string) bool {
+	return slices.ContainsFunc(g.cfg.Paths, func(p string) bool {
+		if p == "~" || strings.HasPrefix(p, "~/") {
+			p = g.home + p[1:]
+		}
+		return filepath.IsAbs(p) && inside(path, realpath(p))
+	})
+}
+
+// privateKey reports whether a real path is a file in ~/.ssh with a private key in it.
+// It goes by the file's first line, since a key can have any name.
+func (g *guard) privateKey(path string) bool {
+	if !g.cfg.PrivateKeys || !inside(path, realpath(g.home+"/.ssh")) {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return filepath.Ext(path) != ".pub"
+	}
+	defer file.Close()
+	head := make([]byte, 200)
+	n, _ := io.ReadFull(file, head)
+	return bytes.Contains(head[:n], []byte("PRIVATE KEY")) || bytes.HasPrefix(head, []byte("PuTTY-User-Key-File"))
+}

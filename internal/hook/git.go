@@ -1,0 +1,137 @@
+package hook
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var (
+	// secretPrefixes are dropped from every program a hook starts: credentials, the
+	// harnesses' own settings, and Git settings that point at another repo or signer.
+	secretPrefixes = []string{"OP_", "ANTHROPIC_", "OPENAI_", "XAI_", "GROK_", "CLAUDE_", "CODEX_", "CURSOR_", "GIT_"}
+	secretName     = regexp.MustCompile(`(?i)TOKEN|SECRET|PASS|API_?KEY|PRIVATE|CREDENTIAL|(?:^|_)(?:AUTH|KEY|PAT)(?:_|$)`)
+)
+
+// cleanEnv is the environment for git and gh. It keeps SSH_AUTH_SOCK and the forge
+// tokens, so a fetch can sign in.
+func cleanEnv() (out []string) {
+	for _, kv := range os.Environ() {
+		if !hasAnyPrefix(kv, secretPrefixes) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// scriptEnv is the environment for a repo's own code, such as bin/check: no tokens,
+// keys or SSH agent either.
+func scriptEnv() (out []string) {
+	for _, kv := range cleanEnv() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "SSH_AUTH_SOCK" && !secretName.MatchString(name) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// git runs one git command in dir. It starts no program that the repo configures: no
+// fsmonitor, and no hooks, which a fetch or a ref update would otherwise run.
+func git(dir string, args ...string) (string, error) {
+	return gitEnv(cleanEnv(), 30*time.Second, dir, args...)
+}
+
+func gitEnv(env []string, limit time.Duration, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null", "-C", dir}, args...)...)
+	cmd.Env = env
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			err = errors.New(clip(strings.TrimSpace(string(exit.Stderr)), 300))
+		}
+		return "", fmt.Errorf("git %s failed: %w", args[0], err)
+	}
+	return string(out), nil
+}
+
+// gitLine is git's output without its last newline.
+func gitLine(dir string, args ...string) (string, error) {
+	out, err := git(dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+// repoRoot is the top of the checkout that holds dir, or "".
+func repoRoot(dir string) string {
+	root, err := gitLine(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	return realpath(root)
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// realpath follows every link in an absolute path, one step at a time, so `link/..` is
+// the parent of the link's target. A part that does not exist stays as written.
+func realpath(path string) string {
+	done, todo := "/", strings.Split(path, "/")
+	for links := 0; len(todo) > 0; {
+		step := todo[0]
+		todo = todo[1:]
+		switch step {
+		case "", ".":
+			continue
+		case "..":
+			done = filepath.Dir(done)
+			continue
+		}
+		next := filepath.Join(done, step)
+		target, err := os.Readlink(next)
+		if err != nil || links == 255 {
+			done = next
+			continue
+		}
+		links++
+		if strings.HasPrefix(target, "/") {
+			done = "/"
+		}
+		todo = append(strings.Split(target, "/"), todo...)
+	}
+	return done
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// inside reports whether path is folder, or is in it. Both are clean and absolute.
+func inside(path, folder string) bool {
+	return path == folder || strings.HasPrefix(path, strings.TrimSuffix(folder, "/")+"/")
+}

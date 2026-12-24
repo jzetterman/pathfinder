@@ -1,0 +1,264 @@
+package hook
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	checkLimit     = 300 * time.Second
+	fileCheckLimit = 60 * time.Second
+	maxBlocks      = 2 // times a failing check keeps the agent working
+	failedMark     = "bin/check failed"
+)
+
+// session is what the hooks remember about one session, by checkout.
+type session struct {
+	path  string
+	Repos map[string]*repoState `json:"repos"`
+}
+
+type repoState struct {
+	Baseline string `json:"baseline"` // the files when the turn started
+	Passed   string `json:"passed"`   // the files when bin/check last passed
+	Pending  bool   `json:"pending"`  // the last turn ended in a block
+	Blocks   int    `json:"blocks"`
+}
+
+func stateDir(home string) string { return filepath.Join(home, ".local/state/pathfinder/hooks") }
+
+func loadSession(home, id string) *session {
+	sum := sha256.Sum256([]byte(id))
+	s := &session{path: filepath.Join(stateDir(home), hex.EncodeToString(sum[:16])+".json")}
+	if data, err := os.ReadFile(s.path); err == nil {
+		_ = json.Unmarshal(data, s) // a damaged file counts as an empty one
+	}
+	if s.Repos == nil {
+		s.Repos = map[string]*repoState{}
+	}
+	return s
+}
+
+func (s *session) repo(root string) *repoState {
+	if s.Repos[root] == nil {
+		s.Repos[root] = &repoState{}
+	}
+	return s.Repos[root]
+}
+
+func (s *session) save() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(s.path), "write-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(data)
+	if err = errors.Join(err, temp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), s.path)
+}
+
+// prune removes the state of sessions that ended a week ago or more.
+func prune(home string) {
+	entries, _ := os.ReadDir(stateDir(home))
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 7*24*time.Hour {
+			os.Remove(filepath.Join(stateDir(home), e.Name()))
+		}
+	}
+}
+
+// fingerprint is a hash of HEAD, the index, and the size, time and mode of every tracked
+// and untracked file. It reads no file through git, so no clean filter or external diff
+// that the repo configures can run, or hide a change.
+func fingerprint(root string) (string, error) {
+	hash := sha256.New()
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"ls-files", "--stage", "-z"}} {
+		out, err := git(root, args...)
+		if err != nil {
+			return "", err
+		}
+		io.WriteString(hash, out)
+	}
+	out, err := git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", err
+	}
+	files := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	slices.Sort(files)
+	for _, f := range slices.Compact(files) {
+		stat := "missing"
+		if info, err := os.Lstat(filepath.Join(root, f)); err == nil {
+			stat = fmt.Sprint(info.Size(), info.ModTime().UnixNano(), info.Mode())
+			if sys, ok := info.Sys().(*syscall.Stat_t); ok {
+				stat += fmt.Sprint(" ", sys.Ino)
+			}
+		}
+		fmt.Fprintf(hash, "%s\x00%s\n", f, stat)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// turnStart records the files at the start of a turn.
+func (h *Hook) turnStart(e Event) Result {
+	root := repoRoot(e.Cwd)
+	if !h.cfg.Hooks.Check || e.Session == "" || root == "" {
+		return Result{}
+	}
+	prune(h.home)
+	s := loadSession(h.home, e.Session)
+	r := s.repo(root)
+	// Codex sends a block back as a new prompt. Keep the count for that one only: a real
+	// prompt, say after an interrupt, starts fresh.
+	if r.Pending && strings.Contains(e.Prompt, failedMark) {
+		return Result{}
+	}
+	files, err := fingerprint(root)
+	if err != nil {
+		return Result{} // no commit yet, or git is slow: this turn has no check
+	}
+	r.Baseline, r.Pending, r.Blocks = files, false, 0
+	return failed(s.save())
+}
+
+// stop runs bin/check when the turn changed files. A failure keeps the agent working,
+// twice at most.
+func (h *Hook) stop(e Event) Result {
+	root := repoRoot(e.Cwd)
+	if !h.cfg.Hooks.Check || e.Session == "" || root == "" {
+		return Result{}
+	}
+	s := loadSession(h.home, e.Session)
+	r := s.repo(root)
+	script := filepath.Join(root, "bin/check")
+	if r.Baseline == "" || !executable(script) {
+		return Result{}
+	}
+	files, err := fingerprint(root)
+	if err != nil {
+		return Result{}
+	}
+	if files == r.Baseline || files == r.Passed {
+		r.Pending = false
+		return failed(s.save())
+	}
+	code, output := runScript(root, checkLimit, script)
+	switch {
+	case code == 0:
+		r.Passed, r.Pending, r.Blocks = files, false, 0
+		return failed(s.save())
+	case code < 0:
+		r.Pending = false
+		return s.tell("bin/check did not finish: " + output + ". The changes were not checked.")
+	case r.Blocks >= maxBlocks:
+		r.Pending, r.Blocks = false, 0
+		return s.tell(fmt.Sprintf("bin/check still fails after %d retries. The agent was told to report it.", maxBlocks))
+	}
+	r.Blocks++
+	r.Pending = true
+	message := fmt.Sprintf("%s (exit %d) after this turn's changes. Fix the cause, run ./bin/check again, and "+
+		"finish only when it passes.", failedMark, code)
+	if r.Blocks == maxBlocks {
+		message += " This is the last automatic retry. If you cannot make it pass, stop and report the failing check " +
+			"and its output to the user. Do not claim that the work is done."
+	}
+	if err := s.save(); err != nil {
+		return failed(err) // without the count, a block could repeat for ever
+	}
+	return Result{Exit: exitBlock, Stderr: message + "\n\nOutput tail:\n" + tail(output)}
+}
+
+// tell saves the state and shows the user a message.
+func (s *session) tell(message string) Result {
+	if err := s.save(); err != nil {
+		return failed(err)
+	}
+	return Result{Stdout: encode(map[string]any{"systemMessage": "pathfinder: " + message})}
+}
+
+// postEdit runs bin/check-file on the files that a tool changed.
+func (h *Hook) postEdit(e Event) Result {
+	root := repoRoot(e.Cwd)
+	if !h.cfg.Hooks.Check || root == "" {
+		return Result{}
+	}
+	script := filepath.Join(root, "bin/check-file")
+	if !executable(script) {
+		return Result{}
+	}
+	var files []string
+	for _, p := range e.paths() {
+		p = (&space{home: h.home}).tilde(p)
+		if real := realpath(abs(p, e.Cwd)); inside(real, root) && real != root {
+			files = append(files, strings.TrimPrefix(real, root+"/"))
+		}
+	}
+	if len(files) == 0 {
+		return Result{}
+	}
+	code, output := runScript(root, fileCheckLimit, append([]string{script}, files...)...)
+	if code <= 0 {
+		return Result{}
+	}
+	return Result{Exit: exitBlock, Stderr: "bin/check-file failed for " + strings.Join(files, ", ") + ":\n" + tail(output)}
+}
+
+func executable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+}
+
+// runScript runs a repo's check. The code is -1 when it could not start or took too
+// long, and the output then says which. It stops the whole process group, since a check
+// can leave its test runner behind.
+func runScript(root string, limit time.Duration, argv ...string) (int, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env = root, scriptEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return -1, "it took longer than " + limit.String()
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if code := exit.ExitCode(); code > 0 {
+			return code, string(out)
+		}
+		return 1, string(out) + "\n" + err.Error() // a signal ended it
+	}
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return -1, err.Error()
+	}
+	return 0, string(out)
+}
+
+// tail keeps the end of a check's output, where the failure usually is.
+func tail(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	text = strings.Join(lines[max(0, len(lines)-80):], "\n")
+	return strings.ToValidUTF8(text[max(0, len(text)-6000):], "")
+}
