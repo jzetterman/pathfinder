@@ -204,10 +204,12 @@ var (
 	// searchers take a pattern first, and files after it.
 	searchers = []string{"ack", "ag", "egrep", "fgrep", "grep", "rg"}
 	// showers print, edit, pack or send the files they are given.
-	showers = []string{"7z", "awk", "base64", "bat", "bzip2", "cat", "cmp", "code", "comm", "curl", "cut", "dd", "diff",
-		"emacs", "gawk", "gbase64", "gsed", "gzip", "head", "hexdump", "jq", "less", "more", "nano", "nl", "nvim", "od",
-		"paste", "sed", "sort", "split", "strings", "sudoedit", "tac", "tail", "vi", "vim", "wget", "xclip", "xxd", "xz", "yq",
+	showers = []string{"7z", "base64", "bat", "batcat", "bzip2", "cat", "cmp", "code", "comm", "curl", "cut", "dd", "diff",
+		"emacs", "gbase64", "gzip", "head", "hexdump", "less", "more", "nano", "nl", "nvim", "od",
+		"paste", "sort", "split", "strings", "sudoedit", "tac", "tail", "vi", "vim", "wget", "xclip", "xxd", "xz",
 		"zip", "zstd"}
+	// editors take a script first, and files after it.
+	editors = []string{"awk", "gawk", "gsed", "jq", "sed", "yq"}
 	// copiers copy every operand to the last one.
 	copiers = []string{"cp", "install", "mv", "rsync", "scp"}
 	// coders run code from an argument.
@@ -228,19 +230,21 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 		}
 	}
 	s = s.at(c).in(c)
-	if len(g.cfg.Paths) > 0 {
-		for _, w := range append(namedFiles(c), candidates(c.Path, "")...) {
-			for _, p := range s.paths(w.path) {
+	moved := *s
+	files, folder := shownFiles(c, &moved)
+	for _, check := range []struct {
+		words []named
+		from  *space
+	}{{append(namedFiles(c), candidates(c.Path, "")...), s}, {files, &moved}} {
+		for _, w := range check.words {
+			for _, p := range check.from.paths(w.path) {
 				if g.listed(p) {
 					return listedPath(p)
 				}
 			}
 		}
 	}
-	if !g.cfg.PrivateKeys {
-		return ""
-	}
-	files, folder := shownFiles(c, s)
+	s = &moved
 	for _, f := range files {
 		if f.toUse {
 			continue
@@ -251,7 +255,7 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 			}
 		}
 	}
-	if len(files) > 0 && slices.Contains(c.Args, "{}") {
+	if g.cfg.PrivateKeys && len(files) > 0 && slices.Contains(c.Args, "{}") {
 		return g.foundKey(c, s)
 	}
 	return ""
@@ -330,16 +334,81 @@ func sendsFiles(c shell.Command) bool {
 		c.Program == "git" && slices.Contains(c.Args, "--no-index")
 }
 
-// withoutText gives the arguments, without the text that gh gist and gh release take.
+// textOptions are the options whose value is text, or a pattern for files to leave out.
+var textOptions = map[string][]string{
+	"gh":    {"--desc", "--notes", "--title", "-d", "-n", "-t"},
+	"rsync": {"--exclude", "--filter", "--include", "-f"},
+	"tar":   {"--exclude"},
+}
+
+// withoutText gives the arguments, without the values of textOptions and what zip -x
+// leaves out.
 func withoutText(c shell.Command) (args []string) {
-	text := []string{"--desc", "--notes", "--title", "-d", "-n", "-t"}
-	for i, a := range c.Args {
-		name, _, _ := strings.Cut(a, "=")
-		if c.Program != "gh" || !slices.Contains(text, name) && (i == 0 || !slices.Contains(text, c.Args[i-1])) {
+	text := textOptions[c.Program]
+	for i := 0; i < len(c.Args); i++ {
+		a := c.Args[i]
+		name, _, inline := strings.Cut(a, "=")
+		switch {
+		case slices.Contains(text, name):
+			if !inline {
+				i++
+			}
+		case c.Program == "zip" && (a == "-x" || a == "--exclude"):
+			for i+1 < len(c.Args) && !strings.HasPrefix(c.Args[i+1], "-") {
+				i++
+			}
+		default:
 			args = append(args, a)
 		}
 	}
 	return args
+}
+
+// lineFlag is the -n or -p with which perl and ruby read files as sed does.
+var lineFlag = regexp.MustCompile(`^-[A-Za-z0-9]*[np][A-Za-z0-9]*$`)
+
+func isEditor(c shell.Command) bool {
+	return slices.Contains(editors, c.Program) ||
+		(c.Program == "perl" || c.Program == "ruby") && slices.ContainsFunc(c.Args, lineFlag.MatchString)
+}
+
+// scriptFlag is -e, alone or last in a group: the next word is a script.
+var scriptFlag = regexp.MustCompile(`^-[A-Za-z0-9]*e$`)
+
+// editedFiles gives the files that sed, awk, jq and their kind read, without the script.
+func editedFiles(c shell.Command) (files []string) {
+	scripted := false
+	var operands []string
+	for i := 0; i < len(c.Args); i++ {
+		a := c.Args[i]
+		switch {
+		case a == "--expression" || scriptFlag.MatchString(a) && c.Program != "jq" && c.Program != "yq":
+			scripted = true
+			i++
+		case strings.HasPrefix(a, "--expression="):
+			scripted = true
+		case a == "-f" || a == "--file" || a == "--from-file":
+			scripted = true
+			if i+1 < len(c.Args) {
+				i++
+				files = append(files, c.Args[i])
+			}
+		case a == "--arg" || a == "--argjson":
+			i += 2
+		case (a == "-v" || a == "-F") && strings.HasSuffix(c.Program, "awk"):
+			i++
+		case a == "" && i > 0 && c.Args[i-1] == "-i": // macOS: sed -i '' SCRIPT FILE
+		case !strings.HasPrefix(a, "-"):
+			if c.Program == "yq" && len(operands) == 0 && slices.Contains([]string{"e", "ea", "eval", "eval-all"}, a) {
+				continue
+			}
+			operands = append(operands, a)
+		}
+	}
+	if !scripted && len(operands) > 0 {
+		operands = operands[1:]
+	}
+	return append(files, operands...)
 }
 
 // namedFiles gives every path in a command's arguments, except in those that are text.
@@ -349,6 +418,8 @@ func namedFiles(c shell.Command) []named {
 		return nil // Parse lists eval's commands on their own
 	case slices.Contains(searchers, c.Program):
 		return allCandidates(searchedFiles(c.Program, c.Args))
+	case isEditor(c):
+		return allCandidates(editedFiles(c))
 	}
 	return allCandidates(slices.DeleteFunc(withoutText(c), func(a string) bool {
 		return c.Script != "" && a == c.Script || isRemote(c, a)
@@ -360,14 +431,16 @@ func namedFiles(c shell.Command) []named {
 // it takes whole folders.
 func shownFiles(c shell.Command, s *space) (files []named, folder bool) {
 	switch {
+	case isEditor(c):
+		return allCandidates(editedFiles(c)), false
 	case slices.Contains(showers, c.Program):
-		return allCandidates(c.Args), c.Program == "zip" || c.Program == "7z"
+		return allCandidates(withoutText(c)), c.Program == "zip" || c.Program == "7z"
 	case slices.Contains(searchers, c.Program):
 		return allCandidates(searchedFiles(c.Program, c.Args)), false
 	case slices.Contains(copiers, c.Program):
 		return allCandidates(copied(c)), true
 	case c.Program == "tar":
-		return allCandidates(packed(c.Args, s)), true
+		return allCandidates(packed(withoutText(c), s)), true
 	case sendsFiles(c):
 		return allCandidates(withoutText(c)), false
 	case coders.MatchString(c.Program):
@@ -392,6 +465,10 @@ func isRemote(c shell.Command, a string) bool {
 
 // copied gives a copier's arguments without its target, and without remote paths.
 func copied(c shell.Command) (args []string) {
+	if c.Program == "install" && slices.ContainsFunc(c.Args, makesFolders.MatchString) {
+		return nil
+	}
+	c.Args = withoutText(c)
 	target := -1 // the last operand, unless an option names the target
 	for i, a := range c.Args {
 		if !strings.HasPrefix(a, "-") {
@@ -410,7 +487,7 @@ func copied(c shell.Command) (args []string) {
 	}
 	for i, a := range c.Args {
 		// Keep the word before each argument right: scp -i KEY names a key to use.
-		if c.Program == "scp" && i > 0 && c.Args[i-1] == "-i" {
+		if c.Program == "scp" && i > 0 && scpKey.MatchString(c.Args[i-1]) {
 			continue
 		}
 		if i != target && !isRemote(c, a) {
@@ -419,6 +496,11 @@ func copied(c shell.Command) (args []string) {
 	}
 	return args
 }
+
+var (
+	makesFolders = regexp.MustCompile(`^(-[A-Za-z]*d|--directory)$`) // install -d
+	scpKey       = regexp.MustCompile(`^-[A-Za-z0-9]*i$`)
+)
 
 var targetFlag = regexp.MustCompile(`^-[A-Za-z]*t$`) // -t, -vt
 
@@ -448,12 +530,16 @@ func packed(args []string, s *space) (files []string) {
 
 var tarCreates = regexp.MustCompile(`^-?[A-BD-Za-eg-z]*[cru]`) // before any f or C, which take a value
 
-// foundKey blocks find -exec when it passes a key to a program that shows it.
+// foundKey blocks find -exec when it passes a key to a program that shows it. From a
+// folder above ~/.ssh, only a -name that fits a key counts: a wide search is like grep -r.
 func (g *guard) foundKey(c shell.Command, s *space) (why string) {
 	keys := realpath(g.home + "/.ssh")
 	for _, start := range c.Starts {
 		for _, dir := range s.paths(start) {
-			if inside(keys, dir) {
+			if inside(keys, dir) && dir != keys {
+				if c.Name == "*" {
+					continue
+				}
 				dir = keys
 			}
 			if !inside(dir, keys) {
@@ -536,7 +622,7 @@ var searchValues = []string{"after-context", "before-context", "binary-files", "
 
 // keyFolder reports whether a real path is ~/.ssh or a folder in it.
 func (g *guard) keyFolder(path string) bool {
-	return inside(path, realpath(g.home+"/.ssh")) && isDir(path)
+	return g.cfg.PrivateKeys && inside(path, realpath(g.home+"/.ssh")) && isDir(path)
 }
 
 // listed reports whether a real path is one of the user's own protected paths.

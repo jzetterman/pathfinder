@@ -24,7 +24,7 @@ const (
 	maxWords  = 256 // words one brace expansion may add
 )
 
-// Hidden stands in a word for a command substitution, whose result is not known.
+// Hidden stands in a word for a command or process substitution, whose result is not known.
 const Hidden = "$(...)"
 
 // Var is an assignment, as in NAME=value cmd, env NAME=value cmd or export NAME=value.
@@ -38,6 +38,7 @@ type Command struct {
 	Script  string   // the argument that Parse read as a script, as in sh -c SCRIPT
 	Words   []string // every word as written, wrappers and assignments included
 	Files   []string // redirection targets
+	Writes  []string // those that > replaces
 	Starts  []string // for a command of find -exec: the folders find starts in,
 	Name    string   // and its -name, or *
 	Texts   []string // here-documents and here-strings it reads, or that a substitution in its words reads
@@ -158,6 +159,9 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 			input = append(input, text(r.Word))
 		case r.Word != nil && r.Op != syntax.DplIn && r.Op != syntax.DplOut:
 			c.Files = append(c.Files, text(r.Word))
+			if r.Op != syntax.RdrIn && r.Op != syntax.RdrInOut && r.Op != syntax.AppOut && r.Op != syntax.AppAll {
+				c.Writes = append(c.Writes, text(r.Word))
+			}
 		}
 	}
 	var args []word
@@ -339,7 +343,7 @@ func part(b *strings.Builder, p syntax.WordPart, quoted bool) {
 		for _, q := range p.Parts {
 			part(b, q, true)
 		}
-	case *syntax.CmdSubst:
+	case *syntax.CmdSubst, *syntax.ProcSubst: // Walk reaches the commands inside
 		b.WriteString(Hidden)
 	default:
 		_ = syntax.NewPrinter().Print(b, &syntax.Word{Parts: []syntax.WordPart{p}})
@@ -397,7 +401,7 @@ var wrappers = map[string]wrapper{
 }
 
 var (
-	shells    = []string{"sh", "bash", "zsh", "dash", "ksh"}
+	shells    = []string{"sh", "bash", "zsh", "dash", "ksh", "fish"}
 	assigning = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\+?=`)
 )
 

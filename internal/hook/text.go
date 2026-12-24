@@ -34,8 +34,14 @@ func checkText(script *shell.Script, after func([]shell.Command) *space) string 
 				texts = append(texts, inputTexts(script, c)...)
 				continue
 			}
-			if w := slices.IndexFunc(script.Commands[:i], func(w shell.Command) bool { return slices.Contains(w.Files, name) }); w >= 0 {
-				texts = append(texts, script.Commands[w].Texts...) // this script writes the file first
+			replaced := false // this script writes the file first
+			for _, w := range script.Commands[:i] {
+				if slices.Contains(w.Files, name) {
+					texts = append(texts, w.Texts...)
+					replaced = replaced || slices.Contains(w.Writes, name)
+				}
+			}
+			if replaced {
 				continue
 			}
 			for _, path := range slices.Backward(after(script.Commands[:i]).at(c).in(c).paths(name)) { // the last cd first

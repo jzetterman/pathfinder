@@ -241,7 +241,7 @@ func syncMain(root string, write bool) (string, error) {
 				"synced. If that checkout is yours, sync it after you commit. If not, leave it alone and tell the user " +
 				"that its " + branch + " is behind origin/" + branch + ".", nil
 		}
-		_, err = gitEnv(scriptEnv(), 60*time.Second, checkout, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", remote)
+		_, err = gitEnv(scriptEnv(), 60*time.Second, checkout, "merge", "--ff-only", "--no-squash", "--no-overwrite-ignore", "--quiet", remote)
 	}
 	if err != nil {
 		return "", err

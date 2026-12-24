@@ -383,7 +383,11 @@ func TestMergeInTheEnvironmentsRepo(t *testing.T) {
 	clone, _ := m.merged(true)
 	m.env["GH_REPO"] = "other/repo"
 	m.contains(m.afterMerge(clone, "gh pr merge 7"), "other/repo")
+	m.git(clone, "config", "branch.main.mergeOptions", "--squash")
 	m.contains(m.afterMerge(clone, "env -u GH_REPO gh pr merge 7"), "Synced local main")
+	if main, remote := m.git(clone, "rev-parse", "main"), m.git(clone, "rev-parse", "origin/main"); main != remote {
+		t.Errorf("main is at %s, not %s", main, remote)
+	}
 }
 
 // TestPatchInText: a patch header in a document is not a patch.
@@ -450,4 +454,33 @@ func TestCredentialNames(t *testing.T) {
 	for _, name := range []string{"GOPRIVATE=", "KEYBOARD=", "PWD="} {
 		m.contains(got, "\n"+name)
 	}
+}
+
+// TestPathsInText: a script, a pattern to leave out and a nested command are not files.
+func TestPathsInText(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[guard]\npaths = [\"~/secret\"]\n")
+	m.keys()
+	m.write(m.home+"/secret/a", "x")
+	m.expect("allow",
+		`sed -i "s|IdentityFile .*|IdentityFile ~/.ssh/id_rsa|" ~/.ssh/config`, `sed -i '' 's|~/.ssh/id_rsa|x|' ansible.cfg`,
+		`sed -n -e 's|~/.ssh/id_rsa|x|p' a.txt`, `perl -pi -e 's|~/.ssh/id_rsa|x|' a.txt`, `sed 's|~/secret/a|x|' a.txt`,
+		`yq -i '.key = "~/.ssh/id_rsa"' c.yml`, `yq eval '.key = "~/.ssh/id_rsa"' c.yml`,
+		`jq --arg key "$HOME/.ssh/id_rsa" '.path=$key' c.json`, `awk -v k=~/.ssh/id_rsa '{print k}' a.txt`,
+		"tar czf b.tgz --exclude=$HOME/.ssh $HOME", "tar czf b.tgz --exclude=.ssh -C ~ .", "tar czf b.tgz --exclude=$HOME/secret $HOME",
+		`rsync -a --exclude "$HOME/.ssh" ~/ /mnt/backup/`, "cd ~ && zip -r /tmp/b.zip . -x '.ssh/*'",
+		"find ~ -not -path '*/.ssh/*' -type f -exec grep -l foo {} +", "find ~ -maxdepth 1 -type f -exec grep -l PATH {} +",
+		"diff <(ssh-keygen -y -f ~/.ssh/id_rsa) ~/.ssh/id_rsa.pub", "scp -ri ~/.ssh/id_rsa dir h:",
+		"install -d -m 700 ~/.ssh ~/.ssh/sub")
+	m.expect("deny",
+		"sed -n p ~/.ssh/id_rsa", "sed -n -e p ~/.ssh/id_rsa", "sed -f ~/.ssh/id_rsa x", "awk '{print}' ~/.ssh/id_rsa", "jq -R . ~/.ssh/id_rsa",
+		"tar czf b.tgz -C ~ secret", "tar czf b.tgz -C ~ secret/a", "tar xzf b.tgz -C ~/secret", "cp x ~/secret/", "cat ~/secret/a",
+		"tar czf b.tgz --exclude=x ~/.ssh", "zip -r b.zip ~/.ssh -x '*.pub'", "diff <(cat ~/.ssh/id_rsa) x",
+		"perl -ne 'print' ~/.ssh/id_rsa", "perl -pe '' ~/.ssh/id_rsa", "batcat ~/.ssh/id_rsa", "fish -c 'cat ~/.ssh/id_rsa'",
+		"install -m 600 ~/.ssh/id_rsa /tmp/x")
+
+	m = newMachine(t, "[guard]\ncommit-text = true\n")
+	m.write(m.repo+"/msg.txt", "a pivotal day\n")
+	m.expect("deny", "echo more >> msg.txt && git commit -F msg.txt", "wc -c < msg.txt && git commit -F msg.txt")
+	m.expect("allow", "echo plain > msg.txt && git commit -F msg.txt")
 }
