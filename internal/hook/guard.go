@@ -320,7 +320,7 @@ func changesSigner(args []string) bool {
 	if slices.Contains(signingCommands, command) {
 		for i, a := range rest {
 			message := i > 0 && messageFlag.MatchString(rest[i-1])
-			if !message && (signerFlag.MatchString(a) || command == "tag" && signerTag.MatchString(a)) {
+			if !message && (signerFlag.MatchString(a) || command == "tag" && (a == "--local-user" || signerTag.MatchString(a))) {
 				return true
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -39,8 +40,7 @@ type Command struct {
 	Words   []string // every word as written, wrappers and assignments included
 	Files   []string // redirection targets
 	Writes  []string // those that > replaces
-	Starts  []string // for a command of find -exec: the folders find starts in,
-	Name    string   // and its -name, or *
+	Found   Found    // for a command of find -exec: what find passes to it
 	Texts   []string // here-documents and here-strings it reads, or that a substitution in its words reads
 	Vars    []Var    // assignments this command makes
 	Unset   []string // variables that env -u takes from it
@@ -49,6 +49,9 @@ type Command struct {
 	Root    []string // the tools it takes root with, such as sudo
 	Via     []string // the wrappers in front of the program, such as env and sudo
 }
+
+// Found is where find looks, and the names it takes and leaves out. A -name * is no name.
+type Found struct{ Starts, Names, Without []string }
 
 // Script is everything Parse found.
 type Script struct {
@@ -140,7 +143,7 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 	c := Command{
 		Unset: slices.Clone(outer.Unset), Cleared: outer.Cleared,
 		Dirs: slices.Clone(outer.Dirs), Root: slices.Clone(outer.Root),
-		Starts: outer.Starts, Name: outer.Name,
+		Found: outer.Found,
 	}
 	syntax.Walk(stmt, func(node syntax.Node) bool {
 		if r, ok := node.(*syntax.Redirect); ok && r.Hdoc != nil {
@@ -491,6 +494,12 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 	case slices.Contains(shells, c.Program):
 		if script, ok := shellScript(c.Args); ok {
 			c.Script = script
+			_, _, at := shellOptions(c.Args)
+			for i, value := range c.Args[min(at+2, len(c.Args)):] { // after the script and $0
+				s.bind(strconv.Itoa(i+1), value)
+				s.bind("@", value)
+				s.bind("*", value)
+			}
 			s.parse(script, *c, depth+1)
 		}
 	case c.Program == "eval":
@@ -502,7 +511,7 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 	case c.Program == "find":
 		inner := *c
 		var commands []string
-		commands, inner.Starts, inner.Name = findCommands(c.Args)
+		commands, inner.Found = findCommands(c.Args)
 		for _, command := range commands {
 			s.parse(command, inner, depth+1)
 		}
@@ -510,9 +519,8 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 }
 
 // findCommands gives the commands that find runs with -exec and its kind, the folders it
-// starts in, and its -name.
-func findCommands(args []string) (out, starts []string, name string) {
-	name = "*"
+// starts in, and its names.
+func findCommands(args []string) (out []string, found Found) {
 	for len(args) > 0 && slices.Contains([]string{"-H", "-L", "-P"}, args[0]) {
 		args = args[1:]
 	}
@@ -520,16 +528,19 @@ func findCommands(args []string) (out, starts []string, name string) {
 		if strings.HasPrefix(a, "-") || a == "(" || a == "!" {
 			break
 		}
-		starts = append(starts, a)
+		found.Starts = append(found.Starts, a)
 	}
-	if len(starts) == 0 {
-		starts = []string{"."}
+	if len(found.Starts) == 0 {
+		found.Starts = []string{"."}
 	}
 	for i, a := range args {
-		negated := i > 0 && (args[i-1] == "!" || args[i-1] == "-not")
-		if (a == "-name" || a == "-iname") && !negated && i+1 < len(args) {
-			name = args[i+1]
-			break
+		if a != "-name" && a != "-iname" || i+1 == len(args) || args[i+1] == "*" {
+			continue
+		}
+		if i > 0 && (args[i-1] == "!" || args[i-1] == "-not") {
+			found.Without = append(found.Without, args[i+1])
+		} else {
+			found.Names = append(found.Names, args[i+1])
 		}
 	}
 	for i := 0; i < len(args); i++ {
@@ -542,7 +553,7 @@ func findCommands(args []string) (out, starts []string, name string) {
 		}
 		out = append(out, join(command))
 	}
-	return out, starts, name
+	return out, found
 }
 
 // programName is the base name of a program. Under WSL, git.exe is Windows' git.

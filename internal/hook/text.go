@@ -38,6 +38,9 @@ func checkText(script *shell.Script, after func([]shell.Command) *space) string 
 			for _, w := range script.Commands[:i] {
 				if slices.Contains(w.Files, name) {
 					texts = append(texts, w.Texts...)
+					if w.Program == "echo" || w.Program == "printf" {
+						texts = append(texts, w.Args...)
+					}
 					replaced = replaced || slices.Contains(w.Writes, name)
 				}
 			}
@@ -86,6 +89,17 @@ func inputTexts(script *shell.Script, c shell.Command) (out []string) {
 	return out
 }
 
+// ghCommand is gh's arguments without a -R REPO before the command.
+func ghCommand(args []string) []string {
+	for len(args) > 1 && strings.HasPrefix(args[0], "-") {
+		if args[0] == "-R" || args[0] == "--repo" {
+			args = args[1:]
+		}
+		args = args[1:]
+	}
+	return args
+}
+
 // messageParts gives the message texts and message files of a git commit, or of a gh
 // command that writes to a pull request or an issue.
 func messageParts(c shell.Command) (texts, files []string) {
@@ -100,13 +114,7 @@ func messageParts(c shell.Command) (texts, files []string) {
 		}
 		textFlags, fileFlags, shortText, shortFile, rest = []string{"--message"}, []string{"--file"}, "m", "F", args
 	case "gh":
-		args := c.Args
-		for len(args) > 1 && strings.HasPrefix(args[0], "-") { // -R REPO before the command
-			if args[0] == "-R" || args[0] == "--repo" {
-				args = args[1:]
-			}
-			args = args[1:]
-		}
+		args := ghCommand(c.Args)
 		if len(args) < 2 || args[0] != "pr" && args[0] != "issue" ||
 			!slices.Contains([]string{"create", "edit", "comment", "review"}, args[1]) {
 			return nil, nil

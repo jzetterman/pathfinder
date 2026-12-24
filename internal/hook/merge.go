@@ -154,26 +154,26 @@ func pullState(root, selector string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// usesFilter reports whether a file in one of the commits can go through a Git filter:
-// one that .gitattributes, the clone's own attributes or the user's attributes name.
-func usesFilter(root string, commits ...string) bool {
-	args := append([]string{"grep", "-qE", `(^|[[:space:]])filter=`}, commits...)
-	if _, err := git(root, append(args, "--", ":(glob)**/.gitattributes")...); err == nil {
+// usesFilter reports whether an update of checkout from one commit to another can run a
+// Git filter. The commits' .gitattributes can name one, and so can a file that only this
+// checkout, the clone or the user has, which check-attr reads.
+func usesFilter(checkout, from, to string) bool {
+	if _, err := git(checkout, "grep", "-qE", `(^|[[:space:]])filter=`, from, to, "--", ":(glob)**/.gitattributes"); err == nil {
 		return true
 	}
-	own, _ := gitLine(root, "rev-parse", "--git-path", "info/attributes")
-	users, err := gitLine(root, "config", "--type=path", "--get", "core.attributesFile")
+	files, err := git(checkout, "diff", "--name-only", "--no-renames", "-z", from, to)
 	if err != nil {
-		config := os.Getenv("XDG_CONFIG_HOME")
-		if config == "" {
-			config = os.Getenv("HOME") + "/.config"
-		}
-		users = config + "/git/attributes"
+		return true
 	}
-	return slices.ContainsFunc([]string{own, users}, func(path string) bool {
-		data, err := os.ReadFile(abs(path, root))
-		return err == nil && strings.Contains(string(data), "filter=")
-	})
+	// Each file gives three fields: its name, "filter" and the filter's name.
+	out, err := gitInput(files, cleanEnv(), 30*time.Second, checkout, "check-attr", "--stdin", "-z", "filter")
+	fields := strings.Split(out, "\x00")
+	for i := 2; i < len(fields); i += 3 {
+		if fields[i] != "unspecified" && fields[i] != "unset" {
+			return true
+		}
+	}
+	return err != nil
 }
 
 // syncMain fast-forwards the local default branch to origin's and says what it did. A
@@ -226,7 +226,7 @@ func syncMain(root string, write bool) (string, error) {
 	} else {
 		// A filter such as Git LFS's may need a sign-in, and one that fails leaves the
 		// files half updated.
-		if usesFilter(root, local, remote) {
+		if usesFilter(checkout, local, remote) {
 			return "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git filter, such " +
 				"as Git LFS, so it was not synced. If that checkout is yours, run git pull --ff-only there.", nil
 		}

@@ -80,7 +80,7 @@ func cdTargets(program string, args []string) (operands []string, physical bool)
 	return operands, strings.LastIndex(flags, "P") > strings.LastIndex(flags, "L")
 }
 
-var variable = regexp.MustCompile(`\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?:[%#][^}]*)?\})`)
+var variable = regexp.MustCompile(`\$(?:([A-Za-z_][A-Za-z0-9_]*|[1-9@*])|\{([A-Za-z_][A-Za-z0-9_]*|[1-9@*])(?:[%#][^}]*)?\})`)
 
 // expand gives the words that a word can become with the variables the command sets
 // itself, and HOME and PWD. ${NAME%...} counts as NAME. A word that needs a value the
@@ -237,7 +237,7 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 		from  *space
 	}{{append(namedFiles(c), candidates(c.Path, "")...), s}, {files, &moved}} {
 		for _, w := range check.words {
-			for _, p := range check.from.paths(w.path) {
+			for _, p := range check.from.either(w.path) {
 				if g.listed(p) {
 					return listedPath(p)
 				}
@@ -330,7 +330,8 @@ func allCandidates(args []string) (out []named) {
 
 // sendsFiles reports whether git or gh opens files outside the repo.
 func sendsFiles(c shell.Command) bool {
-	return c.Program == "gh" && len(c.Args) > 0 && (c.Args[0] == "gist" || c.Args[0] == "release") ||
+	command := append(ghCommand(c.Args), "")[0]
+	return c.Program == "gh" && (command == "gist" || command == "release") ||
 		c.Program == "git" && slices.Contains(c.Args, "--no-index")
 }
 
@@ -357,6 +358,9 @@ func withoutText(c shell.Command) (args []string) {
 			for i+1 < len(c.Args) && !strings.HasPrefix(c.Args[i+1], "-") {
 				i++
 			}
+		case c.Program == "gh":
+			file, _, _ := strings.Cut(a, "#") // FILE#LABEL
+			args = append(args, file)
 		default:
 			args = append(args, a)
 		}
@@ -447,6 +451,9 @@ func shownFiles(c shell.Command, s *space) (files []named, folder bool) {
 		for i, a := range c.Args {
 			if i > 0 && slices.Contains([]string{"-c", "-e", "-p", "-r", "--eval", "--print"}, c.Args[i-1]) {
 				files = append(files, candidates(a, "")...)
+				if strings.Contains(a, "argv") && strings.Contains(a, "open(") {
+					files = append(files, allCandidates(c.Args[i+1:])...)
+				}
 			}
 		}
 	}
@@ -505,7 +512,7 @@ var (
 var targetFlag = regexp.MustCompile(`^-[A-Za-z]*t$`) // -t, -vt
 
 // packed gives the files that tar puts in an archive, or none when it reads one. Each -C
-// moves s, as it moves tar.
+// counts for the names after it, so it gives real paths.
 func packed(args []string, s *space) (files []string) {
 	creates := false
 	for i, a := range args {
@@ -522,7 +529,7 @@ func packed(args []string, s *space) (files []string) {
 		} else if dir, ok := strings.CutPrefix(args[i], "--directory="); ok {
 			s.move(dir)
 		} else {
-			files = append(files, args[i])
+			files = append(files, s.either(args[i])...)
 		}
 	}
 	return files
@@ -534,10 +541,10 @@ var tarCreates = regexp.MustCompile(`^-?[A-BD-Za-eg-z]*[cru]`) // before any f o
 // folder above ~/.ssh, only a -name that fits a key counts: a wide search is like grep -r.
 func (g *guard) foundKey(c shell.Command, s *space) (why string) {
 	keys := realpath(g.home + "/.ssh")
-	for _, start := range c.Starts {
+	for _, start := range c.Found.Starts {
 		for _, dir := range s.paths(start) {
 			if inside(keys, dir) && dir != keys {
-				if c.Name == "*" {
+				if len(c.Found.Names) == 0 {
 					continue
 				}
 				dir = keys
@@ -549,7 +556,12 @@ func (g *guard) foundKey(c shell.Command, s *space) (why string) {
 				if err != nil || d.IsDir() {
 					return nil
 				}
-				if ok, _ := filepath.Match(c.Name, d.Name()); ok && g.privateKey(path) {
+				fits := func(pattern string) bool {
+					ok, _ := filepath.Match(strings.ToLower(pattern), strings.ToLower(d.Name()))
+					return ok
+				}
+				if (len(c.Found.Names) == 0 || slices.ContainsFunc(c.Found.Names, fits)) &&
+					!slices.ContainsFunc(c.Found.Without, fits) && g.privateKey(path) {
 					why = keyPath(path)
 					return fs.SkipAll
 				}
@@ -631,7 +643,7 @@ func (g *guard) listed(path string) bool {
 		if p == "~" || strings.HasPrefix(p, "~/") {
 			p = g.home + p[1:]
 		}
-		return filepath.IsAbs(p) && inside(path, realpath(p))
+		return filepath.IsAbs(p) && (inside(path, filepath.Clean(p)) || inside(path, realpath(p)))
 	})
 }
 
