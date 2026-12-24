@@ -33,10 +33,12 @@ type Var struct{ Name, Value string }
 // Command is one simple command with its wrappers taken off.
 type Command struct {
 	Program string   // base name; "" when only assignments, redirections or a lookup are left
+	Path    string   // the program as written
 	Args    []string // the program's arguments
+	Script  string   // the argument that Parse read as a script, as in sh -c SCRIPT
 	Words   []string // every word as written, wrappers and assignments included
 	Files   []string // redirection targets
-	Texts   []string // here-documents it reads, or that a substitution in its words reads
+	Texts   []string // here-documents and here-strings it reads, or that a substitution in its words reads
 	Vars    []Var    // assignments this command makes
 	Unset   []string // variables that env -u takes from it
 	Cleared bool     // env -i, sudo or pkexec gives it a new environment
@@ -140,6 +142,8 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 	syntax.Walk(stmt, func(node syntax.Node) bool {
 		if r, ok := node.(*syntax.Redirect); ok && r.Hdoc != nil {
 			c.Texts = append(c.Texts, text(r.Hdoc))
+		} else if ok && r.Op == syntax.WordHdoc {
+			c.Texts = append(c.Texts, text(r.Word))
 		}
 		return true
 	})
@@ -230,10 +234,13 @@ func assignText(a *syntax.Assign) string {
 }
 
 // word is a word's text, and whether it can expand to nothing, so that the next word
-// is the program: $(true) sudo ls.
+// is the program: $(true) sudo ls. For a program named by a variable or a lookup, it has
+// the variable or the likely name: $SSH, ${SSH:-ssh}, $(command -v ssh).
 type word struct {
-	text   string
-	vanish bool
+	text     string
+	vanish   bool
+	variable string
+	likely   string
 }
 
 // words gives the text of each word after brace expansion: {,}sudo is two words.
@@ -255,10 +262,42 @@ func words(in []*syntax.Word) (out []word) {
 			if t == "" && len(parts) > 1 {
 				continue
 			}
-			out = append(out, word{t, vanishes(p)})
+			variable, likely := standsFor(p)
+			out = append(out, word{t, vanishes(p), variable, likely})
 		}
 	}
 	return out
+}
+
+// standsFor reads a word that is only a variable or a lookup. See word.
+func standsFor(w *syntax.Word) (variable, likely string) {
+	parts := w.Parts
+	if len(parts) == 1 {
+		if q, ok := parts[0].(*syntax.DblQuoted); ok {
+			parts = q.Parts
+		}
+	}
+	if len(parts) != 1 {
+		return "", ""
+	}
+	switch p := parts[0].(type) {
+	case *syntax.ParamExp:
+		if p.Param != nil {
+			variable = p.Param.Value
+		}
+		if p.Exp != nil && (p.Exp.Op == syntax.DefaultUnset || p.Exp.Op == syntax.DefaultUnsetOrNull) {
+			likely = text(p.Exp.Word)
+		}
+	case *syntax.CmdSubst:
+		if len(p.Stmts) == 1 {
+			if c, ok := p.Stmts[0].Cmd.(*syntax.CallExpr); ok && len(c.Args) > 1 {
+				if name := text(c.Args[0]); name == "which" || name == "command" {
+					likely = text(c.Args[len(c.Args)-1])
+				}
+			}
+		}
+	}
+	return variable, likely
 }
 
 func vanishes(w *syntax.Word) bool {
@@ -331,6 +370,7 @@ var wrappers = map[string]wrapper{
 	"caffeinate": {short: "tw"},
 	"command":    {},
 	"exec":       {short: "a"},
+	"repeat":     {operands: 1}, // zsh
 	"ionice":     {short: "cnpPu"},
 	"nice":       {short: "n", long: []string{"adjustment"}},
 	"nocorrect":  {}, // zsh
@@ -341,7 +381,7 @@ var wrappers = map[string]wrapper{
 	"stdbuf":     {short: "ioe", long: []string{"input", "output", "error"}},
 	"time":       {short: "fo", long: []string{"format", "output"}},
 	"timeout":    {short: "ks", long: []string{"kill-after", "signal"}, operands: 1},
-	"xargs": {short: "adEILnPs", long: []string{"arg-file", "delimiter", "max-lines",
+	"xargs": {short: "adEIJLnPRSs", long: []string{"arg-file", "delimiter", "max-lines",
 		"max-args", "max-procs", "max-chars", "process-slot-var"}},
 
 	"doas":   {short: "Cu", root: true},
@@ -367,6 +407,16 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 	vars := false // after env or sudo, NAME=value is an assignment
 	for i < len(args) {
 		w := args[i]
+		if values := s.Bound[w.variable]; w.variable != "" && len(values) > 0 {
+			w.likely = values[len(values)-1]
+		}
+		if w.likely != "" && !strings.ContainsAny(w.likely, " $`") {
+			w = word{text: w.likely}
+		}
+		if w.vanish && i+1 < len(args) && strings.HasPrefix(args[i+1].text, "-") {
+			c.Args = texts(args[i+1:]) // an option follows, so this is a program with an unknown name
+			break
+		}
 		if w.vanish {
 			i++
 			continue
@@ -385,7 +435,7 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			i, script = env(c, args, i+1)
 			vars = true
 			if script != "" {
-				s.parse(script+" "+join(args[min(i, len(args)):]), *c, depth+1)
+				s.parse("env "+script+" "+join(args[min(i, len(args)):]), *c, depth+1)
 				return
 			}
 			continue
@@ -393,21 +443,34 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		if name == "su" {
 			c.Program, c.Args = name, texts(args[i+1:])
 			c.Root, c.Via, c.Cleared = append(c.Root, name), append(c.Via, name), true
-			s.parse(suScript(c.Args), *c, depth+1)
+			c.Path, c.Script = w.text, suScript(c.Args)
+			s.parse(c.Script, *c, depth+1)
 			return
 		}
 		wrap, ok := wrappers[name]
 		if !ok {
-			c.Program, c.Args = name, texts(args[i+1:])
+			c.Program, c.Path, c.Args = name, w.text, texts(args[i+1:])
 			break
-		}
-		if name == "command" && i+1 < len(args) && (args[i+1].text == "-v" || args[i+1].text == "-V") {
-			return // a lookup, not a launch
 		}
 		c.Via = append(c.Via, name)
 		vars = wrap.vars
 		start := i + 1
 		i = wrap.skip(c, args, start)
+		has := func(letters string) bool {
+			return slices.ContainsFunc(args[start:i], func(a word) bool {
+				return len(a.text) > 1 && a.text[0] == '-' && a.text[1] != '-' && strings.ContainsAny(a.text, letters)
+			})
+		}
+		switch {
+		case name == "command" && has("vV"):
+			return // a lookup, not a launch
+		case name == "exec" && has("c"):
+			c.Cleared = true
+		case name == "sudo" && (has("e") || slices.Contains(texts(args[start:i]), "--edit")):
+			c.Root, c.Cleared = append(c.Root, name), true
+			c.Program, c.Args = "sudoedit", texts(args[i:])
+			return
+		}
 		if wrap.root && !(name == "systemd-run" && slices.Contains(texts(args[start:i]), "--user")) {
 			c.Root, c.Cleared = append(c.Root, name), true
 		}
@@ -415,6 +478,7 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 	switch {
 	case slices.Contains(shells, c.Program):
 		if script, ok := shellScript(c.Args); ok {
+			c.Script = script
 			s.parse(script, *c, depth+1)
 		}
 	case c.Program == "eval":
@@ -621,7 +685,8 @@ func suScript(args []string) string {
 		if value, ok := strings.CutPrefix(arg, "--command="); ok {
 			return value
 		}
-		if (arg == "-c" || arg == "--command") && i+1 < len(args) {
+		short := len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.HasSuffix(arg, "c") // -c, -lc
+		if (short || arg == "--command") && i+1 < len(args) {
 			return args[i+1]
 		}
 	}

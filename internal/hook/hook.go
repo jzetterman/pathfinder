@@ -76,7 +76,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		}
 	}
 	result = run(h, event)
-	if broken != nil && result.Exit == 0 {
+	if broken != nil && result == (Result{}) { // a message from the hook itself goes first
 		result = failed(broken) // exit 1 shows the reason to the user and blocks nothing
 	}
 	return result
@@ -147,10 +147,10 @@ func readEvent(r io.Reader) (Event, error) {
 	return e, err
 }
 
-// command is the shell command of the tool call. A patch in the same field is not one.
+// command is the shell command of the tool call. Codex sends a patch in the same field.
 func (e Event) command() (string, bool) {
 	command, ok := e.Input["command"].(string)
-	return command, ok && !strings.Contains(command, "*** Begin Patch")
+	return command, ok && !strings.HasPrefix(strings.TrimSpace(command), "*** Begin Patch")
 }
 
 // workdir is where the command starts. Codex names it apart from the session's cwd.

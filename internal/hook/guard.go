@@ -209,6 +209,7 @@ var (
 	signerKeys    = regexp.MustCompile(`(?i)^(user\.signingkey|gpg\.(format|program)|gpg\.\w+\.program|(commit|tag)\.gpgsign)$`)
 	signerSection = regexp.MustCompile(`(?i)^(user|gpg(\..+)?|commit|tag)$`)
 	signerFlag    = regexp.MustCompile(`^(--no-gpg-sign|-S.+|--gpg-sign=.+|--local-user=.+)$`)
+	signerTag     = regexp.MustCompile(`^-[A-Za-z]*u`)              // git tag -u KEY
 	messageFlag   = regexp.MustCompile(`^(-[A-Za-z]*m|--message)$`) // the next word is text
 	configWrites  = []string{"--add", "--remove-section", "--rename-section", "--replace-all", "--unset", "--unset-all"}
 	configReads   = []string{"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
@@ -320,7 +321,7 @@ func changesSigner(args []string) bool {
 				return true
 			}
 		}
-		return command == "tag" && slices.Index(rest, "-u") >= 0 && slices.Index(rest, "-u") < len(rest)-1
+		return command == "tag" && slices.ContainsFunc(rest, signerTag.MatchString)
 	}
 	if command != "config" || len(rest) == 0 {
 		return false

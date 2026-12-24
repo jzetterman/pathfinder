@@ -203,7 +203,9 @@ var (
 	// --private-key PATH, --ssh-key-file=PATH and IdentityFile=PATH.
 	keyOption = regexp.MustCompile(`(?i)(?:key|identity|ssh)[\w-]*$`)
 	// otherI are programs whose -i does not name a key.
-	otherI = append([]string{"base64", "gbase64", "gsed", "perl", "ruby", "sed"}, searchers...)
+	otherI = append([]string{"base64", "cp", "ln", "mv", "rm", "gbase64", "gsed", "perl", "ruby", "sed"}, searchers...)
+	// remote is a path on another machine, as scp and rsync write it.
+	remote = regexp.MustCompile(`^[\w.@-]+:`)
 	// copiers take a whole folder.
 	copiers = []string{"7z", "cp", "mv", "rsync", "scp", "tar", "zip"}
 )
@@ -218,17 +220,28 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 			return why
 		}
 	}
-	if slices.Contains(textPrograms, c.Program) && !sendsFiles(c) || g.runsScript(c) {
-		return ""
+	for _, p := range s.paths(c.Path) {
+		if strings.Contains(c.Path, "/") && g.listed(p) {
+			return listedPath(p)
+		}
+	}
+	if slices.Contains(textPrograms, c.Program) && !sendsFiles(c) || c.Program == "eval" {
+		return "" // Parse lists eval's commands on their own
 	}
 	s = s.at(c)
-	args := c.Args
+	args := slices.Clone(c.Args)
 	if i := copyTarget(c); i >= 0 && !slices.ContainsFunc(s.paths(args[i]), g.listed) &&
-		slices.Contains(s.paths(args[i]), realpath(g.home+"/.ssh")) {
-		args = slices.Delete(slices.Clone(args), i, i+1) // a copy into ~/.ssh reads no key
+		slices.ContainsFunc(s.paths(args[i]), g.keyFolder) {
+		args = slices.Delete(args, i, i+1) // a copy into ~/.ssh reads no key
+	}
+	if c.Script != "" {
+		args = slices.DeleteFunc(args, func(a string) bool { return a == c.Script })
+	}
+	if c.Program == "scp" || c.Program == "rsync" {
+		args = slices.DeleteFunc(args, remote.MatchString)
 	}
 	if slices.Contains(searchers, c.Program) {
-		args = searchedFiles(args)
+		args = searchedFiles(c.Program, args)
 	}
 	before := ""
 	for _, a := range args {
@@ -274,35 +287,65 @@ func copyTarget(c shell.Command) int {
 
 var tarExtract = regexp.MustCompile(`^-?[A-Za-z]*x`)
 
-// runsScript is true for `sh -c SCRIPT` and its kind. Parse lists the script's commands
-// on their own, so its text is not checked a second time.
-func (g *guard) runsScript(c shell.Command) bool {
-	switch c.Program {
-	case "eval", "su":
-		return true
-	case "sh", "bash", "zsh", "dash", "ksh":
-		return slices.ContainsFunc(c.Args, func(a string) bool {
-			return len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.Contains(a, "c")
-		})
+// searchedFiles gives the files that grep and its kind open: those after the pattern, and
+// the value of -f. Other options that take a value do not name a file.
+func searchedFiles(program string, args []string) (files []string) {
+	short := "ABCDdefm"
+	if program == "rg" || program == "ag" || program == "ack" {
+		short = "ABCEMTdefgjmrt"
 	}
-	return false
+	pattern := false // -e or -f gave it, so every operand is a file
+	var operands []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() string {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch {
+		case a == "--":
+			operands = append(operands, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(a, "--"):
+			name, value, inline := strings.Cut(a[2:], "=")
+			if !inline && slices.Contains(searchValues, name) {
+				value = next()
+			}
+			if name == "file" {
+				files = append(files, value)
+			}
+			pattern = pattern || name == "file" || name == "regexp" || name == "files"
+		case len(a) > 1 && a[0] == '-':
+			k := strings.IndexAny(a[1:], short)
+			if k < 0 {
+				break
+			}
+			flag, value := a[k+1], a[k+2:]
+			if value == "" {
+				value = next()
+			}
+			if flag == 'f' {
+				files = append(files, value)
+			}
+			pattern = pattern || flag == 'e' || flag == 'f'
+		default:
+			operands = append(operands, a)
+		}
+	}
+	if !pattern && len(operands) > 0 {
+		operands = operands[1:]
+	}
+	return append(files, operands...)
 }
 
-// searchedFiles is grep's arguments without the pattern.
-func searchedFiles(args []string) []string {
-	for i, a := range args {
-		if a == "-e" || a == "-f" || strings.HasPrefix(a, "--regexp") || strings.HasPrefix(a, "--file") {
-			return args
-		}
-		if a == "--" {
-			return args[min(i+2, len(args)):]
-		}
-		if !strings.HasPrefix(a, "-") {
-			return args[i+1:]
-		}
-	}
-	return nil
-}
+// searchValues are the long options of grep and rg whose value can be the next word.
+var searchValues = []string{"after-context", "before-context", "binary-files", "color", "colors", "context",
+	"context-separator", "devices", "directories", "encoding", "engine", "exclude", "exclude-dir", "exclude-from", "file",
+	"glob", "iglob", "ignore-file", "include", "label", "max-columns", "max-count", "max-depth", "max-filesize", "regexp",
+	"replace", "sort", "sortr", "threads", "type", "type-not"}
 
 // homePath finds a path in the home folder anywhere in a word, as in
 // python -c "open('/home/sam/.ssh/id_rsa')".
@@ -329,7 +372,7 @@ func (g *guard) word(word, before, program string, s *space) string {
 		found = append(found, path{rest, false})
 	}
 	for _, m := range g.homePath().FindAllStringIndex(word, -1) {
-		lead := strings.TrimRight(word[:m[0]], " ")
+		lead := strings.TrimRight(word[:m[0]], ` "'`)
 		name, setting := strings.CutSuffix(lead, "=")
 		found = append(found, path{word[m[0]:m[1]], strings.HasSuffix(lead, " -i") || lead == "" && dashI ||
 			option || setting && keyOption.MatchString(name)})
@@ -338,17 +381,26 @@ func (g *guard) word(word, before, program string, s *space) string {
 		// The path before its links counts too: a key in ~/.ssh can link to another folder.
 		for _, p := range append(s.paths(f.text), s.resolved(f.text, false)...) {
 			if g.listed(p) {
-				return "Blocked: " + p + " is on the list of paths that agents may not open."
+				return listedPath(p)
 			}
 			if f.asKey || slices.Contains(keyPrograms, program) {
 				continue
 			}
-			if g.privateKey(p) || slices.Contains(copiers, program) && g.cfg.PrivateKeys && p == realpath(g.home+"/.ssh") {
+			if g.privateKey(p) || slices.Contains(copiers, program) && g.keyFolder(p) {
 				return "Blocked: " + p + " holds a private key. ssh and git use it on their own; do not open or copy it."
 			}
 		}
 	}
 	return ""
+}
+
+func listedPath(p string) string {
+	return "Blocked: " + p + " is on the list of paths that agents may not open."
+}
+
+// keyFolder reports whether a real path is ~/.ssh or a folder in it.
+func (g *guard) keyFolder(path string) bool {
+	return g.cfg.PrivateKeys && inside(path, realpath(g.home+"/.ssh")) && isDir(path)
 }
 
 // listed reports whether a real path is one of the user's own protected paths.

@@ -9,8 +9,11 @@ import (
 	"github.com/jzetterman/pathfinder/internal/shell"
 )
 
+// maxText is the largest message file to read.
+const maxText = 1 << 20
+
 // stockWords are words that mark text as written by a model.
-var stockWords = regexp.MustCompile(`(?i)\b(delve|tapestry|testament to|pivotal|seamless|utilize|game-changer|` +
+var stockWords = regexp.MustCompile(`(?i)\b(delv(?:e|ing)|tapestry|testament to|pivotal|seamless|utiliz(?:e|ing)|game-changer|` +
 	`it's worth noting|in today's fast-paced)(?:s|d|ed|ing|ly)?\b`)
 
 // checkText lints commit messages, and pull request and issue text, for em dashes and
@@ -33,8 +36,11 @@ func checkText(script *shell.Script, s *space) string {
 				continue
 			}
 			for _, path := range slices.Backward(s.at(c).in(c).paths(name)) { // the last cd first
+				if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > maxText {
+					continue
+				}
 				if data, err := os.ReadFile(path); err == nil {
-					texts = append(texts, clip(string(data), 200_000))
+					texts = append(texts, string(data))
 					break
 				}
 			}
@@ -71,11 +77,18 @@ func messageParts(c shell.Command) (texts, files []string) {
 		}
 		textFlags, fileFlags, shortText, shortFile, rest = []string{"--message"}, []string{"--file"}, "m", "F", args
 	case "gh":
-		if len(c.Args) < 2 || c.Args[0] != "pr" && c.Args[0] != "issue" ||
-			!slices.Contains([]string{"create", "edit", "comment", "review"}, c.Args[1]) {
+		args := c.Args
+		for len(args) > 1 && strings.HasPrefix(args[0], "-") { // -R REPO before the command
+			if args[0] == "-R" || args[0] == "--repo" {
+				args = args[1:]
+			}
+			args = args[1:]
+		}
+		if len(args) < 2 || args[0] != "pr" && args[0] != "issue" ||
+			!slices.Contains([]string{"create", "edit", "comment", "review"}, args[1]) {
 			return nil, nil
 		}
-		textFlags, fileFlags, shortText, shortFile, rest = []string{"--title", "--body"}, []string{"--body-file"}, "tb", "F", c.Args[2:]
+		textFlags, fileFlags, shortText, shortFile, rest = []string{"--title", "--body"}, []string{"--body-file"}, "tb", "F", args[2:]
 	default:
 		return nil, nil
 	}

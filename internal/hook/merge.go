@@ -2,6 +2,7 @@ package hook
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -35,9 +36,12 @@ func (h *Hook) postMerge(e Event) Result {
 	if help {
 		return Result{}
 	}
-	for _, v := range script.Commands[at].Vars {
-		if v.Name == "GH_REPO" && repo == "" {
-			repo = v.Value
+	if repo == "" {
+		repo = os.Getenv("GH_REPO")
+		for _, v := range script.Commands[at].Vars {
+			if v.Name == "GH_REPO" {
+				repo = v.Value
+			}
 		}
 	}
 	if strings.Contains(selector, "/pull/") {
