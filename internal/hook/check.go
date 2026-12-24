@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,15 +25,12 @@ const (
 	failedMark     = "bin/check failed"
 )
 
-// session is what the hooks remember about one session, by checkout.
+// session is what the hooks remember about the current turn of one session.
 type session struct {
-	path  string
-	Repos map[string]*repoState `json:"repos"`
-}
-
-type repoState struct {
-	Baseline string `json:"baseline"` // the files when the turn started
-	Passed   string `json:"passed"`   // the files when bin/check last passed
+	path     string
+	Root     string `json:"root"`     // the checkout the turn started in
+	Baseline string `json:"baseline"` // its files when the turn started
+	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
 }
@@ -45,17 +43,7 @@ func loadSession(home, id string) *session {
 	if data, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(data, s) // a damaged file counts as an empty one
 	}
-	if s.Repos == nil {
-		s.Repos = map[string]*repoState{}
-	}
 	return s
-}
-
-func (s *session) repo(root string) *repoState {
-	if s.Repos[root] == nil {
-		s.Repos[root] = &repoState{}
-	}
-	return s.Repos[root]
 }
 
 func (s *session) save() error {
@@ -119,66 +107,65 @@ func fingerprint(root string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// turnStart records the files at the start of a turn.
+// turnStart records the checkout and its files at the start of a turn.
 func (h *Hook) turnStart(e Event) Result {
-	root := repoRoot(e.Cwd)
-	if !h.cfg.Hooks.Check || e.Session == "" || root == "" {
+	if !h.cfg.Hooks.Check || e.Session == "" {
 		return Result{}
 	}
 	prune(h.home)
 	s := loadSession(h.home, e.Session)
-	r := s.repo(root)
 	// Codex sends a block back as a new prompt. Keep the count for that one only: a real
 	// prompt, say after an interrupt, starts fresh.
-	if r.Pending && strings.Contains(e.Prompt, failedMark) {
+	if s.Pending && strings.Contains(e.Prompt, failedMark) {
 		return Result{}
 	}
-	files, err := fingerprint(root)
-	if err != nil {
-		return Result{} // no commit yet, or git is slow: this turn has no check
+	root, files := repoRoot(e.Cwd), ""
+	if root != "" {
+		files, _ = fingerprint(root) // with no commit yet, or a slow git, this turn has no check
 	}
-	r.Baseline, r.Pending, r.Blocks = files, false, 0
-	return failed(s.save())
+	if files == "" && s.Baseline == "" {
+		return Result{}
+	}
+	return failed((&session{path: s.path, Root: root, Baseline: files}).save())
 }
 
-// stop runs bin/check when the turn changed files. A failure keeps the agent working,
-// twice at most.
+// stop runs bin/check when the turn changed files in the checkout it started in, even
+// if the agent's shell is elsewhere by then. A failure keeps the agent working, twice at
+// most.
 func (h *Hook) stop(e Event) Result {
-	root := repoRoot(e.Cwd)
-	if !h.cfg.Hooks.Check || e.Session == "" || root == "" {
+	if !h.cfg.Hooks.Check || e.Session == "" {
 		return Result{}
 	}
 	s := loadSession(h.home, e.Session)
-	r := s.repo(root)
-	script := filepath.Join(root, "bin/check")
-	if r.Baseline == "" || !executable(script) {
+	script := filepath.Join(s.Root, "bin/check")
+	if s.Baseline == "" || !executable(script) {
 		return Result{}
 	}
-	files, err := fingerprint(root)
+	files, err := fingerprint(s.Root)
 	if err != nil {
 		return Result{}
 	}
-	if files == r.Baseline || files == r.Passed {
-		r.Pending = false
+	if files == s.Baseline || files == s.Passed {
+		s.Pending = false
 		return failed(s.save())
 	}
-	code, output := runScript(root, checkLimit, script)
+	code, output := runScript(s.Root, checkLimit, script)
 	switch {
 	case code == 0:
-		r.Passed, r.Pending, r.Blocks = files, false, 0
+		s.Passed, s.Pending, s.Blocks = files, false, 0
 		return failed(s.save())
 	case code < 0:
-		r.Pending = false
+		s.Pending = false
 		return s.tell("bin/check did not finish: " + output + ". The changes were not checked.")
-	case r.Blocks >= maxBlocks:
-		r.Pending, r.Blocks = false, 0
+	case s.Blocks >= maxBlocks:
+		s.Pending, s.Blocks = false, 0
 		return s.tell(fmt.Sprintf("bin/check still fails after %d retries. The agent was told to report it.", maxBlocks))
 	}
-	r.Blocks++
-	r.Pending = true
+	s.Blocks++
+	s.Pending = true
 	message := fmt.Sprintf("%s (exit %d) after this turn's changes. Fix the cause, run ./bin/check again, and "+
 		"finish only when it passes.", failedMark, code)
-	if r.Blocks == maxBlocks {
+	if s.Blocks == maxBlocks {
 		message += " This is the last automatic retry. If you cannot make it pass, stop and report the failing check " +
 			"and its output to the user. Do not claim that the work is done."
 	}
@@ -229,10 +216,12 @@ func executable(path string) bool {
 }
 
 // runScript runs a repo's check. The code is -1 when it could not start or took too
-// long, and the output then says which. It stops the whole process group, since a check
-// can leave its test runner behind.
+// long, and the output then says which. At the limit, or when the harness stops pf, it
+// stops the whole process group, since a check can leave its test runner behind.
 func runScript(root string, limit time.Duration, argv ...string) (int, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	caught, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	ctx, cancel := context.WithTimeout(caught, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = root, scriptEnv()
@@ -240,6 +229,9 @@ func runScript(root string, limit time.Duration, argv ...string) (int, string) {
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
+	if caught.Err() != nil {
+		return -1, "it was interrupted"
+	}
 	if ctx.Err() != nil {
 		return -1, "it took longer than " + limit.String()
 	}

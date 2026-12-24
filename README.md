@@ -15,7 +15,7 @@ A harness calls `pf hook NAME` and sends the event as JSON on standard input.
 | `post-edit` | After an edit | Runs the repo's `bin/check-file` on the changed files |
 | `turn-start` | When you send a prompt | Records the state of the files |
 | `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed. A failure sends the agent back, twice at most |
-| `post-merge` | After `gh pr merge` | Updates your local main |
+| `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
 
 A repo without `bin/check` or `bin/check-file` gets no checks.
 
@@ -34,7 +34,7 @@ paths = []             # more files and folders that agents may not open
 root = "allow"         # sudo and its kind: "allow", "pkexec" (asks you in a dialog) or "block"
 signing = false        # block commands that change how commits are signed
 checkouts = false      # block branch switches in the main checkout, and changes to other repos' checkouts
-banned-models = []     # part of a model's name is enough, such as "mini"
+banned-models = []     # a part of a model's name is enough: "mini" bans gpt-5-mini, not gemini
 commit-text = false    # block em dashes and stock AI words in commits and pull requests
 
 [hooks]
@@ -47,7 +47,9 @@ sync-main = false      # update local main after a merge
 # reason = "Give me the command to run."
 ```
 
-If the file has a mistake, the defaults apply and each call shows you the error.
+Each call shows you a mistake in the file. A setting that `pf` does not know changes nothing,
+and the rest of the file applies. If the file is not valid TOML, or a value has the wrong
+type, the defaults apply.
 
 ## Work on it
 

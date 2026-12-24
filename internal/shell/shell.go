@@ -1,6 +1,6 @@
 // Package shell reads a shell command line and lists the simple commands it can run:
 // those in pipelines, substitutions, functions and loops, and those behind `sh -c`,
-// eval and wrappers such as env, timeout and sudo.
+// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout and sudo.
 //
 // It does not run or expand anything, so it answers "could this run X", not "will it".
 package shell
@@ -41,6 +41,7 @@ type Command struct {
 	Cleared bool     // env -i, sudo or pkexec gives it a new environment
 	Dirs    []string // directories env -C and sudo -D move it to, in order
 	Root    []string // the tools it takes root with, such as sudo
+	Via     []string // the wrappers in front of the program, such as env and sudo
 }
 
 // Script is everything Parse found.
@@ -135,11 +136,15 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 		Unset: slices.Clone(outer.Unset), Cleared: outer.Cleared,
 		Dirs: slices.Clone(outer.Dirs), Root: slices.Clone(outer.Root),
 	}
+	var input []string // here-documents and here-strings
 	for _, r := range stmt.Redirs {
 		switch {
 		case r.Hdoc != nil:
 			s.Heredocs = append(s.Heredocs, text(r.Hdoc))
-		case r.Word != nil && r.Op != syntax.WordHdoc && r.Op != syntax.DplIn && r.Op != syntax.DplOut:
+			input = append(input, heredoc(r))
+		case r.Op == syntax.WordHdoc:
+			input = append(input, text(r.Word))
+		case r.Word != nil && r.Op != syntax.DplIn && r.Op != syntax.DplOut:
 			c.Files = append(c.Files, text(r.Word))
 		}
 	}
@@ -167,7 +172,30 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 		return
 	}
 	s.unwrap(&c, args, depth)
+	if slices.Contains(shells, c.Program) && readsInput(c.Args) {
+		for _, script := range input {
+			s.parse(script, c, depth+1)
+		}
+	}
 	s.Commands = append(s.Commands, c)
+}
+
+// heredoc is a here-document as a program reads it. A quoted delimiter keeps every
+// character as written.
+func heredoc(r *syntax.Redirect) string {
+	for _, p := range r.Word.Parts {
+		if l, ok := p.(*syntax.Lit); ok && !strings.Contains(l.Value, "\\") {
+			continue
+		}
+		var b strings.Builder
+		for _, p := range r.Hdoc.Parts {
+			if l, ok := p.(*syntax.Lit); ok {
+				b.WriteString(l.Value)
+			}
+		}
+		return b.String()
+	}
+	return text(r.Hdoc)
 }
 
 func (s *Script) assign(c *Command, assigns []*syntax.Assign) {
@@ -300,6 +328,7 @@ var wrappers = map[string]wrapper{
 	"nice":       {short: "n", long: []string{"adjustment"}},
 	"nohup":      {},
 	"setsid":     {},
+	"ssh-agent":  {short: "aEOPt"},
 	"stdbuf":     {short: "ioe", long: []string{"input", "output", "error"}},
 	"time":       {short: "fo", long: []string{"format", "output"}},
 	"timeout":    {short: "ks", long: []string{"kill-after", "signal"}, operands: 1},
@@ -342,6 +371,7 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		}
 		name := programName(w.text)
 		if name == "env" {
+			c.Via = append(c.Via, name)
 			var script string
 			i, script = env(c, args, i+1)
 			vars = true
@@ -353,7 +383,7 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		}
 		if name == "su" {
 			c.Program, c.Args = name, texts(args[i+1:])
-			c.Root, c.Cleared = append(c.Root, name), true
+			c.Root, c.Via, c.Cleared = append(c.Root, name), append(c.Via, name), true
 			s.parse(suScript(c.Args), *c, depth+1)
 			return
 		}
@@ -365,6 +395,7 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		if name == "command" && i+1 < len(args) && (args[i+1].text == "-v" || args[i+1].text == "-V") {
 			return // a lookup, not a launch
 		}
+		c.Via = append(c.Via, name)
 		vars = wrap.vars
 		start := i + 1
 		i = wrap.skip(c, args, start)
@@ -383,7 +414,46 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			rest = rest[1:]
 		}
 		s.parse(strings.Join(rest, " "), *c, depth+1)
+	case c.Program == "find":
+		for _, command := range findCommands(c.Args) {
+			s.parse(command, *c, depth+1)
+		}
 	}
+}
+
+// findCommands gives the commands that find runs with -exec and its kind. {} becomes a
+// pattern for the files that find can pass: each start folder with the -name, if any.
+func findCommands(args []string) (out []string) {
+	starts, name := []string{}, "*"
+	for i, a := range args {
+		if strings.HasPrefix(a, "-") || a == "(" || a == "!" {
+			break
+		}
+		starts = append(starts, args[i])
+	}
+	if len(starts) == 0 {
+		starts = []string{"."}
+	}
+	if i := slices.IndexFunc(args, func(a string) bool { return a == "-name" || a == "-iname" }); i >= 0 && i+1 < len(args) {
+		name = args[i+1]
+	}
+	for i := 0; i < len(args); i++ {
+		if !slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, args[i]) {
+			continue
+		}
+		var command []word
+		for i++; i < len(args) && args[i] != ";" && (args[i] != "+" || args[i-1] != "{}"); i++ {
+			if args[i] != "{}" {
+				command = append(command, word{text: args[i]})
+				continue
+			}
+			for _, start := range starts {
+				command = append(command, word{text: strings.TrimSuffix(start, "/") + "/" + name})
+			}
+		}
+		out = append(out, join(command))
+	}
+	return out
 }
 
 // programName is the base name of a program. Under WSL, git.exe is Windows' git.
@@ -496,11 +566,25 @@ func env(c *Command, args []word, i int) (int, string) {
 	return i, ""
 }
 
-// shellScript is the script a shell runs with -c. As bash, sh and zsh read their
-// options, -c is a flag anywhere in a cluster, each o or O takes the next word, and the
-// script is the first word after the options.
+// shellScript is the script a shell runs with -c.
 func shellScript(args []string) (string, bool) {
-	command, i := false, 0
+	command, _, i := shellOptions(args)
+	if !command || i >= len(args) {
+		return "", false
+	}
+	return args[i], true
+}
+
+// readsInput reports whether a shell reads its script from standard input.
+func readsInput(args []string) bool {
+	command, stdin, i := shellOptions(args)
+	return !command && (stdin || i >= len(args))
+}
+
+// shellOptions reads options as bash, sh and zsh do: -c and -s are flags anywhere in a
+// cluster, and each o or O takes the next word. next is the index after the options.
+func shellOptions(args []string) (command, stdin bool, next int) {
+	i := 0
 	for i < len(args) {
 		arg := args[i]
 		if arg == "--" || arg == "-" {
@@ -513,15 +597,13 @@ func shellScript(args []string) (string, bool) {
 			i++
 		} else if len(arg) > 1 && (arg[0] == '-' || arg[0] == '+') {
 			command = command || arg[0] == '-' && strings.Contains(arg, "c")
+			stdin = stdin || arg[0] == '-' && strings.Contains(arg, "s")
 			i += 1 + strings.Count(arg, "o") + strings.Count(arg, "O")
 		} else {
 			break
 		}
 	}
-	if !command || i >= len(args) {
-		return "", false
-	}
-	return args[i], true
+	return command, stdin, i
 }
 
 // suScript is the command of `su [USER] -c COMMAND`.

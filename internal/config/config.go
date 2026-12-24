@@ -2,11 +2,13 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -62,25 +64,42 @@ func Default() Config {
 // Path is the settings file of the user with this home folder.
 func Path(home string) string { return filepath.Join(home, ".config/pathfinder/config.toml") }
 
-// Load reads the settings. A missing file gives the defaults. A file it cannot read
-// gives the defaults and an error, so the caller can go on and still say so.
+// Load reads the settings. A missing file gives the defaults, and so does one that does
+// not parse. The error says what is wrong and which rules apply, so the caller can go on
+// and still show it.
 func Load(home string) (Config, error) {
 	path := Path(home)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Default(), nil
 	}
-	if err != nil {
-		return Default(), err
-	}
 	c := Default()
-	if err := toml.Unmarshal(data, &c); err != nil {
-		return Default(), fmt.Errorf("%s: %w", path, err)
+	var unknown *toml.StrictMissingError
+	if err == nil {
+		err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
+	}
+	if err != nil && !errors.As(err, &unknown) {
+		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
+	}
+	var wrong []string
+	if unknown != nil {
+		for _, e := range unknown.Errors {
+			wrong = append(wrong, "there is no setting "+strings.Join(e.Key(), "."))
+		}
 	}
 	switch c.Guard.Root {
 	case RootAllow, RootPkexec, RootBlock:
 	default:
-		return Default(), fmt.Errorf("%s: guard.root is %q; use allow, pkexec or block", path, c.Guard.Root)
+		wrong = append(wrong, fmt.Sprintf("guard.root is %q; use allow, pkexec or block", c.Guard.Root))
+		c.Guard.Root = Default().Guard.Root
+	}
+	for _, p := range c.Guard.Paths {
+		if p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
+			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
+		}
+	}
+	if len(wrong) > 0 {
+		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
 	}
 	return c, nil
 }

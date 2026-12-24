@@ -194,9 +194,14 @@ func syncMain(root string, write bool) (string, error) {
 	if checkout == "" {
 		_, err = git(root, "update-ref", "refs/heads/"+branch, remote, local)
 	} else {
-		// status can run a clean filter that the repo configures, and merge can run a
-		// smudge filter, so both get the environment without tokens. The untracked files
-		// are asked for, so status.showUntrackedFiles=no cannot hide one.
+		// A filter such as Git LFS's may need a sign-in, and one that fails leaves the
+		// files half updated.
+		if _, err := git(root, "grep", "-qE", `(^|[[:space:]])filter=`, local, remote, "--", ":(glob)**/.gitattributes"); err == nil {
+			return "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git filter, such " +
+				"as Git LFS, so it was not synced. If that checkout is yours, run git pull --ff-only there.", nil
+		}
+		// The untracked files are asked for, so status.showUntrackedFiles=no cannot hide
+		// one. status does not list ignored files; merge stops before it replaces one.
 		changed, statusErr := gitEnv(scriptEnv(), 30*time.Second, checkout, "status", "--porcelain", "--untracked-files=normal")
 		if statusErr != nil {
 			return "", statusErr
@@ -206,7 +211,7 @@ func syncMain(root string, write bool) (string, error) {
 				"synced. If that checkout is yours, sync it after you commit. If not, leave it alone and tell the user " +
 				"that its " + branch + " is behind origin/" + branch + ".", nil
 		}
-		_, err = gitEnv(scriptEnv(), 60*time.Second, checkout, "merge", "--ff-only", "--quiet", remote)
+		_, err = gitEnv(scriptEnv(), 60*time.Second, checkout, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", remote)
 	}
 	if err != nil {
 		return "", err

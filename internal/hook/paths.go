@@ -132,9 +132,11 @@ func (s *space) move(word string) {
 }
 
 // paths gives the real paths that a word can mean.
-func (s *space) paths(word string) (out []string) {
+func (s *space) paths(word string) (out []string) { return s.resolved(word, true) }
+
+func (s *space) resolved(word string, physical bool) (out []string) {
 	for _, w := range s.expand(word) {
-		out = append(out, resolve(w, s.pool, true)...)
+		out = append(out, resolve(w, s.pool, physical)...)
 	}
 	return out
 }
@@ -175,13 +177,18 @@ func resolve(word string, bases []string, physical bool) (out []string) {
 }
 
 var (
-	// textPrograms search for or describe text. Their arguments are not files to open.
-	textPrograms = []string{"echo", "gh", "git", "printf"}
+	// textPrograms take text or settings. Their arguments are not files to open.
+	textPrograms = []string{"declare", "echo", "export", "gh", "git", "local", "printf", "readonly", "typeset"}
 	// searchers take a pattern first, and files after it.
 	searchers = []string{"ack", "ag", "egrep", "fgrep", "grep", "rg"}
 	// keyPrograms use a private key, or its file's metadata, without showing the key.
-	keyPrograms = []string{"[", "basename", "chmod", "chown", "dirname", "file", "ls", "mosh", "readlink",
-		"realpath", "sftp", "ssh", "ssh-add", "ssh-copy-id", "ssh-keygen", "stat", "test", "touch"}
+	keyPrograms = []string{"[", "basename", "chmod", "chown", "dirname", "du", "eza", "file", "find", "ls", "mosh",
+		"readlink", "realpath", "rm", "sftp", "ssh", "ssh-add", "ssh-copy-id", "ssh-keygen", "stat", "test", "touch"}
+	// keyOption is an option or setting whose value is the path of a key to use, as in
+	// --private-key PATH, --ssh-key-file=PATH and IdentityFile=PATH.
+	keyOption = regexp.MustCompile(`(?i)(?:key|identity|ssh)[\w-]*$`)
+	// otherI are programs whose -i does not name a key.
+	otherI = append([]string{"base64", "gbase64", "gsed", "perl", "ruby", "sed"}, searchers...)
 	// copiers take a whole folder.
 	copiers = []string{"7z", "cp", "mv", "rsync", "scp", "tar", "zip"}
 )
@@ -196,11 +203,15 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 			return why
 		}
 	}
-	if slices.Contains(textPrograms, c.Program) || g.runsScript(c) {
+	if slices.Contains(textPrograms, c.Program) && !sendsFiles(c) || g.runsScript(c) {
 		return ""
 	}
 	s = s.at(c)
 	args := c.Args
+	if i := copyTarget(c); i >= 0 && !slices.ContainsFunc(s.paths(args[i]), g.listed) &&
+		slices.Contains(s.paths(args[i]), realpath(g.home+"/.ssh")) {
+		args = slices.Delete(slices.Clone(args), i, i+1) // a copy into ~/.ssh reads no key
+	}
 	if slices.Contains(searchers, c.Program) {
 		args = searchedFiles(args)
 	}
@@ -213,6 +224,40 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 	}
 	return ""
 }
+
+// sendsFiles reports whether git or gh opens files outside the repo.
+func sendsFiles(c shell.Command) bool {
+	return c.Program == "gh" && len(c.Args) > 0 && (c.Args[0] == "gist" || c.Args[0] == "release") ||
+		c.Program == "git" && slices.Contains(c.Args, "--no-index")
+}
+
+// copyTarget is the index of the argument that names the folder a copier writes to, or -1.
+func copyTarget(c shell.Command) int {
+	after := func(flags ...string) int {
+		i := slices.IndexFunc(c.Args, func(a string) bool { return slices.Contains(flags, a) })
+		if i < 0 || i+1 >= len(c.Args) {
+			return -1
+		}
+		return i + 1
+	}
+	switch c.Program {
+	case "cp", "mv":
+		if slices.ContainsFunc(c.Args, func(a string) bool { return a == "-t" || strings.HasPrefix(a, "--target-directory") }) {
+			return after("-t", "--target-directory")
+		}
+		return len(c.Args) - 1
+	case "rsync", "scp":
+		return len(c.Args) - 1
+	case "tar":
+		if slices.ContainsFunc(c.Args, func(a string) bool { return a == "--extract" || a == "--get" }) ||
+			len(c.Args) > 0 && tarExtract.MatchString(c.Args[0]) {
+			return after("-C", "--directory")
+		}
+	}
+	return -1
+}
+
+var tarExtract = regexp.MustCompile(`^-?[A-Za-z]*x`)
 
 // runsScript is true for `sh -c SCRIPT` and its kind. Parse lists the script's commands
 // on their own, so its text is not checked a second time.
@@ -257,21 +302,26 @@ func (g *guard) word(word, before, program string, s *space) string {
 	}
 	type path struct {
 		text  string
-		asKey bool // the argument of -i, which ssh and its relatives read a key from
+		asKey bool // the value of an option that names a key to use, such as ssh's -i
 	}
-	found := []path{{word, before == "-i"}}
-	if _, value, ok := strings.Cut(word, "="); ok {
-		found = append(found, path{value, false})
+	dashI := before == "-i" && !slices.Contains(otherI, program)
+	option := strings.HasPrefix(before, "-") && keyOption.MatchString(before)
+	found := []path{{word, dashI || option}}
+	if name, value, ok := strings.Cut(word, "="); ok {
+		found = append(found, path{value, option || keyOption.MatchString(name)})
 	}
 	if rest, ok := strings.CutPrefix(word, "@"); ok { // curl -d @FILE
 		found = append(found, path{rest, false})
 	}
 	for _, m := range g.homePath().FindAllStringIndex(word, -1) {
 		lead := strings.TrimRight(word[:m[0]], " ")
-		found = append(found, path{word[m[0]:m[1]], strings.HasSuffix(lead, "-i") || lead == "" && before == "-i"})
+		name, setting := strings.CutSuffix(lead, "=")
+		found = append(found, path{word[m[0]:m[1]], strings.HasSuffix(lead, " -i") || lead == "" && dashI ||
+			option || setting && keyOption.MatchString(name)})
 	}
 	for _, f := range found {
-		for _, p := range s.paths(f.text) {
+		// The path before its links counts too: a key in ~/.ssh can link to another folder.
+		for _, p := range append(s.paths(f.text), s.resolved(f.text, false)...) {
 			if g.listed(p) {
 				return "Blocked: " + p + " is on the list of paths that agents may not open."
 			}
@@ -296,10 +346,10 @@ func (g *guard) listed(path string) bool {
 	})
 }
 
-// privateKey reports whether a real path is a file in ~/.ssh with a private key in it.
+// privateKey reports whether a path is a file in ~/.ssh with a private key in it.
 // It goes by the file's first line, since a key can have any name.
 func (g *guard) privateKey(path string) bool {
-	if !g.cfg.PrivateKeys || !inside(path, realpath(g.home+"/.ssh")) {
+	if !g.cfg.PrivateKeys || !inside(path, g.home+"/.ssh") && !inside(path, realpath(g.home+"/.ssh")) {
 		return false
 	}
 	info, err := os.Stat(path)

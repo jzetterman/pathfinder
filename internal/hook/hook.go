@@ -74,8 +74,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 	}
 	result = run(h, event)
 	if broken != nil && result.Exit == 0 {
-		// The defaults apply. Exit 1 shows the reason to the user and blocks nothing.
-		result = failed(fmt.Errorf("%w. The default rules apply until you fix it", broken))
+		result = failed(broken) // exit 1 shows the reason to the user and blocks nothing
 	}
 	return result
 }

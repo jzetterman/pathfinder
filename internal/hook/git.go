@@ -16,7 +16,7 @@ var (
 	// secretPrefixes are dropped from every program a hook starts: credentials, the
 	// harnesses' own settings, and Git settings that point at another repo or signer.
 	secretPrefixes = []string{"OP_", "ANTHROPIC_", "OPENAI_", "XAI_", "GROK_", "CLAUDE_", "CODEX_", "CURSOR_", "GIT_"}
-	secretName     = regexp.MustCompile(`(?i)TOKEN|SECRET|PASS|API_?KEY|PRIVATE|CREDENTIAL|(?:^|_)(?:AUTH|KEY|PAT)(?:_|$)`)
+	secretName     = regexp.MustCompile(`(?i)TOKEN|SECRET|PASS|API_?KEY|PRIVATE_?KEY|CREDENTIAL|(?:^|_)(?:AUTH|KEY|PAT)(?:_|$)`)
 )
 
 // cleanEnv is the environment for git and gh. It keeps SSH_AUTH_SOCK and the forge
@@ -51,8 +51,8 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-// git runs one git command in dir. It starts no program that the repo configures: no
-// fsmonitor, and no hooks, which a fetch or a ref update would otherwise run.
+// git runs one git command in dir, without the repo's hooks or fsmonitor. A fetch still
+// uses what the user's own Git settings name, such as a credential helper.
 func git(dir string, args ...string) (string, error) {
 	return gitEnv(cleanEnv(), 30*time.Second, dir, args...)
 }

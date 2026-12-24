@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/shell"
@@ -70,7 +71,7 @@ func (g *guard) command(command, cwd, workdir, project string) string {
 // checkDenied applies the user's own [[guard.deny]] rules.
 func (g *guard) checkDenied(c shell.Command) string {
 	for _, d := range g.cfg.Deny {
-		if d.Program != "" && (c.Program == d.Program || slices.Contains(c.Root, d.Program)) {
+		if d.Program != "" && (c.Program == d.Program || slices.Contains(c.Via, d.Program)) {
 			return strings.TrimSpace("Blocked: your settings do not allow `" + d.Program + "`. " + d.Reason)
 		}
 	}
@@ -129,17 +130,29 @@ func (g *guard) checkForcePush(c shell.Command) string {
 var agentPrograms = []string{"agy", "claude", "codex", "cursor-agent", "gemini", "grok", "hermes", "hermes-acp",
 	"hermes-agent", "pf", "pi"}
 
+// banned reports whether a model is on the user's list. It compares whole parts of the
+// name, so "mini" is in gpt-5-mini and not in gemini-3-pro.
 func (g *guard) banned(model string) bool {
+	parts := func(name string) string {
+		return "-" + strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}), "-") + "-"
+	}
 	return slices.ContainsFunc(g.cfg.BannedModels, func(b string) bool {
-		return b != "" && strings.Contains(strings.ToLower(model), strings.ToLower(b))
+		return parts(b) != "--" && strings.Contains(parts(model), parts(b))
 	})
 }
 
-var shortModel = regexp.MustCompile(`(?s)^-[A-Za-z]*?m(.*)`)
+var (
+	shortModel   = regexp.MustCompile(`(?s)^-[A-Za-z]*?m(.*)`)
+	longModel    = regexp.MustCompile(`^--[a-z-]*-models?$`)
+	modelSetting = regexp.MustCompile(`(?s)^(?:-c|--config=)?((?:[\w".-]*[._])?model\s*=.*)`)
+)
 
 // checkModel blocks a harness started with a model on the user's list. The flag is
-// --model or --models, or a prefix of one down to --m, which some harnesses take; or -m,
-// alone or last in a group of short flags. Each argument is read by itself, so a prompt
+// --model or --models, or a prefix of one down to --m, which some harnesses take; one
+// such as --fallback-model; -m, alone or last in a group of short flags; or Codex's
+// -c model=NAME. Each argument is read by itself, so a prompt
 // that only mentions a flag is not one.
 func (g *guard) checkModel(c shell.Command) string {
 	if len(g.cfg.BannedModels) == 0 || !slices.Contains(agentPrograms, c.Program) {
@@ -148,12 +161,14 @@ func (g *guard) checkModel(c shell.Command) string {
 	for i, arg := range c.Args {
 		var value string
 		var attached bool
-		if m := shortModel.FindStringSubmatch(arg); m != nil && !strings.HasPrefix(arg, "--") {
+		if m := modelSetting.FindStringSubmatch(arg); m != nil && (arg != m[1] || i > 0 && (c.Args[i-1] == "-c" || c.Args[i-1] == "--config")) {
+			_, value, attached = strings.Cut(m[1], "=")
+		} else if m := shortModel.FindStringSubmatch(arg); m != nil && !strings.HasPrefix(arg, "--") {
 			attached, value = m[1] != "", strings.TrimPrefix(m[1], "=")
 		} else {
 			var name string
 			name, value, attached = strings.Cut(arg, "=")
-			if len(name) < 3 || !strings.HasPrefix("--models", name) {
+			if (len(name) < 3 || !strings.HasPrefix("--models", name)) && !longModel.MatchString(name) {
 				continue
 			}
 		}
@@ -193,6 +208,7 @@ var (
 	// signerKeys are the Git settings that decide whether and how a commit is signed.
 	signerKeys    = regexp.MustCompile(`(?i)^(user\.signingkey|gpg\.(format|program)|gpg\.\w+\.program|(commit|tag)\.gpgsign)$`)
 	signerFlag    = regexp.MustCompile(`^(--no-gpg-sign|-S.+|--gpg-sign=.+|--local-user=.+)$`)
+	messageFlag   = regexp.MustCompile(`^(-[A-Za-z]*m|--message)$`) // the next word is text
 	configWrites  = []string{"--add", "--remove-section", "--rename-section", "--replace-all", "--unset", "--unset-all"}
 	configReads   = []string{"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
 	tagReads      = []string{"--contains", "--delete", "--list", "--merged", "--no-contains", "--no-merged", "--points-at", "--verify", "-d", "-l", "-n", "-v"}
@@ -298,8 +314,12 @@ func changesSigner(args []string) bool {
 	}
 	command, rest := args[i], beforeDashes(args[i+1:])
 	if slices.Contains(signingCommands, command) {
-		return slices.ContainsFunc(rest, signerFlag.MatchString) ||
-			command == "tag" && slices.Index(rest, "-u") >= 0 && slices.Index(rest, "-u") < len(rest)-1
+		for i, a := range rest {
+			if signerFlag.MatchString(a) && (i == 0 || !messageFlag.MatchString(rest[i-1])) {
+				return true
+			}
+		}
+		return command == "tag" && slices.Index(rest, "-u") >= 0 && slices.Index(rest, "-u") < len(rest)-1
 	}
 	if command != "config" || len(rest) == 0 {
 		return false
