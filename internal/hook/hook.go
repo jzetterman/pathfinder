@@ -20,6 +20,9 @@ const (
 	exitBlock  = 2 // block the call, or send the text back to the agent
 )
 
+// maxEvent keeps a huge event from using up the memory. Go exits 2 then, which blocks.
+const maxEvent = 64 << 20
+
 // Result is what the process prints and exits with.
 type Result struct {
 	Exit           int
@@ -123,7 +126,10 @@ func readEvent(r io.Reader) (Event, error) {
 		Prompt  any    `json:"prompt"`
 		Input   any    `json:"tool_input"`
 	}
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.LimitReader(r, maxEvent+1))
+	if err == nil && len(data) > maxEvent {
+		err = fmt.Errorf("the event is larger than %d MiB", maxEvent>>20)
+	}
 	if err != nil {
 		return Event{}, err
 	}

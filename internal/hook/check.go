@@ -81,13 +81,12 @@ func prune(home string) {
 // that the repo configures can run, or hide a change.
 func fingerprint(root string) (string, error) {
 	hash := sha256.New()
-	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"ls-files", "--stage", "-z"}} {
-		out, err := git(root, args...)
-		if err != nil {
-			return "", err
-		}
-		io.WriteString(hash, out)
+	head, _ := git(root, "rev-parse", "HEAD") // a new repo has none
+	stage, err := git(root, "ls-files", "--stage", "-z")
+	if err != nil {
+		return "", err
 	}
+	io.WriteString(hash, head+stage)
 	out, err := git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return "", err
@@ -121,7 +120,7 @@ func (h *Hook) turnStart(e Event) Result {
 	}
 	root, files := repoRoot(e.Cwd), ""
 	if root != "" {
-		files, _ = fingerprint(root) // with no commit yet, or a slow git, this turn has no check
+		files, _ = fingerprint(root) // when git fails, this turn has no check
 	}
 	if files == "" && s.Baseline == "" {
 		return Result{}
@@ -185,7 +184,7 @@ func (s *session) tell(message string) Result {
 
 // postEdit runs bin/check-file on the files that a tool changed.
 func (h *Hook) postEdit(e Event) Result {
-	root := repoRoot(e.Cwd)
+	root := repoRoot(e.workdir())
 	if !h.cfg.Hooks.Check || root == "" {
 		return Result{}
 	}
@@ -196,7 +195,7 @@ func (h *Hook) postEdit(e Event) Result {
 	var files []string
 	for _, p := range e.paths() {
 		p = (&space{home: h.home}).tilde(p)
-		if real := realpath(abs(p, e.Cwd)); inside(real, root) && real != root {
+		if real := realpath(abs(p, e.workdir())); inside(real, root) && real != root {
 			files = append(files, strings.TrimPrefix(real, root+"/"))
 		}
 	}
@@ -240,7 +239,7 @@ func runScript(root string, limit time.Duration, argv ...string) (int, string) {
 		if code := exit.ExitCode(); code > 0 {
 			return code, string(out)
 		}
-		return 1, string(out) + "\n" + err.Error() // a signal ended it
+		return -1, err.Error() // a signal ended it, such as when memory runs out
 	}
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return -1, err.Error()

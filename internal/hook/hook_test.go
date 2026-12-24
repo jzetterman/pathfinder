@@ -175,7 +175,8 @@ func TestHiddenCommands(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t, "[[guard.deny]]\nprogram = \"rm\"\n[[guard.deny]]\nprogram = \"nohup\"\n[[guard.deny]]\nprogram = \"env\"\n")
 	m.expect("deny", `find . -name "*.pyc" -exec rm {} +`, `find . -type f -ok rm {} \;`, "find . -exec ls {} \\; -exec rm {} \\;",
-		"bash -s <<EOF\ngit push -f\nEOF", "bash <<'EOF'\nprintf 'a\\n'\ngit push -f\nEOF", "nohup ls", "env A=1 ls")
+		"bash -s <<EOF\ngit push -f\nEOF", "bash <<'EOF'\nprintf 'a\\n'\ngit push -f\nEOF", "nohup ls", "env A=1 ls",
+		"noglob git push -f", "nocorrect git push -f")
 	m.expect("allow", `find . -name rm -exec ls {} +`, "cat <<'EOF'\ngit push -f\nEOF", "bash x.sh <<'EOF'\ngit push -f\nEOF",
 		"python3 <<'EOF'\nrm = 1\nEOF")
 }
@@ -194,7 +195,59 @@ func TestSigningText(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t, "[guard]\nsigning = true\n")
 	m.expect("allow", `git commit -m "-Something"`, `git commit -am "-Something"`)
-	m.expect("deny", "git commit -Skey -m x", "git commit -m x -Skey", "git commit -m x --no-gpg-sign")
+	m.expect("deny", "git commit -Skey -m x", "git commit -m x -Skey", "git commit -m x --no-gpg-sign",
+		"git config --remove-section gpg", "git config remove-section gpg.ssh", "git config --global --rename-section commit c")
+	m.expect("allow", "git config --remove-section alias")
+}
+
+// TestCommitTextSource: the rule reads the file and the here-document that the commit uses.
+func TestCommitTextSource(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[guard]\ncommit-text = true\n")
+	m.write(m.home+"/sub/msg.txt", "Pivotal update\n")
+	m.write(m.repo+"/msg.txt", "Plain\n")
+	m.expect("deny", "git -C ../sub commit -F msg.txt", "cd ../sub && git commit -F msg.txt", "cat <<'EOF' | git commit -F -\na pivotal day\nEOF",
+		"git commit -F - <<'EOF'\na pivotal day\nEOF")
+	m.expect("allow", "git commit -F msg.txt", "git commit -F - <<'EOF'\nPlain\nEOF\ncat <<'EOF' > docs.md\npivotal\nEOF",
+		"git commit -m \"$(cat <<'EOF'\nPlain\nEOF\n)\"\ncat <<'EOF' > docs.md\npivotal\nEOF")
+}
+
+// TestFetchMovesNoBranch: the user's fetch setting can name a local branch.
+func TestFetchMovesNoBranch(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[hooks]\nsync-main = true\n")
+	clone, head := m.merged(true)
+	m.git(clone, "branch", "scratch")
+	m.git(clone, "config", "--add", "remote.origin.fetch", "+refs/heads/main:refs/heads/scratch")
+	before := m.git(clone, "rev-parse", "scratch")
+	m.contains(m.afterMerge(clone, "gh pr merge 7"), "Synced local main")
+	if got := m.git(clone, "rev-parse", "main", "scratch"); got != head+"\n"+before {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestCheckEdges(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "")
+	fresh := m.home + "/fresh" // no commit yet
+	m.git(m.home, "init", "-q", fresh)
+	m.script(fresh+"/bin/check", "exit 1")
+	m.script(fresh+"/bin/check-file", `echo "bad: $*"; exit 1`)
+	m.hook("turn-start", obj{"cwd": fresh})
+	m.write(fresh+"/new.txt", "x")
+	if got := m.hook("stop", obj{"cwd": fresh}); got.code != 2 {
+		t.Errorf("no commit yet: %+v", got)
+	}
+	patch := obj{"workdir": fresh, "command": "*** Begin Patch\n*** Update File: new.txt\n+x\n*** End Patch"}
+	m.contains(m.hook("post-edit", obj{"cwd": m.home, "tool_input": patch}).err, "bad: new.txt")
+	m.script(fresh+"/bin/check-file", "kill -TERM $$")
+	if got := m.hook("post-edit", obj{"cwd": m.home, "tool_input": patch}); got != (answer{}) {
+		t.Errorf("a check that was stopped: %+v", got)
+	}
+	big := `{"tool_input":{"command":"git push -f"},"prompt":"` + strings.Repeat("x", 65<<20) + `"}`
+	if got := m.raw(big, "guard"); got.code != 1 {
+		t.Errorf("a huge event: %+v", got)
+	}
 }
 
 // TestMergeKeepsFiles: git status does not list an ignored file, and a filter can fail

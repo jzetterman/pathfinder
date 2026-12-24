@@ -123,6 +123,21 @@ func (s *space) at(c shell.Command) *space {
 	return &moved
 }
 
+// in moves the space to the folder that git's -C options name.
+func (s *space) in(c shell.Command) *space {
+	if c.Program == "git" {
+		for i := 0; i < gitOptions(c.Args)-1; i++ {
+			if slices.Contains(gitValueOptions, c.Args[i]) {
+				if c.Args[i] == "-C" {
+					s.move(c.Args[i+1])
+				}
+				i++
+			}
+		}
+	}
+	return s
+}
+
 // move changes the pool to the folders that a word names from it. An unknown one leaves
 // the pool as it is.
 func (s *space) move(word string) {

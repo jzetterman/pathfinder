@@ -26,7 +26,7 @@ func (g *guard) check(e Event, project string) string {
 			return why
 		}
 	}
-	s := &space{home: g.home, pool: []string{e.Cwd}}
+	s := &space{home: g.home, pool: []string{e.workdir()}}
 	for _, p := range e.paths() {
 		if why := g.word(p, "", "", s); why != "" {
 			return why
@@ -58,7 +58,7 @@ func (g *guard) command(command, cwd, workdir, project string) string {
 		}
 	}
 	if g.cfg.CommitText {
-		if why := checkText(script, workdir, s); why != "" {
+		if why := checkText(script, s); why != "" {
 			return why
 		}
 	}
@@ -207,6 +207,7 @@ var (
 		"--super-prefix", "--work-tree", "-C", "-c"}
 	// signerKeys are the Git settings that decide whether and how a commit is signed.
 	signerKeys    = regexp.MustCompile(`(?i)^(user\.signingkey|gpg\.(format|program)|gpg\.\w+\.program|(commit|tag)\.gpgsign)$`)
+	signerSection = regexp.MustCompile(`(?i)^(user|gpg(\..+)?|commit|tag)$`)
 	signerFlag    = regexp.MustCompile(`^(--no-gpg-sign|-S.+|--gpg-sign=.+|--local-user=.+)$`)
 	messageFlag   = regexp.MustCompile(`^(-[A-Za-z]*m|--message)$`) // the next word is text
 	configWrites  = []string{"--add", "--remove-section", "--rename-section", "--replace-all", "--unset", "--unset-all"}
@@ -323,6 +324,12 @@ func changesSigner(args []string) bool {
 	}
 	if command != "config" || len(rest) == 0 {
 		return false
+	}
+	section := slices.IndexFunc(rest, func(a string) bool {
+		return strings.HasSuffix(a, "remove-section") || strings.HasSuffix(a, "rename-section")
+	})
+	if section >= 0 && slices.ContainsFunc(rest[section:], signerSection.MatchString) {
+		return true
 	}
 	key := slices.IndexFunc(rest, signerKeys.MatchString)
 	if key < 0 {

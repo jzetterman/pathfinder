@@ -152,14 +152,16 @@ func pullState(root, selector string) string {
 // checkout of that branch with uncommitted or untracked files is left alone. With
 // write false it changes nothing, and only reports a branch that already matches.
 func syncMain(root string, write bool) (string, error) {
-	if write {
-		if _, err := gitEnv(cleanEnv(), 60*time.Second, root, "fetch", "--quiet", "origin"); err != nil {
-			return "", err
-		}
-	}
 	branch := "main"
 	if head, err := gitLine(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		_, branch, _ = strings.Cut(head, "/")
+	}
+	if write {
+		// An empty --refmap ignores remote.origin.fetch, which could name a local branch.
+		if _, err := gitEnv(cleanEnv(), 60*time.Second, root, "fetch", "--quiet", "--refmap=", "origin",
+			"+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+			return "", err
+		}
 	}
 	remote, err := gitLine(root, "rev-parse", "refs/remotes/origin/"+branch)
 	if err != nil {

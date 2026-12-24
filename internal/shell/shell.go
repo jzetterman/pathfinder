@@ -36,6 +36,7 @@ type Command struct {
 	Args    []string // the program's arguments
 	Words   []string // every word as written, wrappers and assignments included
 	Files   []string // redirection targets
+	Texts   []string // here-documents it reads, or that a substitution in its words reads
 	Vars    []Var    // assignments this command makes
 	Unset   []string // variables that env -u takes from it
 	Cleared bool     // env -i, sudo or pkexec gives it a new environment
@@ -136,6 +137,12 @@ func (s *Script) statement(stmt *syntax.Stmt, outer Command, depth int) {
 		Unset: slices.Clone(outer.Unset), Cleared: outer.Cleared,
 		Dirs: slices.Clone(outer.Dirs), Root: slices.Clone(outer.Root),
 	}
+	syntax.Walk(stmt, func(node syntax.Node) bool {
+		if r, ok := node.(*syntax.Redirect); ok && r.Hdoc != nil {
+			c.Texts = append(c.Texts, text(r.Hdoc))
+		}
+		return true
+	})
 	var input []string // here-documents and here-strings
 	for _, r := range stmt.Redirs {
 		switch {
@@ -326,6 +333,8 @@ var wrappers = map[string]wrapper{
 	"exec":       {short: "a"},
 	"ionice":     {short: "cnpPu"},
 	"nice":       {short: "n", long: []string{"adjustment"}},
+	"nocorrect":  {}, // zsh
+	"noglob":     {}, // zsh
 	"nohup":      {},
 	"setsid":     {},
 	"ssh-agent":  {short: "aEOPt"},

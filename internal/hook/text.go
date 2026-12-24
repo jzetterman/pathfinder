@@ -15,19 +15,28 @@ var stockWords = regexp.MustCompile(`(?i)\b(delve|tapestry|testament to|pivotal|
 
 // checkText lints commit messages, and pull request and issue text, for em dashes and
 // stock words.
-func checkText(script *shell.Script, dir string, s *space) string {
+func checkText(script *shell.Script, s *space) string {
 	var texts []string
 	for _, c := range script.Commands {
 		messages, files := messageParts(c)
 		texts = append(texts, messages...)
+		input := c.Texts
+		if len(input) == 0 { // from a pipe or a variable: any here-document can be the one
+			input = script.Heredocs
+		}
 		if slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, shell.Hidden) }) {
-			texts = append(texts, script.Heredocs...)
+			texts = append(texts, input...)
 		}
 		for _, name := range files {
 			if name == "-" || name == "/dev/stdin" {
-				texts = append(texts, script.Heredocs...)
-			} else if data, err := os.ReadFile(abs(s.tilde(name), dir)); err == nil {
-				texts = append(texts, clip(string(data), 200_000))
+				texts = append(texts, input...)
+				continue
+			}
+			for _, path := range slices.Backward(s.at(c).in(c).paths(name)) { // the last cd first
+				if data, err := os.ReadFile(path); err == nil {
+					texts = append(texts, clip(string(data), 200_000))
+					break
+				}
 			}
 		}
 	}

@@ -17,7 +17,9 @@ A harness calls `pf hook NAME` and sends the event as JSON on standard input.
 | `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed. A failure sends the agent back, twice at most |
 | `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
 
-A repo without `bin/check` or `bin/check-file` gets no checks.
+A repo without `bin/check` or `bin/check-file` gets no checks. The checks run without
+variables whose names look like credentials, such as `GH_TOKEN`. They do get the others, so
+a password in `DATABASE_URL` stays visible to them.
 
 The guard prevents accidents. It is **not a security boundary**: an agent that wants to
 get past it can. If a hook itself fails, the call goes through.
@@ -47,7 +49,7 @@ sync-main = false      # update local main after a merge
 # reason = "Give me the command to run."
 ```
 
-Each call shows you a mistake in the file. A setting that `pf` does not know changes nothing,
+Each call that goes through shows you a mistake in the file. A setting that `pf` does not know changes nothing,
 and the rest of the file applies. If the file is not valid TOML, or a value has the wrong
 type, the defaults apply.
 
