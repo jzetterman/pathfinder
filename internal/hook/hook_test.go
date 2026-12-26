@@ -229,6 +229,60 @@ func TestFetchMovesNoBranch(t *testing.T) {
 	}
 }
 
+// TestFetchLeavesSubmodules: a submodule has a fetch setting of its own.
+func TestFetchLeavesSubmodules(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[hooks]\nsync-main = true\n")
+	m.env["GIT_ALLOW_PROTOCOL"] = "file"
+	sub := m.home + "/sub-origin"
+	m.git(m.home, "clone", "-q", m.repo, sub)
+	m.identity(sub)
+	m.git(sub, "branch", "side")
+	m.git(m.repo, "submodule", "add", "-q", sub, "s")
+	m.commit(m.repo, "add a submodule")
+	clone, _ := m.merged(false)
+	m.git(clone, "submodule", "update", "-q", "--init")
+	m.git(clone+"/s", "config", "protocol.file.allow", "always")
+	m.git(clone+"/s", "config", "--add", "remote.origin.fetch", "+refs/heads/side:refs/heads/side")
+	m.git(sub, "commit", "-q", "--allow-empty", "-m", "newer")
+	m.git(m.repo+"/s", "pull", "-q")
+	m.commit(m.repo, "move the submodule")
+	m.git(m.repo, "push", "-q", m.home+"/origin.git", "HEAD:main")
+	m.contains(m.afterMerge(clone, "gh pr merge 7"), "Synced local main")
+	if got := m.git(clone+"/s", "branch", "--list", "side"); got != "" {
+		t.Errorf("the submodule has a new branch: %s", got)
+	}
+}
+
+// TestDefaultBranchFromOrigin: a clone made with `git remote add` may not know it.
+func TestDefaultBranchFromOrigin(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[hooks]\nsync-main = true\n")
+	clone, head := m.merged(false)
+	before := m.git(clone, "rev-parse", "main")
+	m.git(m.home+"/origin.git", "branch", "trunk", "main")
+	m.git(m.home+"/origin.git", "symbolic-ref", "HEAD", "refs/heads/trunk")
+	m.git(clone, "branch", "trunk", "main")
+	m.git(clone, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+	m.contains(m.afterMerge(clone, "gh pr merge 7"), "Synced local trunk")
+	if got := m.git(clone, "rev-parse", "trunk", "main"); got != head+"\n"+before {
+		t.Errorf("got %s", got)
+	}
+}
+
+// TestLockedCheckout: the note must not tell an agent to move Git's lock.
+func TestLockedCheckout(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[hooks]\nsync-main = true\n")
+	clone, _ := m.merged(true)
+	m.write(clone+"/.git/worktrees/main-wt/index.lock", "")
+	note := m.afterMerge(clone, "gh pr merge 7")
+	m.contains(note, "could not sync")
+	if strings.Contains(note, "move the files") {
+		t.Errorf("got %s", note)
+	}
+}
+
 func TestCheckEdges(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t, "")
@@ -258,7 +312,7 @@ func TestCheckEdges(t *testing.T) {
 func TestMergeKeepsFiles(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ file, want string }{
-		"ignored file": {"merged.txt", "could not sync"},
+		"ignored file": {"merged.txt", "--no-overwrite-ignore origin/main"},
 		"filter":       {"", "filter"},
 		"own filter":   {"", "filter"},
 		"in main only": {"", "filter"},

@@ -176,6 +176,13 @@ func usesFilter(checkout, from, to string) bool {
 	return err != nil
 }
 
+var (
+	// originHead reads the default branch from `git ls-remote --symref origin HEAD`.
+	originHead = regexp.MustCompile(`^ref: refs/heads/(\S+)\tHEAD`)
+	// inTheWay is what Git says of an untracked file that a merge would replace.
+	inTheWay = regexp.MustCompile(`untracked working tree files would be|lose untracked files`)
+)
+
 // syncMain fast-forwards the local default branch to origin's and says what it did. A
 // checkout of that branch with uncommitted or untracked files is left alone. With
 // write false it changes nothing, and only reports a branch that already matches.
@@ -183,10 +190,19 @@ func syncMain(root string, write bool) (string, error) {
 	branch := "main"
 	if head, err := gitLine(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		_, branch, _ = strings.Cut(head, "/")
+	} else if write { // the clone has no record of it, so ask origin
+		out, err := gitEnv(cleanEnv(), 60*time.Second, root, "ls-remote", "--symref", "origin", "HEAD")
+		if err != nil {
+			return "", err
+		}
+		if found := originHead.FindStringSubmatch(out); found != nil {
+			branch = found[1]
+		}
 	}
 	if write {
-		// An empty --refmap ignores remote.origin.fetch, which could name a local branch.
-		if _, err := gitEnv(cleanEnv(), 60*time.Second, root, "fetch", "--quiet", "--refmap=", "origin",
+		// An empty --refmap ignores remote.origin.fetch, which could name a local branch. A
+		// submodule has its own, so the fetch stays out of submodules.
+		if _, err := gitEnv(cleanEnv(), 60*time.Second, root, "fetch", "--quiet", "--no-recurse-submodules", "--refmap=", "origin",
 			"+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 			return "", err
 		}
@@ -224,11 +240,13 @@ func syncMain(root string, write bool) (string, error) {
 	if checkout == "" {
 		_, err = git(root, "update-ref", "refs/heads/"+branch, remote, local)
 	} else {
+		// A plain git pull replaces an ignored file, so the notes give this instead.
+		safe := "`git merge --ff-only --no-overwrite-ignore origin/" + branch + "`"
 		// A filter such as Git LFS's may need a sign-in, and one that fails leaves the
 		// files half updated.
 		if usesFilter(checkout, local, remote) {
 			return "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git filter, such " +
-				"as Git LFS, so it was not synced. If that checkout is yours, run git pull --ff-only there.", nil
+				"as Git LFS, so it was not synced. If that checkout is yours, run " + safe + " there.", nil
 		}
 		// The untracked files are asked for, so status.showUntrackedFiles=no cannot hide
 		// one. status does not list ignored files; merge stops before it replaces one.
@@ -241,7 +259,15 @@ func syncMain(root string, write bool) (string, error) {
 				"synced. If that checkout is yours, sync it after you commit. If not, leave it alone and tell the user " +
 				"that its " + branch + " is behind origin/" + branch + ".", nil
 		}
-		_, err = gitEnv(scriptEnv(), 60*time.Second, checkout, "merge", "--ff-only", "--no-squash", "--no-overwrite-ignore", "--quiet", remote)
+		// In English, so inTheWay can read the answer.
+		_, err = gitEnv(append(scriptEnv(), "LC_ALL=C"), 60*time.Second, checkout, "merge", "--ff-only", "--no-squash",
+			"--no-overwrite-ignore", "--quiet", remote)
+		if err != nil && inTheWay.MatchString(err.Error()) {
+			return "Local " + branch + " is checked out at " + checkout + ", where the sync would replace ignored files, so " +
+				"it was not synced: " + err.Error() + " (The list may be cut short.) If that checkout is yours, move the " +
+				"files away, then run " + safe + " there; a plain git pull would replace any that are left. If not, leave " +
+				"it alone and tell the user.", nil
+		}
 	}
 	if err != nil {
 		return "", err
