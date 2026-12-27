@@ -30,7 +30,8 @@ Both commands need `--yes` when there is no terminal to ask in.
 - If you take a harness out of the settings, its hooks stay in place for now.
 - A link stays a link. The plan names the real file behind it.
 - A file that is not valid JSON is skipped, and the plan says why. So is a link that moved since the
-  last run, in a rollback. Fix that and run the command again: the rollback keeps its record until then.
+  last run, in a rollback. Fix that and run the command again: the rollback keeps its record until
+  then, or until a new apply changes that same file.
 - The hooks call `~/.local/bin/pf`. `pf apply` stops if that is a different program, because
   that could block every command of your agents.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses.

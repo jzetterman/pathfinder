@@ -72,7 +72,8 @@ func TestWriteKeepsLinkAndMode(t *testing.T) {
 	os.WriteFile(real, []byte("a"), 0o640)
 	os.Chmod(real, 0o640)
 	os.Symlink("real", link)
-	if err := Write(link, "b"); err != nil {
+	_, target, _, _ := Read(link)
+	if err := Write(target, "b"); err != nil {
 		t.Fatal(err)
 	}
 	info, _ := os.Stat(real)
@@ -81,8 +82,12 @@ func TestWriteKeepsLinkAndMode(t *testing.T) {
 		t.Errorf("%q %q %v", data, at, info.Mode())
 	}
 	os.Remove(real)
+	if _, _, _, err := Read(link); err == nil {
+		t.Error("read a broken link")
+	}
+	// The file became a link after Read. Its new target is not pf's to change.
 	if err := Write(link, "c"); err == nil {
-		t.Error("wrote through a broken link")
+		t.Error("wrote through a link")
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
 		t.Errorf("left behind: %v", left)
@@ -132,12 +137,12 @@ func TestReplaceAndRemove(t *testing.T) {
 // TestSweep removes only what Write leaves behind.
 func TestSweep(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{".pf-write-123", ".pf-write-settings.json", "x"} {
+	for _, name := range []string{".pf-write-123", ".pf-write-settings.json", ".pf-write-42949672960", "x"} {
 		os.WriteFile(dir+"/"+name, nil, 0o600)
 	}
 	Sweep(dir + "/x")
 	left, _ := os.ReadDir(dir)
-	if len(left) != 2 || left[0].Name() != ".pf-write-settings.json" {
+	if len(left) != 3 {
 		t.Errorf("left: %v", left)
 	}
 }

@@ -47,6 +47,7 @@ type change struct {
 	Before    *string      `json:"before"`
 	After     *string      `json:"after"`
 	Parts     []partChange `json:"parts"`
+	Pending   bool         `json:"pending,omitempty"` // a rollback skipped the file, so it waits for the next one
 
 	found map[string]*Hook // our hooks that are in place already
 }
@@ -55,6 +56,11 @@ type partChange struct {
 	Name   string `json:"name"`
 	Before *Hook  `json:"before"`
 	After  *Hook  `json:"after"`
+}
+
+// waits reports a change that an apply only keeps for a later rollback.
+func (r record) waits(c change) bool {
+	return c.Pending && slices.ContainsFunc(r.Files, func(c change) bool { return !c.Pending })
 }
 
 // turned is the change that undoes c.
@@ -147,12 +153,14 @@ type Job struct {
 	saved  string // the file that holds the record already, or ""
 	shown  map[string][]Part
 	skip   map[string]bool // files that the plan said it cannot change
+	remove map[string]bool // files that the plan said it deletes
 }
 
 func newJob(home string, files []File, hint bool) *Job {
-	j := &Job{home: home, shown: map[string][]Part{}, skip: map[string]bool{}}
+	j := &Job{home: home, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}}
 	for _, f := range files {
 		j.skip[f.Path] = f.Err != nil
+		j.remove[f.Path] = f.Remove
 		j.Skipped = j.Skipped || f.Err != nil
 		j.shown[f.Path] = f.Parts
 		for _, p := range f.Parts {
@@ -249,6 +257,16 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			r.Files = append(r.Files, c)
 		}
 	}
+	var last record
+	if _, err := load(state(home, lastFile), &last); err == nil && len(r.Files) > 0 { // this run replaces that record
+		for _, c := range last.Files {
+			if c.Pending && !slices.ContainsFunc(r.Files, func(now change) bool { return now.Path == c.Path }) {
+				r.Files = append(r.Files, c)
+				r.Before = maps.Clone(r.Before)
+				r.Before[c.Path] = last.Before[c.Path]
+			}
+		}
+	}
 	j := newJob(home, files, true)
 	j.record = r
 	for path, parts := range j.shown { // a run compares only the parts that it changes
@@ -280,6 +298,9 @@ func again(home, name string, undo bool) (*Job, error) {
 	}
 	var files []File
 	for _, c := range r.Files {
+		if !undo && r.waits(c) {
+			continue
+		}
 		at := slices.IndexFunc(harnesses, func(h harness) bool { return h.name == c.Harness })
 		if at < 0 {
 			return nil, fmt.Errorf("%s names the harness %q, which this pf does not know", state(home, name), c.Harness)
@@ -357,7 +378,7 @@ func (j *Job) Do() error {
 	edit.Sweep(path(runFile))
 	for i, c := range j.record.Files {
 		edit.Sweep(c.Target)
-		if j.skip[c.Path] {
+		if j.skip[c.Path] || !j.undo && j.record.waits(c) {
 			continue
 		}
 		if err := j.file(&j.record.Files[i], do); err != nil {
@@ -379,17 +400,22 @@ func (j *Job) Do() error {
 	if err := do(save(path(installedFile), installed)); err != nil {
 		return err
 	}
-	if j.undo && len(left) == 0 {
-		return do(edit.Remove(path(runFile)))
+	if len(left) == 0 && !j.undo {
+		return do(edit.Move(path(runFile), path(lastFile)))
 	}
-	if err := do(edit.Move(path(runFile), path(lastFile))); err != nil || len(left) == 0 {
-		return err
+	if len(left) > 0 {
+		j.record.After = installed
+		if j.undo {
+			for i := range left {
+				left[i].Pending = true
+			}
+			j.record.Files = left
+		}
+		if err := do(save(path(lastFile), j.record)); err != nil {
+			return err
+		}
 	}
-	j.record.After = installed
-	if j.undo {
-		j.record.Files = left
-	}
-	return do(save(path(lastFile), j.record))
+	return do(edit.Remove(path(runFile)))
 }
 
 // file carries out one change. An app can save the file at any time, so it reads the file
@@ -417,9 +443,12 @@ func (j *Job) file(stored *change, do func(error) error) error {
 				return fmt.Errorf("%s changed while pf ran, and %s is not what the plan showed", c.Path, p.Name)
 			}
 		}
+		if text != nil && result == nil && !j.remove[c.Path] {
+			return fmt.Errorf("%s changed while pf ran, and the plan did not show that pf deletes it", c.Path)
+		}
 		emptied := func() {
 			if c.NewFolder && result == nil {
-				_ = os.Remove(filepath.Dir(c.Target)) // fails when something else is in it by now
+				_ = edit.Remove(filepath.Dir(c.Target)) // fails when something else is in it by now
 			}
 		}
 		if equal(text, result) {

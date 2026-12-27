@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -36,20 +37,20 @@ func missing(path string) string {
 	return filepath.Join(real, filepath.Base(path))
 }
 
-// Write replaces a file in one step, so no program reads half of it. A link stays a link:
-// the file behind it changes. The mode and any access list stay; a new file is the user's alone.
-func Write(path, text string) error {
-	_, target, exists, err := Read(path)
-	if err != nil {
-		return err
-	}
+// Write replaces a file in one step, so no program reads half of it. target is the real file
+// that Read gave, so a link stays a link, and one that moved since then changes nothing. The
+// mode and any access list stay; a new file is the user's alone.
+func Write(target, text string) error {
 	mode := fs.FileMode(0o600)
+	info, err := os.Lstat(target)
+	exists := err == nil
+	if exists && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a file any more", target)
+	}
 	if exists {
-		info, err := os.Stat(target)
-		if err != nil {
-			return err
-		}
 		mode = info.Mode().Perm()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	} else if err := makeFolder(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
@@ -80,7 +81,8 @@ const tempName = ".pf-write-"
 func Sweep(target string) {
 	files, _ := os.ReadDir(filepath.Dir(target))
 	for _, f := range files {
-		if number, ok := strings.CutPrefix(f.Name(), tempName); ok && strings.Trim(number, "0123456789") == "" {
+		number, ok := strings.CutPrefix(f.Name(), tempName)
+		if _, err := strconv.ParseUint(number, 10, 32); ok && err == nil {
 			_ = os.Remove(filepath.Join(filepath.Dir(target), f.Name()))
 		}
 	}
@@ -119,13 +121,13 @@ func Move(from, to string) error {
 	return syncFolder(to)
 }
 
-// Remove deletes the file behind any links. One that is gone already is fine.
-func Remove(path string) error {
-	_, target, exists, err := Read(path)
-	if err != nil || !exists {
-		return err
-	}
+// Remove deletes the real file that Read gave, or an empty folder. One that is gone already
+// is fine.
+func Remove(target string) error {
 	if err := os.Remove(target); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	return syncFolder(target)

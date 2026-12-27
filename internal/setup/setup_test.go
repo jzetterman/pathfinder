@@ -381,6 +381,71 @@ func TestSkippedRollback(t *testing.T) {
 	}
 }
 
+// TestApplyKeepsPending: an apply between the two rollbacks keeps the record of the skipped
+// file, also when it is cut off.
+func TestApplyKeepsPending(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	for _, stop := range []int{0, 1, 2, 3} {
+		dir := home(t, map[string]string{claudeFile: mine})
+		apply(t, dir, claude, "")
+		changed := strings.Replace(text(dir+"/"+claudeFile), "--agent claude", "--agent claude && my-notify", 1)
+		write(t, dir+"/"+claudeFile, changed)
+		apply(t, dir, claude, "claude/stop")
+		ours := text(dir + "/" + claudeFile)
+		write(t, dir+"/"+claudeFile, ours[1:])
+		undo(t, dir)
+		if stop == 0 { // the second rollback is cut off, and the user changes their mind
+			write(t, dir+"/"+claudeFile, ours)
+			os.Rename(state(dir, lastFile), state(dir, runFile))
+			do(t, func() (*Job, error) { return Resume(dir) }).has(t, string(Present))
+		} else {
+			count := 0
+			step = func() {
+				if count++; count == stop {
+					panic("stop")
+				}
+			}
+			func() {
+				defer func() { step = func() {}; recover() }()
+				apply(t, dir, both, "")
+			}()
+			if !Unfinished(dir) {
+				t.Fatalf("not cut off at %d", stop)
+			}
+			do(t, func() (*Job, error) { return Resume(dir) })
+			if n := strings.Count(text(dir+"/"+codexFile), "pf hook"); n != 5 {
+				t.Errorf("Codex has %d hooks", n)
+			}
+			write(t, dir+"/"+claudeFile, ours)
+		}
+		undo(t, dir)
+		if now := text(dir + "/" + claudeFile); now != changed {
+			t.Errorf("stop %d: got\n%s", stop, now)
+		}
+		if _, err := os.Stat(dir + "/.codex"); err == nil {
+			t.Error("Codex's folder stayed")
+		}
+		// pf still knows that the user changed the hook, and did not take anything out.
+		if j, _ := Plan(dir, claude, ""); !strings.Contains(j.Text, "stop        "+string(Changed)) || strings.Count(j.Text, string(Present)) != 4 {
+			t.Errorf("stop %d: got\n%s", stop, j.Text)
+		}
+	}
+}
+
+// TestNoSurpriseDelete: an app empties the file after the plan showed only edits.
+func TestNoSurpriseDelete(t *testing.T) {
+	dir := home(t, map[string]string{".claude/x": ""})
+	apply(t, dir, config.Default(), "")
+	ours := text(dir + "/" + claudeFile)
+	write(t, dir+"/"+claudeFile, strings.Replace(ours, "{", "{\n  \"theme\": \"dark\",", 1))
+	j, _ := Undo(dir)
+	write(t, dir+"/"+claudeFile, ours)
+	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "did not show") || text(dir+"/"+claudeFile) != ours {
+		t.Errorf("got %v\n%s", err, text(dir+"/"+claudeFile))
+	}
+	undo(t, dir).has(t, "deletes it")
+}
+
 // TestSkippedResume: pf must not note a hook that it never wrote, or it would take the hook
 // for one that the user took out.
 func TestSkippedResume(t *testing.T) {

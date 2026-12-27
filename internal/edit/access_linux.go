@@ -7,11 +7,13 @@ import (
 
 const accessList = "system.posix_acl_access"
 
-// keepAccess gives the new file the access list (ACL) of the old one, if that has one.
+// keepAccess gives the new file the access list (ACL) of the old one. If that has none, the
+// new file loses the one that it got from its folder.
 func keepAccess(old string, new *os.File) error {
 	size, err := syscall.Getxattr(old, accessList, nil)
 	if err != nil || size == 0 {
-		return nil // no list, or a disk without them
+		_ = syscall.Removexattr(new.Name(), accessList) // fails when there is none
+		return nil
 	}
 	list := make([]byte, size)
 	if size, err = syscall.Getxattr(old, accessList, list); err != nil {

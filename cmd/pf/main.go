@@ -98,15 +98,14 @@ func (c cli) set(key, value string) error {
 		return err
 	}
 	defer unlock()
-	path := config.Path(c.home)
-	text, _, _, err := edit.Read(path)
+	text, target, _, err := edit.Read(config.Path(c.home))
 	if err != nil {
 		return err
 	}
 	if text, err = config.Set(text, key, value); err != nil {
 		return err
 	}
-	return edit.Write(path, text)
+	return edit.Write(target, text)
 }
 
 // change shows what apply or rollback would do, asks, and does it.
