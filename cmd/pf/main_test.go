@@ -219,6 +219,20 @@ func TestUninstall(t *testing.T) {
 	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
 		t.Error("pf's folder stayed")
 	}
+	// With no hook left, the records still go, and pf asks first.
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
+	tryAll(t, home, []try{{"uninstall", "", "there is no rollback", "needs --yes"}, {"uninstall --yes", "", "Done.", ""},
+		{"uninstall", "", "nothing to do", ""}})
+	// A rollback gives up on a file in a folder that is read-only by now, and says so.
+	if os.Getuid() != 0 {
+		tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+		os.Chmod(home+"/.claude", 0o500)
+		tryAll(t, home, []try{{"rollback --yes", "", "take out", "not finished"},
+			{"rollback --yes --forget", "", "take out", "pf gave up on a file"}, {"rollback --yes", "", "no run to undo", ""}})
+		os.Chmod(home+"/.claude", 0o700)
+		tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}})
+	}
 	// The user changed a hook, and another program took pf's place. The rest still goes.
 	program, _ := os.ReadFile(home + "/.local/bin/pf")
 	os.WriteFile(home+"/.local/bin/pf.old", program, 0o755)

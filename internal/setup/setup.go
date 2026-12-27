@@ -140,8 +140,8 @@ type File struct {
 func (h harness) path(home string) string { return filepath.Join(h.root(home), h.file) }
 
 // plan works out the changes that give one harness our hooks. only is the one part to put
-// back, or "". old is the note from the last run, or nil.
-func (h harness) plan(home, only string, old *Note) (f File, c change) {
+// back, or "". notes are those from the last run.
+func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 	f = File{Harness: h.name, Title: h.title, Path: h.path(home)}
 	before, target, exists, err := edit.Read(f.Path)
 	if err == nil {
@@ -151,6 +151,7 @@ func (h harness) plan(home, only string, old *Note) (f File, c change) {
 	if err != nil {
 		return f, c
 	}
+	old := notes.at(f.Path, target)
 	if old == nil {
 		old = &Note{}
 	}
@@ -188,9 +189,6 @@ func (h harness) plan(home, only string, old *Note) (f File, c change) {
 		case now.same(wrote):
 			state = Update
 		}
-		if now != nil && now.same(wrote) && state != Multiple {
-			in.Hooks[hook.name] = now
-		}
 		if only != "" && only != h.name+"/"+hook.name && (state == Add || state == Update) {
 			continue // --overwrite does nothing else
 		}
@@ -207,6 +205,11 @@ func (h harness) plan(home, only string, old *Note) (f File, c change) {
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
+	for _, name := range old.names() { // the hooks of a newer pf
+		if spots := find(before, name); len(spots) == 1 && spots[0].hook.same(old.Hooks[name]) {
+			in.Hooks[name] = spots[0].hook
+		}
+	}
 	c.Harness, c.Path, c.Target, c.After = h.name, f.Path, target, &after
 	if exists {
 		c.Before = &before
@@ -216,7 +219,7 @@ func (h harness) plan(home, only string, old *Note) (f File, c change) {
 	}
 	for _, name := range theirs { // an uninstall must not bring back a hook that calls pf
 		if note.Without != nil {
-			text, err := put(*note.Without, name, nil, "")
+			text, err := put(*note.Without, name, nil, deref(old.Without))
 			if err != nil {
 				f.Err = err
 				return f, change{}
@@ -252,10 +255,9 @@ func (h harness) takeOut(path string, note *Note) (f File, c change) {
 	if f.Parts, c.After, f.Err = note.without(c.Before); f.Err != nil {
 		return f, change{}
 	}
-	if target == note.Target {
-		c.NewFolder = note.NewFolder
-	} else if exists && c.After == nil { // the user moved the file and linked it, so it is theirs now
-		empty := "{}\n"
+	c.NewFolder = note.NewFolder && target == note.Target
+	if link, err := os.Lstat(path); err == nil && link.Mode()&fs.ModeSymlink != 0 && c.After == nil {
+		empty := "{}\n" // pf made no link, so the user moved the file and keeps it
 		c.After = &empty
 	}
 	f.Remove = exists && c.After == nil

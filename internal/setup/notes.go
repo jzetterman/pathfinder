@@ -2,9 +2,13 @@ package setup
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+
+	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
 const notesFile = "installed.json"
@@ -69,10 +73,62 @@ func (n Notes) of(h harness) (paths []string) {
 // it, the result is the exact text that the user had.
 func (n *Note) without(text *string) (parts []Part, result *string, err error) {
 	c := change{Before: n.With, After: n.Without}
-	for _, hook := range hooks {
-		if h := n.Hooks[hook.name]; h != nil {
-			c.Parts = append(c.Parts, partChange{hook.name, h, nil})
-		}
+	for _, name := range n.names() {
+		c.Parts = append(c.Parts, partChange{name, n.Hooks[name], nil})
 	}
 	return c.on(text)
+}
+
+// names gives the hooks in the note: first those that this pf knows, in their order, and
+// then those of a newer pf.
+func (n *Note) names() []string {
+	place := func(name string) int {
+		for i, hook := range hooks {
+			if hook.name == name {
+				return i
+			}
+		}
+		return len(hooks)
+	}
+	return slices.SortedFunc(maps.Keys(n.Hooks), func(a, b string) int {
+		return cmp.Or(cmp.Compare(place(a), place(b)), cmp.Compare(a, b))
+	})
+}
+
+// at gives the note for the file at path, which leads to target now. When the user has
+// pointed a link at another file, the note of the first one stays, under its real path.
+func (n Notes) at(path, target string) *Note {
+	old := n[path]
+	if old == nil || old.Target == target {
+		return old
+	}
+	if _, real, exists, err := edit.Read(old.Target); err != nil || !exists || real != old.Target {
+		return old // the same file, in another place
+	}
+	n[old.Target] = old
+	other := n[target]
+	delete(n, path)
+	delete(n, target)
+	return other
+}
+
+// settle follows the links of a harness's files, and leaves one note for each real file.
+func (n Notes) settle(h harness) {
+	seen := map[string]bool{}
+	for _, again := range []bool{false, true} {
+		for _, path := range n.of(h) {
+			_, target, _, err := edit.Read(path)
+			if err != nil {
+				continue
+			}
+			if !again {
+				if note := n.at(path, target); note != nil {
+					n[path] = note
+				}
+			} else if seen[target] {
+				delete(n, path)
+			}
+			seen[target] = again
+		}
+	}
 }

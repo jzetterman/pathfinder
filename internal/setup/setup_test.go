@@ -582,10 +582,39 @@ func TestUninstallChangedHook(t *testing.T) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	apply(t, dir, config.Default(), "claude/stop")
+	last := text(state(dir, lastFile))
+	for n := 1; cut(t, n, func() (*Job, error) { return Remove(dir) }) && open(t, dir) != ""; n++ {
+		if undo(t, dir); text(state(dir, lastFile)) != last { // it has the only copy of the user's hook
+			t.Fatalf("stop %d: the record of the last run is gone", n)
+		}
+	}
 	uninstall(t, dir)
 	if now := text(dir + "/" + claudeFile); now != mine {
 		t.Errorf("got\n%s", now)
 	}
+	// The same when the uninstall has to skip another file.
+	apply(t, dir, both, "")
+	last = text(state(dir, lastFile))
+	write(t, dir+"/"+codexFile, "{")
+	for n := 1; cut(t, n, func() (*Job, error) { return Remove(dir) }) && open(t, dir) != ""; n++ {
+		if undo(t, dir); text(state(dir, lastFile)) != last {
+			t.Fatalf("a file skipped, stop %d: the record of the last run is gone", n)
+		}
+	}
+	os.RemoveAll(dir + "/.codex")
+	uninstall(t, dir)
+	// The user's empty list stays, also when pf writes over a changed hook in it.
+	write(t, dir+"/"+claudeFile, `{"hooks": {"Stop": [ ]}}`)
+	apply(t, dir, config.Default(), "")
+	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), "600", "601", 1))
+	if j := apply(t, dir, config.Default(), "claude/stop"); j.Changes != 1 {
+		t.Errorf("got\n%s", j.Text)
+	}
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); strings.Join(strings.Fields(now), "") != `{"hooks":{"Stop":[]}}` {
+		t.Errorf("got\n%s", now)
+	}
+	write(t, dir+"/"+claudeFile, mine)
 	apply(t, dir, config.Default(), "")
 	write(t, dir+"/"+claudeFile, changed)
 	uninstall(t, dir)
@@ -608,6 +637,114 @@ func TestUninstallMovedFile(t *testing.T) {
 		if now := text(dir + "/" + claudeFile); now != want {
 			t.Errorf("got %q, not %q", now, want)
 		}
+	}
+}
+
+// TestMovedThenApplied: the same, with an apply in between.
+func TestMovedThenApplied(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	dir := home(t, map[string]string{"dotfiles/x": ""})
+	apply(t, dir, claude, "")
+	os.Rename(dir+"/"+claudeFile, dir+"/dotfiles/s.json")
+	os.Symlink("../dotfiles/s.json", dir+"/"+claudeFile)
+	apply(t, dir, claude, "")
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); now != "{}\n" {
+		t.Errorf("got %q", now)
+	}
+}
+
+// TestSwitchedLink: the user points the link at another profile, and back. pf knows both files.
+func TestSwitchedLink(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	for _, back := range []bool{false, true} {
+		dir := home(t, map[string]string{"a.json": mine, "b.json": loose, ".claude/x": ""})
+		link := func(name string) {
+			os.Remove(dir + "/" + claudeFile)
+			os.Symlink("../"+name, dir+"/"+claudeFile)
+		}
+		link("a.json")
+		apply(t, dir, claude, "")
+		link("b.json")
+		if j := apply(t, dir, claude, ""); j.Changes != 5 {
+			t.Errorf("got\n%s", j.Text)
+		}
+		if back {
+			link("a.json")
+		}
+		if j := uninstall(t, dir); j.Changes != 10 {
+			t.Errorf("got\n%s", j.Text)
+		}
+		if a, b := text(dir+"/a.json"), text(dir+"/b.json"); a != mine || b != loose {
+			t.Errorf("back %v: got\n%s\n%s", back, a, b)
+		}
+	}
+}
+
+// TestTwoLinks: two of a harness's folders lead to one file.
+func TestTwoLinks(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	dir := home(t, map[string]string{"real.json": mine, ".claude/x": "", "work/x": ""})
+	os.Symlink("../real.json", dir+"/"+claudeFile)
+	os.Symlink("../real.json", dir+"/work/settings.json")
+	apply(t, dir, claude, "")
+	t.Setenv("CLAUDE_CONFIG_DIR", dir+"/work")
+	apply(t, dir, claude, "")
+	if j := uninstall(t, dir); j.Changes != 5 || text(dir+"/real.json") != mine {
+		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/real.json"))
+	}
+}
+
+// TestUninstallWithoutNotes: the file came from another machine, or pf's own folder is gone.
+func TestUninstallWithoutNotes(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine, codexFile: "{}"})
+	apply(t, dir, config.Config{Harnesses: config.Names{"claude"}}, "")
+	os.RemoveAll(state(dir, ""))
+	if j := uninstall(t, dir); j.Changes != 5 || strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine {
+		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
+	}
+}
+
+// TestUninstallNewerHook: an older pf also takes out a hook that it does not know.
+func TestUninstallNewerHook(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		dir := home(t, map[string]string{claudeFile: mine})
+		apply(t, dir, config.Default(), "")
+		write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), "dark", "light", 1))
+		all := hooks
+		hooks = hooks[:4]
+		defer func() { hooks = all }()
+		if between {
+			apply(t, dir, config.Default(), "")
+		}
+		uninstall(t, dir)
+		hooks = all
+		if now := text(dir + "/" + claudeFile); now != strings.Replace(mine, "dark", "light", 1) {
+			t.Errorf("got\n%s", now)
+		}
+	}
+}
+
+// TestForgetUnwritable: the folder is read-only by now, so the write fails.
+func TestForgetUnwritable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, both, "")
+	os.Chmod(dir+"/.claude", 0o500)
+	defer os.Chmod(dir+"/.claude", 0o700)
+	j, _ := Undo(dir)
+	if err := j.Do(); err == nil || open(t, dir) != Rollback {
+		t.Fatalf("wrote it: %v", err)
+	}
+	j, _ = Undo(dir)
+	j.Forget = true
+	if err := j.Do(); err != nil || j.GaveUp == nil || open(t, dir) != "" {
+		t.Errorf("%v, gave up: %v, open %q", err, j.GaveUp, open(t, dir))
+	}
+	if _, err := os.Stat(dir + "/.codex"); err == nil {
+		t.Error("Codex is not undone")
 	}
 }
 

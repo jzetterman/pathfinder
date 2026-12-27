@@ -172,7 +172,10 @@ func (c cli) change(command string, args []string) error {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
-	idle := job.Changes == 0 && open == "" && command != setup.Rollback
+	if job.Clears {
+		fmt.Fprint(c.out, "pf's own records go too, with their copies of your files. After that, there is no rollback.\n\n")
+	}
+	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
@@ -222,6 +225,9 @@ func (c cli) change(command string, args []string) error {
 	now.Forget = forget
 	if err := now.Do(); err != nil {
 		return err
+	}
+	if now.GaveUp != nil {
+		return fmt.Errorf("pf gave up on a file: %w", now.GaveUp)
 	}
 	switch {
 	case job.Skipped && command == setup.Rollback && !forget:

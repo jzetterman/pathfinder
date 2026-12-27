@@ -36,6 +36,7 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - A file that is not valid JSON is skipped, and the plan says why. A rollback also skips a link that
   moved since the last run. It then stays open: fix the file and run `pf rollback` again, or
   give up on that file with `pf rollback --forget`.
+- If you point a link at another file, `pf uninstall` takes the hooks out of both.
 - The hooks call `~/.local/bin/pf`. `pf apply` stops if that is a different program, because
   that could block every command of your agents.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses.

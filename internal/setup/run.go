@@ -152,8 +152,10 @@ type Job struct {
 	Skipped bool   // it leaves out a file that it should change
 	Kept    bool   // it leaves a hook of ours that the user changed
 	Calls   bool   // it makes a harness call pf, or leaves one that does
+	Clears  bool   // it removes the records, with their copies of the user's files
 	More    bool   // after an uninstall: a file that it skipped still has our hooks
-	Forget  bool   // set it to give up on the files that a rollback skips
+	Forget  bool   // set it to give up on the files that a rollback cannot change
+	GaveUp  error  // why it gave up on files that the plan did not skip
 
 	home   string
 	record record
@@ -259,7 +261,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			continue
 		}
 		if slices.Contains(cfg.Harnesses, h.name) || auto && h.found(home) {
-			f, c := h.plan(home, only, old[h.path(home)])
+			f, c := h.plan(home, only, notes)
 			files = append(files, f)
 			calls = true
 			if len(c.Parts) > 0 {
@@ -272,8 +274,9 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		if auto || only != "" { // auto that does not find a harness is no choice of the user
 			continue
 		}
-		for _, path := range old.of(h) {
-			f, c := h.takeOut(path, old[path])
+		notes.settle(h)
+		for _, path := range notes.of(h) {
+			f, c := h.takeOut(path, notes[path])
 			f.Out = true
 			switch {
 			case f.Err != nil:
@@ -305,10 +308,21 @@ func Remove(home string) (*Job, error) {
 	r := record{Version: fileVersion, Kind: Uninstall, Notes: notes}
 	var files []File
 	for _, h := range harnesses {
+		notes.settle(h)
+		seen := map[string]bool{}
 		for _, path := range notes.of(h) {
 			f, c := h.takeOut(path, notes[path])
 			files = append(files, f)
+			seen[f.Target] = true
 			if f.Err == nil {
+				r.Files = append(r.Files, c)
+			}
+		}
+		// The file can have our hooks without a note, as from another machine.
+		if _, c := h.plan(home, "", Notes{}); c.NoteAfter != nil && !seen[c.Target] {
+			f, c := h.takeOut(c.Path, c.NoteAfter)
+			if c.NoteBefore = nil; len(c.Parts) > 0 {
+				files = append(files, f)
 				r.Files = append(r.Files, c)
 			}
 		}
@@ -316,6 +330,10 @@ func Remove(home string) (*Job, error) {
 	j := newJob(home, r, files)
 	j.Text = show(home, files, false)
 	j.show(files)
+	for _, name := range []string{notesFile, lastFile} {
+		_, err := os.Lstat(state(home, name))
+		j.Clears = j.Clears || err == nil && !j.Skipped
+	}
 	return j, nil
 }
 
@@ -459,7 +477,10 @@ func (j *Job) Do() error {
 		if j.skip[c.Path] {
 			continue
 		}
-		if err := j.file(&r.Files[i], do); err != nil {
+		if err := j.file(&r.Files[i], do); err != nil && j.Forget {
+			j.skip[c.Path] = true
+			j.GaveUp = errors.Join(j.GaveUp, err)
+		} else if err != nil {
 			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
 		}
 	}
@@ -510,6 +531,12 @@ func (j *Job) Do() error {
 			r.Files, r.Notes = left, notes
 			return do(save(path(runFile), r))
 		}
+		if r.Kind == Uninstall { // last.json goes last: until then, an undo keeps it
+			if err := do(edit.Remove(path(runFile))); err != nil {
+				return err
+			}
+			return do(edit.Remove(path(lastFile)))
+		}
 		if err := do(edit.Remove(path(lastFile))); err != nil {
 			return err
 		}
@@ -523,7 +550,7 @@ func (j *Job) clean(do func(error) error) error {
 	if err := do(os.RemoveAll(state(j.home, "hooks"))); err != nil { // the hooks' own notes on open sessions
 		return err
 	}
-	for _, name := range []string{notesFile, lastFile, runFile, "lock"} {
+	for _, name := range []string{notesFile, runFile, lastFile, "lock"} {
 		if err := do(edit.Remove(state(j.home, name))); err != nil {
 			return err
 		}
