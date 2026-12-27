@@ -136,6 +136,7 @@ func codexHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", home+"/bin")
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // or the race detector makes each stand-in take a second
 	tryAll(t, home, []try{{"config set harnesses codex", "", "", ""}})
 	return home
 }
