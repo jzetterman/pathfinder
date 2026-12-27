@@ -41,7 +41,7 @@ type spot struct {
 	shared       bool // another tool has a hook in the same group
 }
 
-// find gives each place where a file calls our hook called name.
+// find gives each place where a file calls our hook called name, or any of ours with "".
 func find(text, name string) (spots []spot) {
 	var events map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(edit.GetJSON(text, "hooks")), &events) // AppendJSON reports a wrong shape
@@ -58,7 +58,7 @@ func find(text, name string) (spots []spot) {
 					Command string `json:"command"`
 				}
 				_ = json.Unmarshal(entry, &line)
-				if m := ours.FindStringSubmatch(line.Command); m == nil || m[1] != name {
+				if m := ours.FindStringSubmatch(line.Command); m == nil || name != "" && m[1] != name {
 					continue
 				}
 				if len(entries) > 1 { // leave the other tool's hook out

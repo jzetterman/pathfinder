@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -19,37 +18,46 @@ import (
 // A run changes the harnesses' files in steps, and any step can be the last one before the
 // power goes. So pf first saves run.json, with all that it needs to finish the run or to
 // undo it. Each step looks at the file first, so doing one twice is harmless. The last step
-// of a finished run renames run.json to last.json, which `pf rollback` uses. A rollback that
-// has to skip a file keeps last.json for it, since that can hold the only copy of a hook.
+// of an apply renames run.json to last.json, which `pf rollback` uses.
 //
-// Both hold the text of the user's files, which can have keys in it: only the user can read them.
+// The command that started a run is the one that finishes it. `pf rollback` can also undo an
+// apply or an uninstall that was cut off. A rollback that has to skip a file stays open, since
+// its record can hold the only copy of a hook that the user changed.
+//
+// These files hold the text of the user's files, which can have keys in it: only the user can
+// read them.
 const (
-	runFile       = "run.json"
-	lastFile      = "last.json"
-	installedFile = "installed.json"
-	recordVersion = 1
+	runFile     = "run.json"
+	lastFile    = "last.json"
+	fileVersion = 1
+)
+
+// The kinds of a run, by the command that starts and finishes it.
+const (
+	Apply     = "apply"
+	Rollback  = "rollback"
+	Uninstall = "uninstall"
 )
 
 // record is one run.
 type record struct {
-	Version int       `json:"version"`
-	Files   []change  `json:"files"`
-	Before  Installed `json:"installedBefore"`
-	After   Installed `json:"installedAfter"`
+	Version int      `json:"version"`
+	Kind    string   `json:"kind"`
+	Notes   Notes    `json:"notes"` // from before the run
+	Files   []change `json:"files"`
 }
 
 // change is what a run does to one file. A nil text is a file that is not there.
 type change struct {
-	Harness   string       `json:"harness"`
-	Path      string       `json:"path"`
-	Target    string       `json:"target"`
-	NewFolder bool         `json:"newFolder,omitempty"` // the run makes the file's folder
-	Before    *string      `json:"before"`
-	After     *string      `json:"after"`
-	Parts     []partChange `json:"parts"`
-	Pending   bool         `json:"pending,omitempty"` // a rollback skipped the file, so it waits for the next one
-
-	found map[string]*Hook // our hooks that are in place already
+	Harness    string       `json:"harness"`
+	Path       string       `json:"path"`
+	Target     string       `json:"target"`
+	NewFolder  bool         `json:"newFolder,omitempty"` // pf made the file's folder
+	Before     *string      `json:"before"`
+	After      *string      `json:"after"`
+	Parts      []partChange `json:"parts"`
+	NoteBefore *Note        `json:"noteBefore"`
+	NoteAfter  *Note        `json:"noteAfter"`
 }
 
 type partChange struct {
@@ -58,14 +66,10 @@ type partChange struct {
 	After  *Hook  `json:"after"`
 }
 
-// waits reports a change that an apply only keeps for a later rollback.
-func (r record) waits(c change) bool {
-	return c.Pending && slices.ContainsFunc(r.Files, func(c change) bool { return !c.Pending })
-}
-
 // turned is the change that undoes c.
 func (c change) turned() change {
 	c.Before, c.After = c.After, c.Before
+	c.NoteBefore, c.NoteAfter = c.NoteAfter, c.NoteBefore
 	c.Parts = slices.Clone(c.Parts)
 	for i, p := range c.Parts {
 		c.Parts[i] = partChange{p.Name, p.After, p.Before}
@@ -93,7 +97,7 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 		case at.same(p.After):
 			state = Present
 			if p.After == nil {
-				state = "out already"
+				state = Out
 			}
 		case !at.same(p.Before):
 			if at == nil {
@@ -146,30 +150,35 @@ type Job struct {
 	Text    string // for a person
 	Changes int    // the parts it changes
 	Skipped bool   // it leaves out a file that it should change
+	Calls   bool   // it makes a harness call pf, or leaves one that does
+	Clears  bool   // it removes the records, with their copies of the user's files
+	More    bool   // after an uninstall: a file that it skipped still has our hooks
+	Forget  bool   // set it to give up on the files that a rollback cannot change
+	GaveUp  error  // why it gave up on files that the plan did not skip
 
 	home   string
 	record record
-	undo   bool
-	saved  string // the file that holds the record already, or ""
+	saved  bool // run.json holds the record already
+	undo   bool // it takes back a run that was cut off
+	noted  bool // the notes changed, even if no file does
 	shown  map[string][]Part
 	skip   map[string]bool // files that the plan said it cannot change
 	remove map[string]bool // files that the plan said it deletes
 }
 
-func newJob(home string, files []File, hint bool) *Job {
-	j := &Job{home: home, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}}
+// newJob makes the job for a record from what its files look like now.
+func newJob(home string, r record, files []File) *Job {
+	j := &Job{home: home, record: r, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}}
 	for _, f := range files {
 		j.skip[f.Path] = f.Err != nil
 		j.remove[f.Path] = f.Remove
 		j.Skipped = j.Skipped || f.Err != nil
-		j.shown[f.Path] = f.Parts
 		for _, p := range f.Parts {
 			if slices.Contains([]State{Add, Update, TakeOut, PutBack}, p.State) {
 				j.Changes++
 			}
 		}
 	}
-	j.Text = show(home, files, hint)
 	return j
 }
 
@@ -198,13 +207,28 @@ func save(path string, value any) error {
 	return edit.Write(path, b.String())
 }
 
-// CutOff tells what to do after a run that was cut off. It holds for an apply and a rollback.
-const CutOff = "`pf apply` puts its changes in, and `pf rollback` takes them back."
+// Cut gives the kind of the run that is not finished, or "".
+func Cut(home string) (kind string, err error) {
+	var r record
+	_, err = r.load(home, runFile)
+	return r.Kind, err
+}
 
-// Unfinished reports whether a run was cut off.
-func Unfinished(home string) bool {
-	_, err := os.Lstat(state(home, runFile))
-	return err == nil
+// Ways tells how to go on after a run of this kind that is not finished.
+func Ways(kind string) string {
+	if kind == Rollback {
+		return "the last rollback is not finished. `pf rollback` finishes it, and `pf rollback --forget` " +
+			"also gives up on a file that it cannot change"
+	}
+	return fmt.Sprintf("the last %s is not finished. `pf %s` finishes it, and `pf rollback` undoes it", kind, kind)
+}
+
+func (r *record) load(home, name string) (ok bool, err error) {
+	ok, err = load(state(home, name), r)
+	if ok && err == nil && r.Version != fileVersion {
+		err = fmt.Errorf("%s is from another version of pf. Use that one", state(home, name))
+	}
+	return ok, err
 }
 
 // Parts are the names that Plan's only can have, such as claude/stop.
@@ -217,93 +241,149 @@ func Parts() (names []string) {
 	return names
 }
 
-// Plan works out a run that gives each harness in the settings our hooks. only names one
-// part to put back over the user's change; the run then does nothing else.
+// Plan works out a run that gives each harness in the settings our hooks, and takes them out
+// of a harness that the settings no longer name. only names one part to put back over the
+// user's change; the run then does nothing else.
 func Plan(home string, cfg config.Config, only string) (*Job, error) {
-	has := Installed{}
-	if _, err := load(state(home, installedFile), &has); err != nil {
+	old, err := loadNotes(home)
+	if err != nil {
 		return nil, err
 	}
-	r := record{Version: recordVersion, Before: has, After: Installed{}}
-	for path, parts := range has {
-		r.After[path] = map[string]*Hook{}
-		for name, hook := range parts {
-			r.After[path][name] = hook
-		}
-	}
+	notes := maps.Clone(old)
+	r := record{Version: fileVersion, Kind: Apply}
+	auto := slices.Contains(cfg.Harnesses, config.Auto)
 	var files []File
+	calls := false
 	for _, h := range harnesses {
-		if !slices.Contains(cfg.Harnesses, h.name) && !(slices.Contains(cfg.Harnesses, config.Auto) && h.found(home)) {
-			continue
-		}
 		if only != "" && !strings.HasPrefix(only, h.name+"/") {
 			continue
 		}
-		f, c := h.plan(home, only, has[filepath.Join(h.root(home), h.file)])
-		files = append(files, f)
-		if f.Err != nil {
+		if slices.Contains(cfg.Harnesses, h.name) || auto && h.found(home) {
+			f, c := h.plan(home, only, notes)
+			files = append(files, f)
+			calls = true
+			if len(c.Parts) > 0 {
+				r.Files = append(r.Files, c)
+			} else if f.Err == nil && c.NoteAfter != nil { // the hooks can be there without a note, as from another machine
+				notes[f.Path] = c.NoteAfter
+			}
 			continue
 		}
-		if r.After[c.Path] == nil {
-			r.After[c.Path] = map[string]*Hook{}
+		if auto || only != "" { // auto that does not find a harness is no choice of the user
+			continue
 		}
-		for name, hook := range c.found { // they can be there without a note, as from another machine
-			r.After[c.Path][name] = hook
-		}
-		for _, p := range c.Parts {
-			r.After[c.Path][p.Name] = p.After
-		}
-		if len(c.Parts) > 0 {
-			r.Files = append(r.Files, c)
-		}
-	}
-	var last record
-	if _, err := load(state(home, lastFile), &last); err == nil && len(r.Files) > 0 { // this run replaces that record
-		for _, c := range last.Files {
-			if c.Pending && !slices.ContainsFunc(r.Files, func(now change) bool { return now.Path == c.Path }) {
+		notes.settle(h)
+		for _, path := range notes.of(h) {
+			f, c := h.takeOut(path, notes[path])
+			f.Out = true
+			switch {
+			case f.Err != nil:
+				files = append(files, f)
+			case len(c.Parts) > 0:
+				files = append(files, f)
 				r.Files = append(r.Files, c)
-				r.Before = maps.Clone(r.Before)
-				r.Before[c.Path] = last.Before[c.Path]
+			default:
+				delete(notes, path)
+				if slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State != Out }) {
+					files = append(files, f)
+				}
 			}
 		}
 	}
-	j := newJob(home, files, true)
-	j.record = r
-	for path, parts := range j.shown { // a run compares only the parts that it changes
-		j.shown[path] = slices.DeleteFunc(slices.Clone(parts), func(p Part) bool { return p.State != Add && p.State != Update })
+	r.Notes = notes
+	j := newJob(home, r, files)
+	j.Text, j.Calls, j.noted = show(home, files, true), calls, !notes.same(old)
+	j.show(files)
+	return j, nil
+}
+
+// Remove works out a run that takes out all that pf added.
+func Remove(home string) (*Job, error) {
+	notes, err := loadNotes(home)
+	if err != nil {
+		return nil, err
+	}
+	r := record{Version: fileVersion, Kind: Uninstall, Notes: notes}
+	var files []File
+	for _, h := range harnesses {
+		notes.settle(h)
+		seen := map[string]bool{}
+		for _, path := range notes.of(h) {
+			f, c := h.takeOut(path, notes[path])
+			files = append(files, f)
+			seen[f.Target] = true
+			if f.Err == nil {
+				r.Files = append(r.Files, c)
+			}
+		}
+		// The file can have our hooks without a note, as from another machine.
+		if f, c := h.takeOut(h.path(home), nil); len(c.Parts) > 0 && !seen[f.Target] {
+			files = append(files, f)
+			r.Files = append(r.Files, c)
+		}
+	}
+	j := newJob(home, r, files)
+	j.Text = show(home, files, false)
+	j.show(files)
+	for _, name := range []string{notesFile, lastFile} { // a skipped file keeps the notes, but not the last run
+		_, err := os.Lstat(state(home, name))
+		j.Clears = j.Clears || err == nil && (!j.Skipped || name == lastFile && j.Changes > 0)
 	}
 	return j, nil
 }
 
-// Resume works out the rest of a run that was cut off.
-func Resume(home string) (*Job, error) { return again(home, runFile, false) }
-
-// Undo works out how to take back the run that was cut off, or else the last one. It gives
-// nil when there is none.
-func Undo(home string) (*Job, error) {
-	if Unfinished(home) {
-		return again(home, runFile, true)
+// show keeps the parts of a new run that it changes, to compare them again before each write.
+func (j *Job) show(files []File) {
+	for _, f := range files {
+		j.shown[f.Path] = slices.DeleteFunc(slices.Clone(f.Parts), func(p Part) bool {
+			return p.State != Add && p.State != Update && p.State != TakeOut
+		})
 	}
-	return again(home, lastFile, true)
 }
 
-func again(home, name string, undo bool) (*Job, error) {
+// Resume works out the rest of a run that is not finished.
+func Resume(home string) (*Job, error) {
 	var r record
-	ok, err := load(state(home, name), &r)
-	if err != nil || !ok {
+	if ok, err := r.load(home, runFile); err != nil || !ok {
 		return nil, err
 	}
-	if r.Version != recordVersion {
-		return nil, fmt.Errorf("%s is from another version of pf. Use that one", state(home, name))
-	}
-	var files []File
-	for _, c := range r.Files {
-		if !undo && r.waits(c) {
-			continue
+	return r.job(home, true, false)
+}
+
+// Undo works out how to take back the run that is not finished, or else the last one. It
+// gives nil when there is none.
+func Undo(home string) (*Job, error) {
+	var r record
+	if ok, err := r.load(home, runFile); err != nil || ok {
+		if err == nil && r.Kind == Rollback {
+			return Resume(home)
 		}
+		if err != nil {
+			return nil, err
+		}
+		return r.job(home, true, true)
+	}
+	if ok, err := r.load(home, lastFile); err != nil || !ok {
+		return nil, err
+	}
+	r.Kind = Rollback
+	if notes, err := loadNotes(home); err == nil { // a rollback also works without them
+		r.Notes = notes
+	}
+	for i, c := range r.Files {
+		r.Files[i] = c.turned()
+	}
+	return r.job(home, false, false)
+}
+
+// job looks at the files of a record that pf has saved.
+func (r record) job(home string, saved, undo bool) (*Job, error) {
+	var files []File
+	calls := false
+	for _, c := range r.Files {
 		at := slices.IndexFunc(harnesses, func(h harness) bool { return h.name == c.Harness })
 		if at < 0 {
-			return nil, fmt.Errorf("%s names the harness %q, which this pf does not know", state(home, name), c.Harness)
+			return nil, fmt.Errorf("a run of pf names the harness %q, which this pf does not know", c.Harness)
 		}
 		h := harnesses[at]
 		if undo {
@@ -316,21 +396,32 @@ func again(home, name string, undo bool) (*Job, error) {
 			var result *string
 			f.Parts, result, f.Err = c.on(text)
 			f.Remove = f.Err == nil && text != nil && result == nil
+			f.New = f.Err == nil && text == nil && result != nil
 		}
-		if undo {
-			for i, p := range f.Parts {
-				if p.State == Update {
-					f.Parts[i].State = PutBack
-				}
+		for i, p := range f.Parts {
+			wants := c.Parts[i].After != nil
+			calls = calls || p.State == Add || wants && r.Kind == Apply && !undo
+			if wants && r.Kind == Apply && !undo {
+				f.Next = h.after
 			}
-		} else {
-			f.New, f.Next = text == nil && f.Err == nil, h.after
+			f.Parts[i].State = r.label(p.State, undo)
 		}
 		files = append(files, f)
 	}
-	j := newJob(home, files, false)
-	j.record, j.undo, j.saved = r, undo, name
+	j := newJob(home, r, files)
+	j.Text, j.Calls, j.saved, j.undo = show(home, files, false), calls, saved, undo
+	for _, f := range files {
+		j.shown[f.Path] = f.Parts
+	}
 	return j, nil
+}
+
+// label names what a way back does to a part.
+func (r record) label(s State, undo bool) State {
+	if (undo || r.Kind == Rollback) && (s == Add || s == Update) {
+		return PutBack
+	}
+	return s
 }
 
 // read gives the text of c's file, or an error when a link leads somewhere else by now.
@@ -360,69 +451,123 @@ func (j *Job) Do() error {
 		}
 		return err
 	}
-	if j.saved == "" && len(j.record.Files) == 0 { // nothing to change, so keep the last run for a rollback
-		if reflect.DeepEqual(j.record.Before, j.record.After) {
+	r := &j.record
+	if !j.saved {
+		if len(r.Files) == 0 && r.Kind == Apply { // keep the last run for a rollback
+			if !j.noted {
+				return nil
+			}
+			return do(r.Notes.save(j.home))
+		}
+		if r.Kind == Uninstall && j.Skipped && j.Changes == 0 { // the last run can hold a hook that is nowhere else
 			return nil
 		}
-		return do(save(path(installedFile), j.record.After))
-	}
-	if j.saved == lastFile {
-		if err := do(edit.Move(path(lastFile), path(runFile))); err != nil {
-			return err
-		}
-	} else if j.saved == "" {
-		if err := do(save(path(runFile), j.record)); err != nil {
+		if err := do(save(path(runFile), r)); err != nil {
 			return err
 		}
 	}
 	edit.Sweep(path(runFile))
-	for i, c := range j.record.Files {
+	for i, c := range r.Files {
 		edit.Sweep(c.Target)
-		if j.skip[c.Path] || !j.undo && j.record.waits(c) {
+		if j.skip[c.Path] {
 			continue
 		}
-		if err := j.file(&j.record.Files[i], do); err != nil {
-			return fmt.Errorf("%w. The run was cut off: %s", err, CutOff)
+		if err := j.file(&r.Files[i], do); err != nil && j.Forget {
+			j.skip[c.Path] = true
+			j.GaveUp = errors.Join(j.GaveUp, err)
+		} else if err != nil {
+			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
 		}
 	}
-	// A skipped file keeps its old notes, and a rollback also keeps its record.
-	from, to := j.record.Before, j.record.After
-	if j.undo {
-		from, to = to, from
+
+	notes := maps.Clone(r.Notes)
+	if notes == nil {
+		notes = Notes{}
 	}
-	installed := maps.Clone(to)
-	left := slices.DeleteFunc(slices.Clone(j.record.Files), func(c change) bool {
-		return !j.skip[c.Path] || !j.undo && j.record.waits(c)
-	})
-	if j.undo && len(left) > 0 && j.saved == runFile {
-		// Nobody can tell whether the run got to those files, and last.json is still that of an
-		// older run. So this one stays cut off, until a rollback or an apply gets to them.
-		return do(save(path(installedFile), j.record.Before))
-	}
-	for _, c := range left {
-		if delete(installed, c.Path); from[c.Path] != nil {
-			installed[c.Path] = from[c.Path]
+	var left []change
+	for _, c := range r.Files {
+		note := c.NoteAfter
+		if j.undo {
+			note = c.NoteBefore
+		}
+		if j.skip[c.Path] {
+			left = append(left, c)
+			if note = c.NoteAfter; note == nil || r.Kind == Rollback {
+				note = c.NoteBefore
+			}
+			if !j.saved || note == nil {
+				continue
+			}
+			unsure := *note // the run was cut off, before or after it wrote this file
+			unsure.Unsure = true
+			note = &unsure
+		}
+		if notes[c.Path] = note; note == nil {
+			delete(notes, c.Path)
 		}
 	}
-	if err := do(save(path(installedFile), installed)); err != nil {
+	open := len(left) > 0 && !j.Forget
+	if j.undo && open {
+		return nil
+	}
+	if r.Kind == Uninstall && !j.undo && len(notes) == 0 {
+		return j.clean(do)
+	}
+	j.More = r.Kind == Uninstall && !j.undo
+	if err := do(notes.save(j.home)); err != nil {
 		return err
 	}
-	if len(left) == 0 && !j.undo {
+	switch {
+	case j.undo: // last.json is that of an older run
+	case r.Kind == Apply:
 		return do(edit.Move(path(runFile), path(lastFile)))
-	}
-	if len(left) > 0 {
-		j.record.After = installed
-		if j.undo {
-			for i := range left {
-				left[i].Pending = true
-			}
-			j.record.Files = left
+	default:
+		if r.Kind == Rollback && open {
+			r.Files, r.Notes = left, notes
+			return do(save(path(runFile), r))
 		}
-		if err := do(save(path(lastFile), j.record)); err != nil {
+		if r.Kind == Uninstall { // last.json goes last: until then, an undo keeps it
+			if err := do(edit.Remove(path(runFile))); err != nil {
+				return err
+			}
+			return do(edit.Remove(path(lastFile)))
+		}
+		if err := do(edit.Remove(path(lastFile))); err != nil {
 			return err
 		}
 	}
 	return do(edit.Remove(path(runFile)))
+}
+
+// Left gives the files that still call pf after an uninstall, such as with a hook that the
+// user changed.
+func (j *Job) Left() (paths []string) {
+	for _, c := range j.record.Files {
+		paths = append(paths, c.Path)
+	}
+	for _, h := range harnesses {
+		paths = append(paths, h.path(j.home))
+	}
+	slices.Sort(paths)
+	return slices.DeleteFunc(slices.Compact(paths), func(path string) bool {
+		text, _, _, err := edit.Read(path)
+		return err != nil || len(find(text, "")) == 0
+	})
+}
+
+// clean removes what pf keeps for itself, after the last hook is out. Version 1 has files in
+// the same folder, so the folder goes only when it is empty.
+func (j *Job) clean(do func(error) error) error {
+	if err := do(os.RemoveAll(state(j.home, "hooks"))); err != nil { // the hooks' own notes on open sessions
+		return err
+	}
+	for _, name := range []string{notesFile, runFile, lastFile, "lock"} {
+		if err := do(edit.Remove(state(j.home, name))); err != nil {
+			return err
+		}
+	}
+	_ = edit.Remove(filepath.Dir(state(j.home, runFile)))
+	return nil
 }
 
 // file carries out one change. An app can save the file at any time, so it reads the file
@@ -432,6 +577,7 @@ func (j *Job) file(stored *change, do func(error) error) error {
 	if j.undo {
 		c = c.turned()
 	}
+	saved, last := false, (*string)(nil) // whether the record is for the text in last by now
 	for {
 		text, _, err := read(c)
 		if err != nil {
@@ -442,11 +588,8 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			return fmt.Errorf("%s: %w", c.Path, err)
 		}
 		for i, p := range parts {
-			shown := j.shown[c.Path][i]
-			if shown.State == PutBack {
-				shown.State = Update
-			}
-			if p != shown {
+			p.State = j.record.label(p.State, j.undo)
+			if p != j.shown[c.Path][i] {
 				return fmt.Errorf("%s changed while pf ran, and %s is not what the plan showed", c.Path, p.Name)
 			}
 		}
@@ -463,8 +606,17 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			emptied()
 			return nil
 		}
-		if !equal(text, c.Before) { // save the new texts first, so an undo keeps the app's change
-			c.Before, c.After = text, result
+		if !equal(text, c.Before) && !(saved && equal(text, last)) {
+			// Save the new texts first, so an undo keeps the app's change. The run can have been
+			// here before, and what it did then is not a part of the text from before the run.
+			// It writes a file in one go, so a hook that it still has to change tells that it was not.
+			back := text
+			if !slices.ContainsFunc(parts, func(p Part) bool { return p.State == TakeOut || p.State == Update }) {
+				if _, back, err = c.turned().on(text); err != nil { // as with "Stop": null, where pf cannot add a hook
+					back = text
+				}
+			}
+			saved, last, c.Before, c.After = true, text, back, result
 			*stored = c
 			if j.undo {
 				*stored = c.turned()

@@ -26,11 +26,13 @@ const usage = `usage: pf COMMAND
   apply                  add pf's hooks to each harness
       --overwrite PART   only put back a hook that you changed, such as claude/stop
   rollback               undo the last apply
+      --forget           give up on a file that it cannot change
+  uninstall              take out every hook that pf added
   config get [KEY]       show one setting, or all of them
   config set KEY VALUE   change one setting; a list takes commas
   hook NAME              what the harnesses call; not for people
 
-apply and rollback show their plan and ask first. They also take:
+apply, rollback and uninstall show their plan and ask first. They also take:
   --dry-run              only show the plan
   --yes                  do not ask
 `
@@ -68,14 +70,15 @@ type cli struct {
 
 func (c cli) run(args []string) error {
 	command := strings.Join(args[:min(1, len(args))], "")
-	if setup.Unfinished(c.home) && command != "apply" && command != "rollback" {
-		fmt.Fprintln(c.log, "pf: the last run was cut off. "+setup.CutOff)
+	changes := slices.Contains([]string{setup.Apply, setup.Rollback, setup.Uninstall}, command)
+	if open, _ := setup.Cut(c.home); open != "" && !changes {
+		fmt.Fprintln(c.log, "pf: "+setup.Ways(open)+".")
 	}
 	switch {
 	case command == "help" || command == "-h" || command == "--help":
 		fmt.Fprint(c.out, usage)
 		return nil
-	case command == "apply" || command == "rollback":
+	case changes:
 		return c.change(command, args[1:])
 	case command == "config" && len(args) > 1 && args[1] == "get" && len(args) < 4:
 		cfg, broken := config.Load(c.home) // still the settings that the hooks use
@@ -108,15 +111,18 @@ func (c cli) set(key, value string) error {
 	return edit.Write(target, text)
 }
 
-// change shows what apply or rollback would do, asks, and does it.
+// change shows what apply, rollback or uninstall would do, asks, and does it.
 func (c cli) change(command string, args []string) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	preview := flags.Bool("dry-run", false, "")
 	yes := flags.Bool("yes", false, "")
-	only := ""
-	if command == "apply" {
+	only, forget := "", false
+	switch command {
+	case setup.Apply:
 		flags.StringVar(&only, "overwrite", "", "")
+	case setup.Rollback:
+		flags.BoolVar(&forget, "forget", false, "")
 	}
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		return errors.New("I do not know those options\n\n" + usage)
@@ -124,16 +130,21 @@ func (c cli) change(command string, args []string) error {
 	if only != "" && !slices.Contains(setup.Parts(), only) {
 		return fmt.Errorf("there is no part %q. The parts are: %s", only, strings.Join(setup.Parts(), ", "))
 	}
-	cut := setup.Unfinished(c.home)
-	if cut && only != "" {
-		return errors.New("the last run was cut off. First choose: " + setup.CutOff)
+	open, err := setup.Cut(c.home)
+	if err != nil {
+		return err
+	}
+	if open != "" && (only != "" || command != open && command != setup.Rollback) {
+		return errors.New(setup.Ways(open))
 	}
 	build := func() (*setup.Job, error) {
 		switch {
-		case command == "rollback":
+		case command == setup.Rollback:
 			return setup.Undo(c.home)
-		case cut:
+		case open != "":
 			return setup.Resume(c.home)
+		case command == setup.Uninstall:
+			return setup.Remove(c.home)
 		}
 		cfg, err := config.Load(c.home)
 		if err != nil {
@@ -150,21 +161,26 @@ func (c cli) change(command string, args []string) error {
 		return nil
 	}
 	switch {
-	case cut && command == "apply":
-		fmt.Fprint(c.out, "The last run was cut off. This puts its changes in:\n\n")
-	case cut:
-		fmt.Fprint(c.out, "The last run was cut off. This takes its changes back:\n\n")
-	case command == "rollback":
+	case open == command:
+		fmt.Fprintf(c.out, "The last %s is not finished. This finishes it:\n\n", open)
+	case open != "":
+		fmt.Fprintf(c.out, "The last %s is not finished. This undoes it:\n\n", open)
+	case command == setup.Rollback:
 		fmt.Fprint(c.out, "This undoes the last run:\n\n")
 	}
-	if job.Text == "" {
+	if job.Text == "" && command == setup.Apply && open == "" {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")
-		return nil
 	}
 	fmt.Fprint(c.out, job.Text)
-	idle := job.Changes == 0 && !cut && command == "apply"
+	switch {
+	case job.Clears && job.Skipped:
+		fmt.Fprint(c.out, "The record of the last run goes too. After that, there is no rollback.\n\n")
+	case job.Clears:
+		fmt.Fprint(c.out, "pf's own records go too, with their copies of your files. After that, there is no rollback.\n\n")
+	}
+	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears
 	var ready, skipped error
-	if command == "apply" { // hooks that are there already call it too
+	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
 	}
 	if job.Skipped {
@@ -194,10 +210,10 @@ func (c cli) change(command string, args []string) error {
 	}
 	defer unlock()
 	// Another pf or an app can have changed something since the plan.
-	if setup.Unfinished(c.home) != cut {
-		return errors.New("another pf ran in the meantime, so nothing changed. Try again")
+	if now, err := setup.Cut(c.home); err != nil || now != open {
+		return errors.Join(errors.New("another pf ran in the meantime, so nothing changed. Try again"), err)
 	}
-	if command == "apply" {
+	if job.Calls {
 		if err := setup.Ready(c.home); err != nil {
 			return fmt.Errorf("nothing changed. %w", err)
 		}
@@ -209,16 +225,31 @@ func (c cli) change(command string, args []string) error {
 	if now == nil || now.Text != job.Text {
 		return errors.New("something changed since the plan, so pf did nothing. Try again")
 	}
+	now.Forget = forget
 	if err := now.Do(); err != nil {
 		return err
 	}
+	if now.GaveUp != nil {
+		return fmt.Errorf("pf gave up on a file: %w", now.GaveUp)
+	}
 	switch {
-	case job.Skipped && command == "rollback":
-		fmt.Fprintln(c.out, "pf keeps the record of what it skipped. Run `pf rollback` again when you have fixed that.")
+	case job.Skipped && command == setup.Rollback && !forget:
+		fmt.Fprintln(c.out, "pf keeps the record of what it skipped. Fix that and run `pf rollback` again, "+
+			"or give up on it with `pf rollback --forget`.")
 	case job.Skipped && !idle:
 		fmt.Fprintln(c.out, "Done, except for what pf skipped.")
 	case !idle:
 		fmt.Fprintln(c.out, "Done.")
+	}
+	if now.More && !job.Skipped { // it was cut off, and had skipped a file before that
+		return errors.New("a file that pf skipped earlier still has its hooks. Run `pf uninstall` again")
+	}
+	if command == setup.Uninstall && !job.Skipped {
+		if left := now.Left(); len(left) > 0 {
+			fmt.Fprintf(c.out, "Some hooks still call pf. Take them out before you delete the program:\n  %s\n",
+				strings.Join(left, "\n  "))
+		}
+		fmt.Fprintf(c.out, "Your settings are still in %s, and the program in %s.\n", "~/.config/pathfinder", setup.Program)
 	}
 	return skipped
 }

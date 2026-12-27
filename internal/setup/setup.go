@@ -1,6 +1,6 @@
 // Package setup adds pf's hooks to each harness, and takes them back.
 //
-// Plan, Resume and Undo each give a Job, which shows what it would do and then does it.
+// Plan, Remove, Resume and Undo each give a Job, which shows what it would do and then does it.
 package setup
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,6 +110,7 @@ const (
 	Add      State = "add"
 	Update   State = "update"
 	TakeOut  State = "take out"
+	Out      State = "out already"
 	PutBack  State = "put back as it was"
 	Present  State = "already there"
 	Changed  State = "you changed it, so pf leaves it"
@@ -128,18 +130,30 @@ type File struct {
 	Path           string
 	Target         string // the real file, when Path is a link or goes through one
 	New            bool
-	Remove         bool // the run made the file, so its rollback deletes it
+	Remove         bool // pf made the file, so it goes when the hooks go
+	Out            bool // the settings no longer name the harness
 	Parts          []Part
 	Err            error  // why pf leaves the file alone
 	Next           string // what is left for the user to do
 }
 
-// Installed is what pf has put in each file, by the file's path and the hook's name.
-type Installed map[string]map[string]*Hook
+// empty is what stays of a file that held only our hooks, and that pf did not make.
+var empty = "{}\n"
 
-// plan works out the changes to one harness's file. only is the one part to put back, or "".
-func (h harness) plan(home, only string, has map[string]*Hook) (f File, c change) {
-	f = File{Harness: h.name, Title: h.title, Path: filepath.Join(h.root(home), h.file)}
+// want is a hook as this pf writes it: the one at place i in hooks.
+func (h harness) want(i int) *Hook {
+	hook := hooks[i]
+	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
+		Program + " hook " + hook.name + " --agent " + h.name, hook.timeout, "pathfinder: " + hook.status}}})
+	return &Hook{hook.event, group}
+}
+
+func (h harness) path(home string) string { return filepath.Join(h.root(home), h.file) }
+
+// plan works out the changes that give one harness our hooks. only is the one part to put
+// back, or "". notes are those from the last run.
+func (h harness) plan(home, only string, notes Notes) (f File, c change) {
+	f = File{Harness: h.name, Title: h.title, Path: h.path(home)}
 	before, target, exists, err := edit.Read(f.Path)
 	if err == nil {
 		err = valid(before)
@@ -148,30 +162,36 @@ func (h harness) plan(home, only string, has map[string]*Hook) (f File, c change
 	if err != nil {
 		return f, c
 	}
+	old := notes.at(h, f.Path, target)
+	if old == nil {
+		if old = (&Note{}); exists { // pf did not make this file, so it stays when the hooks go
+			old.Without = &empty
+		}
+	}
 	after := before
-	c.found = map[string]*Hook{}
-	for _, hook := range hooks {
-		group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
-			Program + " hook " + hook.name + " --agent " + h.name, hook.timeout, "pathfinder: " + hook.status}}})
-		want := &Hook{hook.event, group}
+	note := &Note{Harness: h.name, Target: target, With: &after, Hooks: map[string]*Hook{}}
+	maps.Copy(note.Hooks, old.Hooks)
+	var theirs []string // hooks that the user changed, and that --overwrite replaces
+	for i, hook := range hooks {
+		want := h.want(i)
 		var now *Hook
 		spots := find(before, hook.name)
 		if len(spots) > 0 {
 			now = spots[0].hook
 		}
-		wrote := has[hook.name]
+		wrote := old.Hooks[hook.name]
 		state := Changed
 		switch {
 		case len(spots) > 1:
 			state = Multiple
 		case want.same(now):
 			state = Present
-			c.found[hook.name] = now
+			note.Hooks[hook.name] = now
 		case only == h.name+"/"+hook.name && now != nil:
 			state = Update
 		case only == h.name+"/"+hook.name:
 			state = Add
-		case now == nil && (wrote == nil || !exists):
+		case now == nil && (wrote == nil || !exists || old.Unsure):
 			state = Add
 		case now == nil:
 			state = Gone
@@ -185,17 +205,76 @@ func (h harness) plan(home, only string, has map[string]*Hook) (f File, c change
 			if after, f.Err = put(after, hook.name, want, before); f.Err != nil {
 				return f, change{}
 			}
+			if state == Update && !now.same(wrote) {
+				theirs = append(theirs, hook.name)
+			}
+			note.Hooks[hook.name] = want
 			c.Parts = append(c.Parts, partChange{hook.name, now, want})
 			f.Next = h.after
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
-	c.Harness, c.Path, c.Target, c.After = h.name, f.Path, f.Target, &after
+	c.Harness, c.Path, c.Target, c.After = h.name, f.Path, target, &after
 	if exists {
 		c.Before = &before
 	}
-	if _, err := os.Stat(filepath.Dir(f.Target)); errors.Is(err, fs.ErrNotExist) {
+	now, err := old.now(h, c.Before)
+	if err == nil {
+		note.Without = now.Without
+		err = note.drop(theirs, old.Without)
+	}
+	if err != nil {
+		f.Err = err
+		return f, change{}
+	}
+	if _, err := os.Stat(filepath.Dir(target)); errors.Is(err, fs.ErrNotExist) {
 		c.NewFolder = true
+	}
+	note.NewFolder = c.NewFolder || old.NewFolder
+	if old.Hooks != nil {
+		c.NoteBefore = old
+	}
+	if len(note.Hooks) > 0 {
+		c.NoteAfter = note
+	}
+	return f, c
+}
+
+// takeOut works out the change that takes our hooks out of a file. note is nil when pf has
+// none for it. Then pf cannot know whether it made the file, so the file stays.
+func (h harness) takeOut(path string, note *Note) (f File, c change) {
+	f = File{Harness: h.name, Title: h.title, Path: path}
+	before, target, exists, err := edit.Read(path)
+	f.Target, f.Err = target, err
+	if err != nil {
+		return f, c
+	}
+	c = change{Harness: h.name, Path: path, Target: target, NoteBefore: note}
+	if exists {
+		c.Before = &before
+	}
+	if note == nil {
+		note = &Note{Without: &empty}
+	}
+	now, err := note.now(h, c.Before)
+	if err != nil {
+		f.Err = err
+		return f, change{}
+	}
+	for name, hook := range note.Hooks { // those that the user changed or took out, for the plan
+		if now.Hooks[name] == nil {
+			now.Hooks[name] = hook
+		}
+	}
+	if f.Parts, c.After, f.Err = now.without(c.Before); f.Err != nil {
+		return f, change{}
+	}
+	c.NewFolder = note.NewFolder
+	f.Remove = exists && c.After == nil
+	for _, p := range f.Parts {
+		if p.State == TakeOut {
+			c.Parts = append(c.Parts, partChange{p.Name, now.Hooks[p.Name], nil})
+		}
 	}
 	return f, c
 }
@@ -218,6 +297,9 @@ func show(home string, files []File, hint bool) string {
 	var b strings.Builder
 	for _, f := range files {
 		fmt.Fprintf(&b, "%s: %s", f.Title, short(f.Path))
+		if f.Out {
+			b.WriteString(" (not in your settings any more)")
+		}
 		if f.New {
 			b.WriteString(" (new file)")
 		}
