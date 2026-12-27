@@ -384,6 +384,9 @@ func TestModels(t *testing.T) {
 	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
 		t.Error("the uninstall left something")
 	}
+	os.MkdirAll(home+"/.local/state/pathfinder", 0o700) // a first update that was cut off
+	os.WriteFile(file, nil, 0o600)
+	tryAll(t, home, []try{{"uninstall", "", "pf's own records go too", "needs --yes"}})
 }
 
 // TestHookNames: pf allows a call for a hook that it does not know, so a wrong name is silent.

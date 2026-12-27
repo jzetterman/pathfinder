@@ -32,7 +32,6 @@ type Result struct {
 // Hook is one call from a harness.
 type Hook struct {
 	cfg   config.Config
-	valid bool // the settings have no mistake
 	home  string
 	agent string // from --agent; "" when the harness did not say
 }
@@ -74,7 +73,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		return failed(err)
 	}
 	cfg, broken := config.Load(home)
-	h := &Hook{cfg: cfg, valid: broken == nil, home: home}
+	h := &Hook{cfg: cfg, home: home}
 	for i, a := range args {
 		if a == "--agent" && i+1 < len(args) {
 			h.agent = args[i+1]
