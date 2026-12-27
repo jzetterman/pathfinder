@@ -260,7 +260,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		if only != "" && !strings.HasPrefix(only, h.name+"/") {
 			continue
 		}
-		if slices.Contains(cfg.Harnesses, h.name) || auto && h.found(home) {
+		if h.chosen(home, cfg) {
 			f, c := h.plan(home, only, notes)
 			files = append(files, f)
 			calls = true
@@ -327,7 +327,7 @@ func Remove(home string) (*Job, error) {
 	j := newJob(home, r, files)
 	j.Text = show(home, files, false)
 	j.show(files)
-	for _, name := range []string{notesFile, lastFile} { // a skipped file keeps the notes, but not the last run
+	for _, name := range []string{notesFile, lastFile, "models.json"} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
 		j.Clears = j.Clears || err == nil && (!j.Skipped || name == lastFile && j.Changes > 0)
 	}
@@ -560,7 +560,7 @@ func (j *Job) clean(do func(error) error) error {
 	if err := do(os.RemoveAll(state(j.home, "hooks"))); err != nil { // the hooks' own notes on open sessions
 		return err
 	}
-	for _, name := range []string{notesFile, runFile, lastFile, "lock"} {
+	for _, name := range []string{"models.md", "models.json", notesFile, runFile, lastFile, "lock"} {
 		if err := do(edit.Remove(state(j.home, name))); err != nil {
 			return err
 		}

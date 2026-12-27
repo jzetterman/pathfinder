@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
@@ -46,6 +48,27 @@ func (h harness) found(home string) bool {
 	}
 	_, err := exec.LookPath(h.program)
 	return err == nil
+}
+
+// chosen reports whether the settings name the harness, or leave it to pf and it is here.
+func (h harness) chosen(home string, cfg config.Config) bool {
+	return slices.Contains(cfg.Harnesses, h.name) || slices.Contains(cfg.Harnesses, config.Auto) && h.found(home)
+}
+
+// Place is where a harness lives on this machine.
+type Place struct {
+	Name, Title string
+	Program     string
+	Folder      string
+	Chosen      bool // pf sets it up
+}
+
+// Places gives every harness that pf knows.
+func Places(home string, cfg config.Config) (all []Place) {
+	for _, h := range harnesses {
+		all = append(all, Place{h.name, h.title, h.program, h.root(home), h.chosen(home, cfg)})
+	}
+	return all
 }
 
 // hookGroup and command are a harness's own format for hooks.

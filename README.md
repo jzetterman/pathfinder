@@ -4,7 +4,7 @@ One setup for your coding agents: hooks, skills and rules for Claude Code, Codex
 other harnesses, in one program called `pf`.
 
 **Not ready to install.** There is no release yet. So far `pf` adds its hooks to Claude Code and
-Codex, takes them out again, runs them, and changes its own settings.
+Codex, takes them out again, runs them, picks the models for delegated work, and changes its own settings.
 
 ## Add the hooks
 
@@ -45,6 +45,33 @@ Each of them needs `--yes` when there is no terminal to ask in.
   Codex stays off. If Codex does not answer, `pf` says so, and you approve them in `/hooks`.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses. If your `codex` command is
   a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
+
+## Models for delegated work
+
+Agents hand work to other agents: a review, a hard problem, or something simple. `pf` picks the model
+for each of these jobs, and moves to a new version by itself when your harness offers one.
+
+```sh
+pf models                                      # check for newer models, and show them
+pf config set models.review "codex/sol high"   # the newest Sol that Codex has, with high effort
+pf config set models.review codex/gpt-6.1-sol  # stay on this one
+pf config set models.quick none                # no model: agents do that work themselves
+```
+
+- The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews
+  and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why.
+- A name without a version is a family, such as `opus` or `sol`. A job that names one
+  stays in that family and that harness. `pf models` lists the families you have.
+- The harness decides which account pays. A new version can cost more than the old one. `pf models` shows what a job
+  used before, so you can go back to it.
+- `pf` never goes back to an older version by itself, unless the harness retires the
+  new one or cannot run it, or you ban it or ask for an effort that it does not have.
+- It never changes the model of your own session, and it never picks one in `guard.banned-models`.
+- `pf` reads the lists that Claude Code and Codex keep on your disk, and does not use the network. These
+  files are not a public format. If one changes, the jobs keep the models that they have.
+- Agents read the result in `~/.local/state/pathfinder/models.md`.
+
+So far `pf` checks when you run `pf apply` or `pf models`, or change one of these settings.
 
 ## Hooks
 
@@ -95,6 +122,11 @@ commit-text = false    # block em dashes and stock AI words in commits and pull 
 [hooks]
 check = true           # bin/check and bin/check-file
 sync-main = false      # update local main after a merge
+
+[models]
+hard = "auto"          # difficult work, and a second opinion
+review = "auto"        # a review by an agent that did not write the work
+quick = "auto"         # clear, mechanical work
 
 # Your own rules, as many as you like
 # [[guard.deny]]

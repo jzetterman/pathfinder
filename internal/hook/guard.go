@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/shell"
@@ -33,7 +32,7 @@ func (g *guard) check(e Event, project string) string {
 		}
 	}
 	for _, model := range models(e.Input) {
-		if g.banned(model) {
+		if g.cfg.Banned(model) {
 			return "Blocked: your settings do not allow the model " + model + "."
 		}
 	}
@@ -132,19 +131,6 @@ func (g *guard) checkForcePush(c shell.Command) string {
 var agentPrograms = []string{"agy", "claude", "codex", "cursor-agent", "gemini", "grok", "hermes", "hermes-acp",
 	"hermes-agent", "pf", "pi"}
 
-// banned reports whether a model is on the user's list. It compares whole parts of the
-// name, so "mini" is in gpt-5-mini and not in gemini-3-pro.
-func (g *guard) banned(model string) bool {
-	parts := func(name string) string {
-		return "-" + strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-		}), "-") + "-"
-	}
-	return slices.ContainsFunc(g.cfg.BannedModels, func(b string) bool {
-		return parts(b) != "--" && strings.Contains(parts(model), parts(b))
-	})
-}
-
 var (
 	shortModel   = regexp.MustCompile(`(?s)^-[A-Za-z]*?m(.*)`)
 	longModel    = regexp.MustCompile(`^--[a-z-]*-models?$`)
@@ -177,7 +163,7 @@ func (g *guard) checkModel(c shell.Command) string {
 		if !attached && i+1 < len(c.Args) {
 			value = c.Args[i+1]
 		}
-		if g.banned(value) {
+		if g.cfg.Banned(value) {
 			return "Blocked: your settings do not allow the model " + value + "."
 		}
 	}

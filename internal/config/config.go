@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -42,6 +43,19 @@ type Guard struct {
 	Deny         []Deny `toml:"deny"`
 }
 
+// Banned reports whether a model is on the user's list. It compares whole parts of the
+// name: "mini" matches gpt-5-mini and not gemini.
+func (g Guard) Banned(model string) bool {
+	parts := func(name string) string {
+		return "-" + strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}), "-") + "-"
+	}
+	return slices.ContainsFunc(g.BannedModels, func(b string) bool {
+		return parts(b) != "--" && strings.Contains(parts(model), parts(b))
+	})
+}
+
 // Hooks switches the hooks that do work instead of blocking a call.
 type Hooks struct {
 	Check    bool `toml:"check"`     // bin/check and bin/check-file
@@ -50,9 +64,10 @@ type Hooks struct {
 
 // Config is the whole settings file.
 type Config struct {
-	Harnesses Names `toml:"harnesses"` // names from Harnesses
-	Guard     Guard `toml:"guard"`
-	Hooks     Hooks `toml:"hooks"`
+	Harnesses Names  `toml:"harnesses"` // names from Harnesses
+	Guard     Guard  `toml:"guard"`
+	Hooks     Hooks  `toml:"hooks"`
+	Models    Models `toml:"models"`
 }
 
 // Names is a list that can also be one name without the brackets. A plain list would make
@@ -76,6 +91,7 @@ func Default() Config {
 		Harnesses: Names{Auto},
 		Guard:     Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
 		Hooks:     Hooks{Check: true},
+		Models:    Models{Auto, Auto, Auto},
 	}
 }
 
@@ -126,6 +142,12 @@ func parse(data []byte) (c Config, wrong []string, err error) {
 	for _, p := range c.Guard.Paths {
 		if p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
 			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
+		}
+	}
+	for _, job := range c.Models.Jobs() {
+		if _, err := job.Model.Choice(); err != nil {
+			wrong = append(wrong, fmt.Sprintf("models.%s is %q; %v", job.Name, *job.Model, err))
+			*job.Model = Auto
 		}
 	}
 	c.Harnesses = slices.DeleteFunc(c.Harnesses, func(name string) bool {
