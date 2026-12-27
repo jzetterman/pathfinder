@@ -432,6 +432,21 @@ func TestApplyKeepsPending(t *testing.T) {
 	}
 }
 
+// TestPendingNotes: after the second rollback, pf has no hooks in the file and knows it.
+func TestPendingNotes(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, config.Default(), "")
+	ours := text(dir + "/" + claudeFile)
+	write(t, dir+"/"+claudeFile, ours[1:])
+	undo(t, dir)
+	apply(t, dir, both, "")
+	write(t, dir+"/"+claudeFile, ours)
+	undo(t, dir)
+	if j, _ := Plan(dir, config.Default(), ""); text(dir+"/"+claudeFile) != mine || j.Changes != 5 {
+		t.Errorf("got\n%s", j.Text)
+	}
+}
+
 // TestNoSurpriseDelete: an app empties the file after the plan showed only edits.
 func TestNoSurpriseDelete(t *testing.T) {
 	dir := home(t, map[string]string{".claude/x": ""})
