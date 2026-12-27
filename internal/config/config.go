@@ -31,15 +31,15 @@ type Deny struct {
 
 // Guard switches the rules that can block a tool call.
 type Guard struct {
-	ForcePush    bool     `toml:"force-push"`
-	PrivateKeys  bool     `toml:"private-keys"`
-	Paths        []string `toml:"paths"` // more files and folders that agents may not open
-	Root         Root     `toml:"root"`
-	Signing      bool     `toml:"signing"`
-	Checkouts    bool     `toml:"checkouts"`
-	BannedModels []string `toml:"banned-models"`
-	CommitText   bool     `toml:"commit-text"`
-	Deny         []Deny   `toml:"deny"`
+	ForcePush    bool   `toml:"force-push"`
+	PrivateKeys  bool   `toml:"private-keys"`
+	Paths        Names  `toml:"paths"` // more files and folders that agents may not open
+	Root         Root   `toml:"root"`
+	Signing      bool   `toml:"signing"`
+	Checkouts    bool   `toml:"checkouts"`
+	BannedModels Names  `toml:"banned-models"`
+	CommitText   bool   `toml:"commit-text"`
+	Deny         []Deny `toml:"deny"`
 }
 
 // Hooks switches the hooks that do work instead of blocking a call.

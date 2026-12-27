@@ -145,15 +145,33 @@ func TestPlanSkips(t *testing.T) {
 	}
 }
 
+// TestLinkedHome: a home folder behind a link is no news, as macOS has for temporary folders.
+func TestLinkedHome(t *testing.T) {
+	dir := home(t, map[string]string{"real/.claude/settings.json": "{}\n"})
+	os.Symlink("real", dir+"/link")
+	if text := Text(dir+"/link", Plan(dir+"/link", config.Default())); !strings.HasPrefix(text, "Claude Code: ~/.claude/settings.json\n") {
+		t.Errorf("got\n%s", text)
+	}
+}
+
 func TestReady(t *testing.T) {
 	pf := t.TempDir() + "/pf"
 	if out, err := exec.Command("go", "build", "-ldflags=-s -w", "-trimpath", "-o", pf, "../../cmd/pf").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
 	built, _ := os.ReadFile(pf)
+	root, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	another, err := os.ReadFile(strings.TrimSpace(string(root)) + "/bin/gofmt")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct{ program, want string }{
 		"none":  {"", "not there yet"},
 		"other": {"#!/bin/sh\ntouch \"$0.ran\"\n", "another program"},
+		"in Go": {string(another), "another program"},
 		"ours":  {string(built), ""},
 	} {
 		files := map[string]string{".local/bin/pf": c.program}

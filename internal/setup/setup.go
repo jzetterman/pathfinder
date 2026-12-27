@@ -209,9 +209,15 @@ func plain(g group) (out map[string]any) {
 
 // Text shows the plan to a person.
 func Text(home string, files []File) string {
+	real, err := filepath.EvalSymlinks(home) // the home folder can be a link too
+	if err != nil {
+		real = home
+	}
 	short := func(path string) string {
-		if rest, ok := strings.CutPrefix(path, home+"/"); ok {
-			return "~/" + rest
+		for _, folder := range []string{home, real} {
+			if rest, ok := strings.CutPrefix(path, folder+"/"); ok {
+				return "~/" + rest
+			}
 		}
 		return path
 	}
@@ -221,7 +227,7 @@ func Text(home string, files []File) string {
 		if f.New {
 			b.WriteString(" (new file)")
 		}
-		if f.Err == nil && f.Target != f.Path {
+		if f.Err == nil && short(f.Target) != short(f.Path) {
 			fmt.Fprintf(&b, " (the real file is %s)", short(f.Target))
 		}
 		b.WriteString("\n")

@@ -94,10 +94,12 @@ func TestString(t *testing.T) {
 	}
 }
 
-// TestOneHarness: a name without brackets must not make the guard forget its rules.
-func TestOneHarness(t *testing.T) {
-	c, wrong, err := parse([]byte("harnesses = \"codex\"\n[guard]\nroot = \"block\"\n"))
-	if err != nil || len(wrong) > 0 || c.Guard.Root != RootBlock || len(c.Harnesses) != 1 || c.Harnesses[0] != "codex" {
+// TestOneName: a name without brackets must not make the guard forget its rules.
+func TestOneName(t *testing.T) {
+	c, wrong, err := parse([]byte("harnesses = \"codex\"\n[guard]\nroot = \"block\"\npaths = \"~/a\"\nbanned-models = \"mini\"\n"))
+	one := func(list Names, want string) bool { return len(list) == 1 && list[0] == want }
+	if err != nil || len(wrong) > 0 || c.Guard.Root != RootBlock || !one(c.Harnesses, "codex") || !one(c.Guard.Paths, "~/a") ||
+		!one(c.Guard.BannedModels, "mini") {
 		t.Errorf("%+v %v %v", c, wrong, err)
 	}
 }
