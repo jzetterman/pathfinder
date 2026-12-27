@@ -19,7 +19,7 @@ func (h *Hook) sessionStart(Event) Result {
 	defer unlock()
 	// Another pf can have changed the settings or left since. Run tells about a mistake in them.
 	cfg, err := config.Load(h.home)
-	if err != nil || !models.Picked(h.home) {
+	if err != nil || !cfg.Hooks.Models || !models.Picked(h.home) {
 		return Result{}
 	}
 	report, err := models.Update(h.home, cfg)
