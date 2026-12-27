@@ -267,7 +267,8 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	var files []File
 	calls := false
 	text, textErr := Instructions(home, cfg)
-	owned := map[string]error{} // each real file with instructions that a chosen harness reads, and why pf skips it
+	done := map[string]File{} // what the run does with each real file that can have instructions
+	_, own, _, _ := edit.Read(ownRules(home))
 	var out []doc
 	for _, h := range docs() {
 		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != strings.HasSuffix(only, "/"+block)) {
@@ -279,13 +280,24 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		}
 		f, c := h.plan(home, only, h.wants(text), notes)
 		if h.block && f.Target != "" {
-			if textErr != nil {
-				f.New, f.Parts, f.Err, c = false, nil, textErr, change{}
+			err := textErr
+			if f.Target == own {
+				err = fmt.Errorf("pf copies this file into its text for every harness, so it cannot hold that text too. "+
+					"Use another file than %s here", OwnRules)
 			}
-			if err, shared := owned[f.Target]; shared {
-				f.New, f.Parts, f.Err, c = false, []Part{{block, Shared}}, err, change{}
+			if err != nil {
+				f.New, f.Parts, f.Err, c = false, nil, err, change{}
 			}
-			owned[f.Target] = f.Err
+			if first, shared := done[f.Target]; shared {
+				f.New, f.Parts, f.Err, c = false, slices.Clone(first.Parts), first.Err, change{}
+				for i, p := range f.Parts {
+					if p.State != Changed && p.State != Gone {
+						f.Parts[i].State = Shared
+					}
+				}
+			} else {
+				done[f.Target] = f
+			}
 		}
 		files = append(files, f)
 		calls = calls || !h.block
@@ -300,12 +312,17 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			continue
 		}
 		notes.settle(h)
+		_, reads, _, _ := edit.Read(h.path(home))
 		for _, path := range notes.of(h) {
-			if _, needed := owned[notes[path].Target]; needed || notes[path].Harness != h.name {
+			note := notes[path]
+			if _, handled := done[note.Target]; handled || note.Harness != h.name && note.Target != reads {
 				continue
 			}
-			f, c := h.takeOut(path, h.wants(text), notes[path])
+			f, c := h.takeOut(path, h.wants(text), note)
 			f.Out = true
+			if h.block && f.Target != "" {
+				done[f.Target] = f
+			}
 			switch {
 			case f.Err != nil:
 				files = append(files, f)

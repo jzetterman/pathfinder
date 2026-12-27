@@ -35,11 +35,11 @@ const ModelsFile = "~/.local/state/pathfinder/models.md"
 
 // Instructions gives the block for these settings, with its marked lines.
 func Instructions(home string, cfg config.Config) (string, error) {
-	own, _, _, err := edit.Read(filepath.Join(home, strings.TrimPrefix(OwnRules, "~/")))
+	own, _, _, err := edit.Read(ownRules(home))
 	if err == nil && !utf8.ValidString(own) {
 		err = errors.New("it is not UTF-8 text")
 	}
-	own = strings.TrimPrefix(unixLines(own), "\ufeff")
+	own = emptyStart.ReplaceAllString(strings.TrimPrefix(unixLines(own), "\ufeff"), "") // an indent stays
 	if err == nil && marks.MatchString(own) {
 		err = errors.New("it has a line that starts with <!-- pathfinder:, which marks pf's own block")
 	}
@@ -50,7 +50,7 @@ func Instructions(home string, cfg config.Config) (string, error) {
 		config.Instructions
 		Root, Models, Own string
 		ForcePush         bool
-	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.TrimSpace(own), cfg.Guard.ForcePush}
+	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.TrimRight(own, " \t\n"), cfg.Guard.ForcePush}
 	if slices.ContainsFunc(cfg.Models.Jobs(), func(job config.Job) bool { return *job.Model != config.NoModel }) {
 		about.Models = ModelsFile
 	}
@@ -58,6 +58,10 @@ func Instructions(home string, cfg config.Config) (string, error) {
 	err = instructions.Execute(&b, about)
 	return strings.TrimSpace(b.String()), err
 }
+
+func ownRules(home string) string { return filepath.Join(home, strings.TrimPrefix(OwnRules, "~/")) }
+
+var emptyStart = regexp.MustCompile(`\A(?:[ \t]*\n)+`)
 
 func unixLines(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
 
@@ -67,7 +71,12 @@ var marks = regexp.MustCompile(`(?m)^<!-- pathfinder:(begin|end)\b[^\r\n]*`)
 // span gives the place of the block in a file's text. start is -1 when there is none.
 func span(text string) (start, end int, err error) {
 	at := marks.FindAllStringSubmatchIndex(text, -1)
-	name := func(i int) string { return text[at[i][2]:at[i][3]] }
+	name := func(i int) string {
+		if !strings.HasSuffix(strings.TrimRight(text[at[i][0]:at[i][1]], " \t"), "-->") {
+			return "" // a comment that goes on
+		}
+		return text[at[i][2]:at[i][3]]
+	}
 	switch {
 	case len(at) == 0:
 		return -1, -1, nil
@@ -111,8 +120,11 @@ func putBlock(text string, want *Hook) (string, error) {
 		if start >= 0 {
 			return text[:start] + block + text[end:], nil
 		}
-		for text != "" && !strings.HasSuffix(text, line+line) {
+		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += line
+		}
+		if text != "" {
+			text += line // always one, since a take out removes one
 		}
 		return text + block + line, nil
 	}

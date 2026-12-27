@@ -138,7 +138,11 @@ func (c cli) set(key, value string) error {
 	if err := edit.Write(target, text); err != nil {
 		return err
 	}
-	if c.instructions() != before && setup.Applied(c.home) {
+	switch {
+	case !setup.Applied(c.home):
+	case key == "harnesses":
+		fmt.Fprintln(c.out, "Run `pf apply` to set up these harnesses, and to clean up the others.")
+	case c.instructions() != before:
 		fmt.Fprintln(c.out, "The text that your agents read changes with this. Run `pf apply` to update it.")
 	}
 	mine := strings.HasPrefix(key, "models.")

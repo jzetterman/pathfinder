@@ -55,6 +55,12 @@ func TestInstructionsFollowSettings(t *testing.T) {
 	if got := show(config.Default()); !strings.HasSuffix(got, "it asked you to.\n\n# Mine\n\n- Use tabs.\n<!-- pathfinder:end -->") {
 		t.Error(got)
 	}
+	write(t, dir+"/.config/pathfinder/AGENTS.md", " \n\n    <!-- pathfinder:end -->\n")
+	if got := show(config.Default()); !strings.HasSuffix(got, "\n\n    <!-- pathfinder:end -->\n<!-- pathfinder:end -->") {
+		t.Error(got)
+	} else if _, _, err := span(got); err != nil {
+		t.Error(err)
+	}
 	for _, bad := range []string{"a\n<!-- pathfinder:end -->\n", "caf\xe9"} {
 		write(t, dir+"/.config/pathfinder/AGENTS.md", bad)
 		if text, err := Instructions(dir, config.Default()); err == nil || text != "" {
@@ -78,6 +84,9 @@ func TestBlockIsExact(t *testing.T) {
 			now := text(file)
 			if !strings.HasPrefix(now, before) || strings.Count(unixLines(now), want) != 1 {
 				t.Errorf("%q became %q", before, now)
+			}
+			if before != "" && !strings.Contains(unixLines(now), "\n\n<!-- pathfinder:begin") {
+				t.Errorf("%q: no empty line above the block: %q", before, now)
 			}
 			if strings.Contains(before, "\r\n") && strings.Count(now, "\n")-strings.Count(now, "\r\n") != strings.Count(before, "\n")-strings.Count(before, "\r\n") {
 				t.Errorf("%q got other line ends: %q", before, now)
@@ -103,9 +112,11 @@ func TestBlockAmongYourText(t *testing.T) {
 	for _, c := range []struct{ before, above, below, want string }{
 		{"# Mine\n", "", "\n# Later\n", "# Mine\n\n# Later\n"},
 		{"# Mine\n", "# First\n", "", "# First\n# Mine\n"},
+		{"# Mine\n\n", "# First\n", "", "# First\n# Mine\n\n"},
 		{"# Mine\n", "", "# Later\n", "# Mine\n\n# Later\n"},
 		{"", "", "# Later\n", "# Later\n"},
 		{"", "# First\n\n", "\n# Later\n", "# First\n\n# Later\n"},
+		{"a", "", "\nb\n", "a\n\nb\n"},
 		{"a\r\n", "", "\r\nb\r\n", "a\r\n\r\nb\r\n"},
 	} {
 		for _, back := range []func(*testing.T, string) *Job{undo, uninstall} {
@@ -181,6 +192,7 @@ func TestYourBlockStays(t *testing.T) {
 		strings.Replace(ours, "<!-- pathfinder:end -->", "", 1),
 		strings.Replace(ours, "<!-- pathfinder:begin", "<!-- pathfinder:end", 1),
 		ours + ours,
+		"<!-- pathfinder:begin\n# Keep\n<!-- pathfinder:end -->\n",
 		ours + "<!-- pathfinder:begin\n",
 		ours + "caf\xe9\n",
 	} {
@@ -263,6 +275,38 @@ func TestSharedRules(t *testing.T) {
 			t.Errorf("got %q", text(file))
 		}
 	}
+	// A block that the user took out is not there for the other harness either.
+	dir, file := shared()
+	apply(t, dir, full, "")
+	write(t, file, theirs)
+	if j := apply(t, dir, full, ""); strings.Count(j.Text, "instructions   "+string(Gone)) != 2 {
+		t.Error(j.Text)
+	}
+	// Claude Code moves to another file, and then Codex goes from the settings.
+	dir, file = shared()
+	apply(t, dir, full, "")
+	apply(t, dir, one("codex"), "")
+	os.Remove(dir + "/" + claudeRules)
+	os.Symlink("../dotfiles/new.md", dir+"/"+claudeRules)
+	write(t, dir+"/dotfiles/new.md", "# New\n")
+	if j := apply(t, dir, one("claude"), ""); text(file) != theirs || blocks(dir+"/dotfiles/new.md") != 1 {
+		t.Errorf("%s\n%s", j.Text, text(file))
+	}
+	// Claude Code has another folder now. What it has in the first one stays.
+	dir = home(t, nil)
+	apply(t, dir, full, "")
+	t.Setenv("CLAUDE_CONFIG_DIR", dir+"/other")
+	apply(t, dir, one("claude"), "")
+	if blocks(dir+"/"+claudeRules) != 1 || blocks(dir+"/other/CLAUDE.md") != 1 || blocks(dir+"/"+codexRules) != 0 {
+		t.Error(tree(t, dir))
+	}
+	// The file with the user's own rules cannot hold the block that has a copy of them.
+	dir, file = shared()
+	os.MkdirAll(dir+"/.config/pathfinder", 0o755)
+	os.Symlink("../../dotfiles/AGENTS.md", dir+"/.config/pathfinder/AGENTS.md")
+	if j := apply(t, dir, full, ""); strings.Count(j.Text, "skipped: pf copies this file") != 2 || text(file) != theirs || !j.Skipped {
+		t.Errorf("%s\n%s", j.Text, text(file))
+	}
 	// The user makes one a link to the other, after pf wrote both.
 	for _, again := range []bool{true, false} {
 		for from, to := range map[string]string{codexRules: claudeRules, claudeRules: codexRules} {
@@ -320,6 +364,29 @@ func TestBlockFromElsewhere(t *testing.T) {
 	if _, err := os.Stat(dir + "/" + claudeRules); err != nil {
 		t.Error(err)
 	}
+}
+
+// TestDeletedRulesStayOut: the block was all that the file had, and the user deleted it.
+func TestDeletedRulesStayOut(t *testing.T) {
+	dir := home(t, nil)
+	apply(t, dir, full, "")
+	after := tree(t, dir)
+	os.Remove(dir + "/" + claudeRules)
+	for range 2 {
+		j := apply(t, dir, full, "")
+		if j.has(t, "CLAUDE.md\n  instructions   "+string(Gone)); j.Changes != 0 {
+			t.Error(j.Text)
+		}
+	}
+	apply(t, dir, full, "claude/instructions")
+	same(t, "overwrite", tree(t, dir), after)
+	os.RemoveAll(dir + "/.claude") // Claude Code starts anew
+	apply(t, dir, full, "")
+	same(t, "a new folder", tree(t, dir), after)
+	os.Remove(dir + "/" + claudeRules)
+	apply(t, dir, full, "")
+	uninstall(t, dir)
+	same(t, "out", tree(t, dir), map[string]string{"": "folder"})
 }
 
 func TestInstructionsOff(t *testing.T) {

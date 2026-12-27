@@ -319,7 +319,7 @@ func TestUninstall(t *testing.T) {
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
 	ours, _ = os.ReadFile(home + "/.local/bin/pf.old")
 	os.WriteFile(home+"/.local/bin/pf", ours, 0o755)
-	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}, {"config set harnesses ,", "", "", ""},
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}, {"config set harnesses ,", "", "Run `pf apply`", ""},
 		{"apply --yes", "", "not in your settings any more", ""}})
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
 	tryAll(t, home, []try{{"rollback --yes", "", "put back as it was", "another program"}})

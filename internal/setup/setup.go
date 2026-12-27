@@ -269,6 +269,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	after := before
 	note := &Note{Harness: h.name, Block: h.block, Target: target, With: &after, Hooks: map[string]*Hook{}}
 	maps.Copy(note.Hooks, old.Hooks)
+	_, folderErr := os.Stat(filepath.Dir(target))
 	var theirs []string // hooks that the user changed, and that --overwrite replaces
 	for _, hook := range wants {
 		want := hook.hook
@@ -289,7 +290,8 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 			state = Update
 		case only == h.name+"/"+hook.name:
 			state = Add
-		case now == nil && (wrote == nil || !exists || old.Unsure):
+		// To take the text out, a user can delete the file. Without the folder, the harness starts anew.
+		case now == nil && (wrote == nil || !exists && (!h.block || folderErr != nil) || old.Unsure):
 			state = Add
 		case now == nil:
 			state = Gone
@@ -324,9 +326,8 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 		f.Err = err
 		return f, change{}
 	}
-	if _, err := os.Stat(filepath.Dir(target)); errors.Is(err, fs.ErrNotExist) {
-		c.NewFolder = true
-	}
+	c.NewFolder = errors.Is(folderErr, fs.ErrNotExist)
+	f.New = f.New && len(c.Parts) > 0
 	note.NewFolder = c.NewFolder || old.NewFolder || notes.made(filepath.Dir(target))
 	if old.Hooks != nil {
 		c.NoteBefore = old

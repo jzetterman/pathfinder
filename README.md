@@ -25,7 +25,8 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - `pf uninstall` also removes what `pf` keeps in `~/.local/state/pathfinder`, so there is no rollback
   of it. It keeps its notes on a file that it had to skip. Your settings and the program stay. A hook
   of `pf`'s that you changed stays too, and still calls the program.
-- If you take a harness out of the settings, the next `pf apply` takes `pf`'s parts out of it.
+- If you take a harness out of the settings, the next `pf apply` takes `pf`'s parts out of it,
+  in each folder where it added them.
 - If a run is cut off, the next command says so. The same command finishes it. `pf rollback` can also
   undo an apply or an uninstall that was cut off.
 - `pf` keeps a copy of each file it changed in `~/.local/state/pathfinder`, to put it back. Only you
@@ -64,6 +65,7 @@ pf apply                                      # put a change in place
 - The text is one block between two marked lines. Your own text around it stays as it is, and the block tells
   agents to follow yours when the two disagree.
 - Put rules for every harness in `~/.config/pathfinder/AGENTS.md`. `pf apply` adds them at the end of the block.
+  That has to be a file of its own, not one that your `CLAUDE.md` or Codex's `AGENTS.md` links to.
 - The text follows your [settings](#settings). With `guard.root = "pkexec"`, it tells agents to use `pkexec`. With
   `guard.force-push` off, it does not mention a force-push. When a setting changes the text, `pf` tells you to
   run `pf apply`.
