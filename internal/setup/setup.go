@@ -74,12 +74,16 @@ const Program = "~/.local/bin/pf"
 // it builds, so Ready can tell without running it.
 func Ready(home string) error {
 	path := filepath.Join(home, strings.TrimPrefix(Program, "~/"))
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	file, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the hooks call %s, which is not there yet", Program)
 	}
 	if info, err := buildinfo.ReadFile(path); err != nil || info.Main.Path != module {
 		return fmt.Errorf("%s is another program. The hooks call it, and it could block every command of your agents. "+
 			"Move it away first", Program)
+	}
+	if file.Mode()&0o111 == 0 {
+		return fmt.Errorf("%s has no permission to run. Fix it with: chmod +x %s", Program, Program)
 	}
 	return nil
 }

@@ -186,6 +186,12 @@ func TestReady(t *testing.T) {
 		if _, err := os.Stat(dir + "/.local/bin/pf.ran"); err == nil {
 			t.Error("Ready ran the program")
 		}
+		if name == "ours" {
+			os.Chmod(dir+"/.local/bin/pf", 0o644)
+			if err := Ready(dir); err == nil || !strings.Contains(err.Error(), "chmod") {
+				t.Errorf("no permission to run: %v", err)
+			}
+		}
 	}
 }
 
