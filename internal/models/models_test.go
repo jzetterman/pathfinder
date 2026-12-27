@@ -257,6 +257,63 @@ func TestPin(t *testing.T) {
 	m.expect("review", "", "bans gpt-6.2-sol")
 }
 
+// TestNews: a new family is news once, and only after the first list.
+func TestNews(t *testing.T) {
+	m := newMachine(t)
+	os.Remove(m.home + "/.codex/models_cache.json")
+	news := func(want string) {
+		m.Helper()
+		if r, err := Update(m.home, m.cfg); err != nil || r.News() != want || r.Changed != (want != "") {
+			m.Errorf("%v: got %q, not %q", err, r.News(), want)
+		}
+	}
+	m.cfg.Models = config.Models{Hard: "claude/opus high", Review: "none", Quick: "none"}
+	news("hard now uses claude-opus-5-6.")
+	m.codex("gpt-6.2-sol")
+	news("")
+	m.codex("gpt-6.2-sol", "gpt-7-nova", "gpt-7-mini", "gpt-7-star", "gpt-8-secret visibility=hide", "reserve")
+	m.cfg.Guard.BannedModels = config.Names{"mini", "gpt-7-star"}
+	news("Codex has a new family, nova 7. To use it for a job: pf config set models.hard codex/nova")
+	m.codex("gpt-6.2-sol")
+	news("")
+	m.codex("gpt-6.2-sol", "gpt-7-nova")
+	news("")
+	m.cfg.Guard.BannedModels = config.Names{"opus"}
+	news("hard has no model now: your setting guard.banned-models bans opus.")
+	if r := m.expect("hard", "", "bans opus"); strings.Contains(r.String(), "claude: opus") {
+		t.Errorf("a banned family is no choice: %s", r)
+	}
+
+	// To go back works only while the harness still offers the old model.
+	m.cfg = config.Default()
+	m.cfg.Models = config.Models{Hard: "none", Review: "codex/sol high", Quick: "none"}
+	m.codex("gpt-6.1-sol")
+	news("review now uses gpt-6.1-sol.")
+	m.codex("gpt-6.1-sol retires=2020-01-01T00:00:00Z", "gpt-6.2-sol")
+	news("review now uses gpt-6.2-sol (was gpt-6.1-sol).")
+
+	// News that pf could not save comes again.
+	m.codex("gpt-6.2-sol", "gpt-6.3-sol")
+	os.Remove(state(m.home, "models.md"))
+	os.MkdirAll(state(m.home, "models.md"), 0o755)
+	if _, err := Update(m.home, m.cfg); err == nil {
+		t.Error("pf wrote over a folder")
+	}
+	os.Remove(state(m.home, "models.md"))
+	news("review now uses gpt-6.3-sol (was gpt-6.2-sol). To go back: pf config set models.review \"codex/gpt-6.2-sol high\"")
+}
+
+// TestOneProbe: a harness that does not tell its version costs a session one try.
+func TestOneProbe(t *testing.T) {
+	m := newMachine(t)
+	m.write("bin/codex", "#!/bin/sh\necho x >> "+m.home+"/tries\nexit 1\n")
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol minimal_client_version=1.2.3", "gpt-6.3-sol minimal_client_version=1.2.3")
+	m.expect("review", "gpt-6.1-sol high", "")
+	if tries, _ := os.ReadFile(m.home + "/tries"); string(tries) != "x\n" {
+		t.Errorf("tries: %q", tries)
+	}
+}
+
 // TestFile has the text that the skills read, and that pf writes only a change.
 func TestFile(t *testing.T) {
 	m := newMachine(t)

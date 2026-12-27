@@ -39,11 +39,12 @@ type Hook struct {
 // names are the hooks. A name is permanent, because a session that is open keeps calling
 // the names it started with: add names, and never rename or remove one.
 var names = map[string]func(*Hook, Event) Result{
-	"guard":      (*Hook).guard,
-	"post-edit":  (*Hook).postEdit,
-	"post-merge": (*Hook).postMerge,
-	"stop":       (*Hook).stop,
-	"turn-start": (*Hook).turnStart,
+	"guard":         (*Hook).guard,
+	"session-start": (*Hook).sessionStart,
+	"post-edit":     (*Hook).postEdit,
+	"post-merge":    (*Hook).postMerge,
+	"stop":          (*Hook).stop,
+	"turn-start":    (*Hook).turnStart,
 }
 
 // Known reports whether pf has a hook with this name.

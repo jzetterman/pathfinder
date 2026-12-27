@@ -179,12 +179,12 @@ func expect(t *testing.T, want ...string) {
 	}
 }
 
-var approved = []string{"guard trusted", "post-edit trusted", "post-merge trusted", "stop trusted", "turn-start trusted"}
+var approved = []string{"guard trusted", "post-edit trusted", "post-merge trusted", "session-start trusted", "stop trusted", "turn-start trusted"}
 
 func TestCodexApproval(t *testing.T) {
 	home := codexHome(t)
 	os.RemoveAll(home + "/.codex")
-	tryAll(t, home, []try{{"apply --dry-run", "", "as /hooks in Codex does: guard, post-edit, post-merge, turn-start, stop.", ""}})
+	tryAll(t, home, []try{{"apply --dry-run", "", "as /hooks in Codex does: guard, post-edit, post-merge, turn-start, stop, session-start.", ""}})
 	if _, err := os.Stat(home + "/.codex"); err == nil {
 		t.Error("a preview made Codex's folder")
 	}
@@ -194,7 +194,7 @@ func TestCodexApproval(t *testing.T) {
 	expect(t)
 	tryAll(t, home, []try{{"apply", "y\n", "Done.", ""}})
 	expect(t, approved...)
-	if len(loadTrust()) != 5 {
+	if len(loadTrust()) != 6 {
 		t.Errorf("pf approved a hook in another file: %v", loadTrust())
 	}
 	tryAll(t, home, []try{{"apply", "", "nothing to do", ""}})
@@ -219,9 +219,9 @@ func TestCodexApproval(t *testing.T) {
 	data, _ := os.ReadFile(file)
 	os.WriteFile(file, []byte(strings.Replace(string(data), "600", "601", 1)), 0o600)
 	tryAll(t, home, []try{{"apply --yes", "", "nothing to do", ""}, {"apply --yes --overwrite codex/guard", "", "nothing to do", ""}})
-	expect(t, "guard trusted off", "post-edit trusted", "post-merge trusted", "stop modified", "turn-start trusted")
+	expect(t, "guard trusted off", "post-edit trusted", "post-merge trusted", "session-start trusted", "stop modified", "turn-start trusted")
 	tryAll(t, home, []try{{"apply --yes --overwrite codex/stop", "", "Done.", ""}})
-	expect(t, "guard trusted off", "post-edit trusted", "post-merge trusted", "stop trusted", "turn-start trusted")
+	expect(t, "guard trusted off", "post-edit trusted", "post-merge trusted", "session-start trusted", "stop trusted", "turn-start trusted")
 	tryAll(t, home, []try{{"rollback --yes", "", "Codex waits for your approval", ""}})
 }
 
@@ -239,7 +239,7 @@ func TestCodexSwitches(t *testing.T) {
 	data, _ := json.Marshal(all)
 	os.WriteFile(trustFile(), data, 0o600)
 	tryAll(t, home, []try{{"apply --yes", "", "is turned off in Codex", ""}, {"apply", "", "nothing to do", ""}})
-	expect(t, "guard untrusted off", "post-edit trusted", "post-merge trusted", "same trusted", "same trusted off", "stop trusted", "turn-start trusted")
+	expect(t, "guard untrusted off", "post-edit trusted", "post-merge trusted", "same trusted", "same trusted off", "session-start trusted", "stop trusted", "turn-start trusted")
 }
 
 // addCodexHooks puts hooks of the user's after the others.
@@ -445,7 +445,7 @@ func TestCodexOverwriteApprovesOne(t *testing.T) {
 	data, _ := os.ReadFile(file)
 	os.WriteFile(file, []byte(strings.Replace(string(data), "600", "601", 1)), 0o600)
 	tryAll(t, home, []try{{"apply --yes --overwrite codex/stop", "", "as /hooks in Codex does: stop.", ""}})
-	expect(t, "guard untrusted", "post-edit untrusted", "post-merge untrusted", "stop trusted", "turn-start untrusted")
+	expect(t, "guard untrusted", "post-edit untrusted", "post-merge untrusted", "session-start untrusted", "stop trusted", "turn-start untrusted")
 }
 
 // Codex does not list hooks while they are off in its settings, so pf cannot keep their state.

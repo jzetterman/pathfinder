@@ -38,10 +38,19 @@ var auto = map[string][]config.Model{
 
 // Report is the outcome of an Update.
 type Report struct {
-	Changed bool // some job got another model
+	Changed bool // some job got another model, or a harness has a new family
+	moves   []string
+	fresh   []string // the new families
 	jobs    []string
 	picks   map[string]Pick
 	lists   []*list
+	guard   config.Guard
+}
+
+// memory is what pf keeps between two updates.
+type memory struct {
+	Jobs     map[string]Pick     `json:"jobs"`
+	Families map[string][]string `json:"families"` // of each harness, all that pf ever saw
 }
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
@@ -57,29 +66,33 @@ func Picked(home string) bool {
 
 // Update picks the model for each job, and saves the picks if they changed. The caller holds the lock.
 func Update(home string, cfg config.Config) (*Report, error) {
-	r := &Report{picks: map[string]Pick{}}
+	r := &Report{picks: map[string]Pick{}, guard: cfg.Guard}
 	for _, place := range setup.Places(home, cfg) {
 		r.lists = append(r.lists, read(home, place))
 	}
-	old := map[string]Pick{}
+	var old memory
 	if data, err := os.ReadFile(state(home, "models.json")); err == nil {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
 	for _, job := range cfg.Models.Jobs() {
-		last := old[job.Name]
-		pick := r.job(job, last, cfg.Guard)
+		last := old.Jobs[job.Name]
+		pick := r.job(job, last)
 		if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
 			pick.Was = last.Model
 		}
+		if pick.Model != last.Model {
+			r.moves = append(r.moves, r.move(job.Name, pick, last))
+		}
 		r.jobs, r.picks[job.Name] = append(r.jobs, job.Name), pick
-		r.Changed = r.Changed || pick.Model != old[job.Name].Model
 	}
-	data, err := json.MarshalIndent(r.picks, "", "  ")
+	seen := r.families(old.Families)
+	r.Changed = len(r.moves)+len(r.fresh) > 0
+	data, err := json.MarshalIndent(memory{r.picks, seen}, "", "  ")
 	if err != nil {
 		return r, err
 	}
-	// The picks go first: an uninstall looks for them to know whether there is something to remove.
-	for _, file := range [][2]string{{"models.json", string(data) + "\n"}, {"models.md", r.markdown()}} {
+	// The memory goes last. If the other write fails, the next update has the same news.
+	for _, file := range [][2]string{{"models.md", r.markdown()}, {"models.json", string(data) + "\n"}} {
 		name, text := file[0], file[1]
 		if now, err := os.ReadFile(state(home, name)); err == nil && string(now) == text {
 			continue
@@ -91,14 +104,65 @@ func Update(home string, cfg config.Config) (*Report, error) {
 	return r, nil
 }
 
+// move tells a person about a job's new model, and how to go back if that still works.
+func (r *Report) move(job string, p, last Pick) string {
+	if p.Model == "" {
+		return fmt.Sprintf("%s has no model now: %s.", job, p.Note)
+	}
+	text := fmt.Sprintf("%s now uses %s", job, p.Model)
+	if last.Model == "" {
+		return text + "."
+	}
+	text += " (was " + last.Model + ")."
+	l := r.list(last.Harness)
+	if m := l.entry(last.Model); m == nil || l.bars(*m, last.Effort) != "" || r.guard.Banned(m.id) {
+		return text
+	}
+	return fmt.Sprintf("%s To go back: pf config set models.%s \"%s\"", text, job,
+		strings.TrimSpace(last.Harness+"/"+last.Model+" "+last.Effort))
+}
+
+// families notes the families that are new since the last update, and gives all that pf ever saw. A
+// new one is only news: its name does not tell whether it is better.
+func (r *Report) families(old map[string][]string) map[string][]string {
+	seen := map[string][]string{}
+	for _, l := range r.lists {
+		name := l.place.Name
+		before, known := old[name]
+		seen[name] = slices.Clone(before)
+		if l.err != nil {
+			if !known {
+				delete(seen, name) // the first list is no news
+			}
+			continue
+		}
+		allowed := l.families(r.guard)
+		for _, item := range l.families(config.Guard{}) {
+			family, _, _ := strings.Cut(item, " ")
+			if slices.Contains(before, family) {
+				continue
+			}
+			seen[name] = append(seen[name], family)
+			if i := slices.IndexFunc(allowed, func(a string) bool { return strings.HasPrefix(a, family+" ") }); known && i >= 0 {
+				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: pf config set models.hard %s/%s",
+					l.place.Title, allowed[i], name, family))
+			}
+		}
+	}
+	return seen
+}
+
+// News tells what changed, in one line for each thing.
+func (r *Report) News() string { return strings.Join(append(slices.Clone(r.moves), r.fresh...), "\n") }
+
 // job picks for one job, by its setting.
-func (r *Report) job(job config.Job, old Pick, guard config.Guard) Pick {
+func (r *Report) job(job config.Job, old Pick) Pick {
 	if *job.Model == config.NoModel {
 		return Pick{Note: "you turned it off"}
 	}
 	if *job.Model != config.Auto {
 		choice, _ := job.Model.Choice() // the settings are checked already
-		return r.list(choice.Harness).pick(choice, old, guard)
+		return r.list(choice.Harness).pick(choice, old, r.guard)
 	}
 	var skipped []string
 	harness := ""
@@ -108,7 +172,7 @@ func (r *Report) job(job config.Job, old Pick, guard config.Guard) Pick {
 		if !l.place.Chosen {
 			continue
 		}
-		pick := l.pick(choice, old, guard)
+		pick := l.pick(choice, old, r.guard)
 		if pick.Model != "" {
 			if pick.Note != "" {
 				skipped = append(skipped, pick.Note)
@@ -134,14 +198,8 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 	none := func(format string, args ...any) Pick {
 		return Pick{Harness: c.Harness, Note: fmt.Sprintf(format, args...)}
 	}
-	entry := func(id string) *model {
-		if i := slices.IndexFunc(l.models, func(m model) bool { return m.id == id }); i >= 0 {
-			return &l.models[i]
-		}
-		return nil
-	}
 	if c.Pin != "" {
-		m := entry(c.Pin)
+		m := l.entry(c.Pin)
 		pick := Pick{Harness: c.Harness, Model: c.Pin, Effort: c.Effort}
 		switch {
 		case guard.Banned(c.Pin):
@@ -162,7 +220,7 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 			why = reason
 		}
 	}
-	keep(fmt.Sprintf("%s has no family %s. It has: %s", l.place.Title, c.Family, strings.Join(l.families(), ", ")),
+	keep(fmt.Sprintf("%s has no family %s. It has: %s", l.place.Title, c.Family, strings.Join(l.families(guard), ", ")),
 		func(m model) bool { return m.family == c.Family && len(m.version) > 0 })
 	keep(fmt.Sprintf("%s offers no %s any more", l.place.Title, c.Family), func(m model) bool { return !m.hidden && !m.gone })
 	keep("your setting guard.banned-models bans "+c.Family, func(m model) bool { return !guard.Banned(m.id) })
@@ -187,7 +245,7 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 	pick := Pick{Harness: c.Harness, Effort: c.Effort}
 	family, version := split(old.Model)
 	same := old.Harness == c.Harness && family == c.Family && old.Model != ""
-	listed := entry(old.Model)
+	listed := l.entry(old.Model)
 	usable := same && !guard.Banned(old.Model) && (listed == nil || l.bars(*listed, c.Effort) == "")
 	switch {
 	case usable && (slices.Compare(version, best.version) > 0):
@@ -209,12 +267,20 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 	return pick
 }
 
-// families names each family that the harness offers, with its newest version.
-func (l *list) families() (names []string) {
+// entry finds a model in the list, or gives nil.
+func (l *list) entry(id string) *model {
+	if i := slices.IndexFunc(l.models, func(m model) bool { return m.id == id }); i >= 0 {
+		return &l.models[i]
+	}
+	return nil
+}
+
+// families names each family that the harness offers and the user does not ban, with its newest version.
+func (l *list) families(guard config.Guard) (names []string) {
 	newest := map[string][]int{}
 	var order []string
 	for _, m := range l.models {
-		if m.hidden || m.gone || len(m.version) == 0 {
+		if m.hidden || m.gone || len(m.version) == 0 || guard.Banned(m.id) {
 			continue
 		}
 		if newest[m.family] == nil {
@@ -237,7 +303,7 @@ func (p Pick) effort() string {
 	return p.Effort
 }
 
-// Lines gives a line for each job.
+// Lines gives a line for each job, and one for each new family.
 func (r *Report) Lines() string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
@@ -261,6 +327,9 @@ func (r *Report) Lines() string {
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
 	}
+	for _, line := range r.fresh {
+		lines = append(lines, line, "")
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -273,7 +342,7 @@ func (r *Report) String() string {
 			fmt.Fprintf(&b, "  %s: %v\n", l.place.Name, l.err)
 			continue
 		}
-		fmt.Fprintf(&b, "  %s: %s (list of %s)\n", l.place.Name, strings.Join(l.families(), ", "), l.saved.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(&b, "  %s: %s (list of %s)\n", l.place.Name, strings.Join(l.families(r.guard), ", "), l.saved.Local().Format("2006-01-02 15:04"))
 	}
 	b.WriteString("\nTo change one: pf config set models.review \"claude/opus high\"\n")
 	return b.String()

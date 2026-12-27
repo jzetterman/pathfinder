@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/setup"
@@ -64,13 +65,7 @@ func read(home string, place setup.Place) *list {
 	if l.err == nil && len(l.models) == 0 {
 		l.err = errors.New("the list is empty")
 	}
-	var known []int
-	l.version = func() []int {
-		if known == nil {
-			known = programVersion(home, place.Program)
-		}
-		return known
-	}
+	l.version = sync.OnceValue(func() []int { return programVersion(home, place.Program) })
 	return l
 }
 
@@ -220,11 +215,11 @@ func split(id string) (family string, parts []int) {
 
 // programVersion asks a harness for its version. It gives nil when there is no answer.
 func programVersion(home, name string) []int {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // a session waits for it
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, "--version")
 	cmd.Env = append(os.Environ(), "HOME="+home)
-	cmd.WaitDelay = time.Second // the program can be a script whose child keeps the pipe open
+	cmd.WaitDelay = 100 * time.Millisecond // the program can be a script whose child keeps the pipe open
 	out, err := cmd.Output()
 	if err != nil {
 		return nil

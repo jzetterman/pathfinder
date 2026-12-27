@@ -31,7 +31,7 @@ func (g *guard) check(e Event, project string) string {
 			return why
 		}
 	}
-	for _, model := range models(e.Input) {
+	for _, model := range namedModels(e.Input) {
 		if g.cfg.Banned(model) {
 			return "Blocked: your settings do not allow the model " + model + "."
 		}
@@ -170,20 +170,20 @@ func (g *guard) checkModel(c shell.Command) string {
 	return ""
 }
 
-// models gives every `model` field in a tool's input, at any depth.
-func models(value any) (out []string) {
+// namedModels gives every `model` field in a tool's input, at any depth.
+func namedModels(value any) (out []string) {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, item := range v {
 			if name, ok := item.(string); ok && key == "model" {
 				out = append(out, name)
 			} else {
-				out = append(out, models(item)...)
+				out = append(out, namedModels(item)...)
 			}
 		}
 	case []any:
 		for _, item := range v {
-			out = append(out, models(item)...)
+			out = append(out, namedModels(item)...)
 		}
 	}
 	return out
