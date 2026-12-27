@@ -9,7 +9,7 @@ paths and accounts of real people and companies out of it.
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
-| `internal/setup` | What `pf` adds to each harness. `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf` |
+| `internal/setup` | What `pf` adds to each harness. `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right |
 | `internal/edit` | Changes one part of a user's file |
 
 Rules:

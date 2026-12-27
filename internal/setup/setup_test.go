@@ -189,7 +189,7 @@ func TestApplyAndUndo(t *testing.T) {
 	if j.Changes != 10 || strings.Count(j.Text, " add\n") != 10 {
 		t.Errorf("%d changes\n%s", j.Changes, j.Text)
 	}
-	j.has(t, "~/.codex/hooks.json (new file)", "/hooks")
+	j.has(t, "~/.codex/hooks.json (new file)")
 	// The user's hook stays first, and each line of the file is still there, in order.
 	rest := text(dir + "/" + claudeFile)
 	for line := range strings.SplitSeq(strings.TrimSpace(mine), "\n") {

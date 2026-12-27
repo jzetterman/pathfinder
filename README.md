@@ -39,6 +39,10 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - If you point a link at another file, `pf uninstall` takes the hooks out of both.
 - The hooks call `~/.local/bin/pf`. `pf apply` stops if that is a different program, because
   that could block every command of your agents.
+- Codex runs a hook only after you approve it. When you say yes to the plan, `pf` approves its own hooks
+  for you, through Codex, as the `/hooks` screen does. It approves nothing else: a hook of yours keeps
+  the approval it had, also when it moves up because one of `pf`'s goes. A hook that you turned off in
+  Codex stays off. If Codex does not answer, `pf` says so, and you approve them in `/hooks`.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses.
 
 ## Hooks

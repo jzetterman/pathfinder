@@ -25,13 +25,11 @@ type harness struct {
 	folder      string // under the home folder
 	folderVar   string // the variable with which the harness finds its folder elsewhere
 	file        string
-	after       string // what is left for the user to do
 }
 
 var harnesses = []harness{
-	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", ""},
-	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json",
-		"Codex runs a new hook only after you approve it: open Codex and type /hooks."},
+	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json"},
+	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json"},
 }
 
 func (h harness) root(home string) string {
@@ -133,18 +131,21 @@ type File struct {
 	Remove         bool // pf made the file, so it goes when the hooks go
 	Out            bool // the settings no longer name the harness
 	Parts          []Part
-	Err            error  // why pf leaves the file alone
-	Next           string // what is left for the user to do
+	Err            error // why pf leaves the file alone
 }
 
 // empty is what stays of a file that held only our hooks, and that pf did not make.
 var empty = "{}\n"
 
+func hookCommand(hook, harness string) string {
+	return Program + " hook " + hook + " --agent " + harness
+}
+
 // want is a hook as this pf writes it: the one at place i in hooks.
 func (h harness) want(i int) *Hook {
 	hook := hooks[i]
 	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
-		Program + " hook " + hook.name + " --agent " + h.name, hook.timeout, "pathfinder: " + hook.status}}})
+		hookCommand(hook.name, h.name), hook.timeout, "pathfinder: " + hook.status}}})
 	return &Hook{hook.event, group}
 }
 
@@ -210,7 +211,6 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 			}
 			note.Hooks[hook.name] = want
 			c.Parts = append(c.Parts, partChange{hook.name, now, want})
-			f.Next = h.after
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
@@ -319,9 +319,6 @@ func show(home string, files []File, hint bool) string {
 			if hint && (p.State == Changed || p.State == Gone) {
 				fmt.Fprintf(&b, "  %-10s  (pf apply --overwrite %s/%s puts pf's back)\n", "", f.Harness, p.Name)
 			}
-		}
-		if f.Next != "" {
-			fmt.Fprintf(&b, "  %s\n", f.Next)
 		}
 		b.WriteString("\n")
 	}
