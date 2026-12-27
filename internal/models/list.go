@@ -153,11 +153,17 @@ func readCodex(folder string) (models []model, saved time.Time, err error) {
 	for _, m := range f.Models {
 		family, version := split(m.Slug)
 		gone := m.Upgrade != nil && !m.Upgrade.Retires.IsZero() && m.Upgrade.Retires.Before(time.Now())
-		entry := model{m.Slug, family, version, nil, m.Visibility != "list", gone, numbers(string(m.Needs))}
-		for _, e := range m.Efforts {
-			entry.efforts = append(entry.efforts, e.Effort)
+		var efforts []string
+		if m.Efforts != nil {
+			efforts = []string{}
 		}
-		models = append(models, entry)
+		for _, e := range m.Efforts {
+			efforts = append(efforts, e.Effort)
+		}
+		if slices.Contains(efforts, "") { // it calls them something else now
+			efforts = nil
+		}
+		models = append(models, model{m.Slug, family, version, efforts, m.Visibility != "list", gone, numbers(string(m.Needs))})
 	}
 	return models, f.FetchedAt, nil
 }
@@ -219,6 +225,9 @@ func programVersion(home, name string) []int {
 	cmd := exec.CommandContext(ctx, name, "--version")
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	cmd.WaitDelay = time.Second // the program can be a script whose child keeps the pipe open
-	out, _ := cmd.Output()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
 	return numbers(program.FindString(string(out)))
 }

@@ -178,7 +178,7 @@ func TestNewer(t *testing.T) {
 	// A version that pf cannot read is no reason to go back, nor is a list without the efforts.
 	m.write("bin/claude", "#!/bin/sh\necho v3.10.0-beta.2\n")
 	m.expect("hard", "claude-opus-6", "")
-	m.write("bin/claude", "#!/bin/sh\nexit 1\n")
+	m.write("bin/claude", "#!/bin/sh\necho the last good release was 3.9.0; exit 1\n")
 	m.expect("hard", "claude-opus-6", "")
 	m.cfg.Models.Hard = "claude/opus high"
 	m.claude("claude-opus-5-6", "claude-opus-6 -")
@@ -210,6 +210,9 @@ func TestNeverBack(t *testing.T) {
 	os.Remove(m.home + "/.codex/models_cache.json")
 	m.expect("review", "gpt-6.2-sol high", "Open Codex once")
 	m.codex("gpt-6.1-sol", "gpt-6.2-sol visibility=hide retires=2999-01-01T00:00:00Z")
+	m.expect("review", "gpt-6.2-sol high", "")
+	m.write(".codex/models_cache.json", `{"models": [{"slug": "gpt-6.2-sol", "visibility": "list", "supported_reasoning_levels": [{"level": "high"}]},
+		{"slug": "gpt-6.1-sol", "visibility": "list", "supported_reasoning_levels": [{"effort": "high"}]}]}`)
 	m.expect("review", "gpt-6.2-sol high", "")
 
 	m.codex("gpt-6.1-sol", "gpt-6.2-sol retires=2020-01-01T00:00:00Z")
@@ -243,6 +246,9 @@ func TestPin(t *testing.T) {
 		m.cfg.Models.Review = setting
 		m.expect("review", want[0], want[1])
 	}
+	m.codex("gpt-6.2-sol -", "gpt-6-luna -")
+	m.cfg.Models.Review = "codex/gpt-6.2-sol high"
+	m.expect("review", "", "has no effort high")
 	m.write("bin/codex", "#!/bin/sh\necho codex-cli 1.2.3\n")
 	m.codex("gpt-6.2-sol minimal_client_version=1.3.0")
 	m.cfg.Models.Review = "codex/gpt-6.2-sol"

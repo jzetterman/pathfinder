@@ -78,7 +78,9 @@ func Update(home string, cfg config.Config) (*Report, error) {
 	if err != nil {
 		return r, err
 	}
-	for name, text := range map[string]string{"models.md": r.markdown(), "models.json": string(data) + "\n"} {
+	// The picks go first: an uninstall looks for them to know whether there is something to remove.
+	for _, file := range [][2]string{{"models.json", string(data) + "\n"}, {"models.md", r.markdown()}} {
+		name, text := file[0], file[1]
 		if now, err := os.ReadFile(state(home, name)); err == nil && string(now) == text {
 			continue
 		}
