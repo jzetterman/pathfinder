@@ -157,7 +157,9 @@ type Job struct {
 	GaveUp  error  // why it gave up on files that the plan did not skip
 
 	home   string
+	files  []File
 	record record
+	only   bool // it changes one part
 	saved  bool // run.json holds the record already
 	undo   bool // it takes back a run that was cut off
 	noted  bool // the notes changed, even if no file does
@@ -168,7 +170,7 @@ type Job struct {
 
 // newJob makes the job for a record from what its files look like now.
 func newJob(home string, r record, files []File) *Job {
-	j := &Job{home: home, record: r, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}}
+	j := &Job{home: home, files: files, record: r, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}}
 	for _, f := range files {
 		j.skip[f.Path] = f.Err != nil
 		j.remove[f.Path] = f.Remove
@@ -292,7 +294,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	r.Notes = notes
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.noted = show(home, files, true), calls, !notes.same(old)
+	j.Text, j.Calls, j.noted, j.only = show(home, files, true), calls, !notes.same(old), only != ""
 	j.show(files)
 	return j, nil
 }
@@ -401,9 +403,6 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		for i, p := range f.Parts {
 			wants := c.Parts[i].After != nil
 			calls = calls || p.State == Add || wants && r.Kind == Apply && !undo
-			if wants && r.Kind == Apply && !undo {
-				f.Next = h.after
-			}
 			f.Parts[i].State = r.label(p.State, undo)
 		}
 		files = append(files, f)

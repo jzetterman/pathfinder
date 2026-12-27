@@ -178,7 +178,10 @@ func (c cli) change(command string, args []string) error {
 	case job.Clears:
 		fmt.Fprint(c.out, "pf's own records go too, with their copies of your files. After that, there is no rollback.\n\n")
 	}
-	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears
+	approvals := job.Approvals()
+	approvalPlan := approvals.Plan()
+	fmt.Fprint(c.out, approvalPlan)
+	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits()
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
@@ -225,9 +228,17 @@ func (c cli) change(command string, args []string) error {
 	if now == nil || now.Text != job.Text {
 		return errors.New("something changed since the plan, so pf did nothing. Try again")
 	}
+	if approvals = nil; !idle { // Codex can say something else by now, such as after an upgrade
+		if approvals = now.Approvals(); approvals.Plan() != approvalPlan {
+			return errors.New("something changed in Codex since the plan, so pf did nothing. Try again")
+		}
+	}
 	now.Forget = forget
 	if err := now.Do(); err != nil {
 		return err
+	}
+	if left := approvals.Settle(); left != "" {
+		fmt.Fprintln(c.log, left)
 	}
 	if now.GaveUp != nil {
 		return fmt.Errorf("pf gave up on a file: %w", now.GaveUp)
