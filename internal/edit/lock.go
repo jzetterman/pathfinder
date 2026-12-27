@@ -12,7 +12,7 @@ import (
 // another one to finish. The lock ends with unlock, or when the process does.
 func Lock(home string, limit time.Duration) (unlock func(), err error) {
 	path := filepath.Join(home, ".local/state/pathfinder/lock")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := makeFolder(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)

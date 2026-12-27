@@ -128,3 +128,16 @@ func TestReplaceAndRemove(t *testing.T) {
 		t.Error("removed what is not there")
 	}
 }
+
+// TestSweep removes only what Write leaves behind.
+func TestSweep(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".pf-write-123", ".pf-write-settings.json", "x"} {
+		os.WriteFile(dir+"/"+name, nil, 0o600)
+	}
+	Sweep(dir + "/x")
+	left, _ := os.ReadDir(dir)
+	if len(left) != 2 || left[0].Name() != ".pf-write-settings.json" {
+		t.Errorf("left: %v", left)
+	}
+}

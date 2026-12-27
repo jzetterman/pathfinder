@@ -198,6 +198,11 @@ func (c cli) change(command string, args []string) error {
 	if setup.Unfinished(c.home) != cut {
 		return errors.New("another pf ran in the meantime, so nothing changed. Try again")
 	}
+	if command == "apply" {
+		if err := setup.Ready(c.home); err != nil {
+			return fmt.Errorf("nothing changed. %w", err)
+		}
+	}
 	now, err := build()
 	if err != nil {
 		return err

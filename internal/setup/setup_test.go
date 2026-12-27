@@ -171,7 +171,7 @@ func TestApplyAndUndo(t *testing.T) {
 }
 
 func TestUndoIsExact(t *testing.T) {
-	for _, before := range []string{loose, "", "\n", "{}", "{\n}\n", `{"hooks":{"Stop":[ ]}}`, "{\r\n\t\"a\": 1\r\n}"} {
+	for _, before := range []string{loose, "", "\n", "{}", "{\n}\n", `{"hooks":{"Stop":[ ]}}`, "{\r\n\t\"a\": 1\r\n}", `{"a": 1e400}`} {
 		dir := home(t, map[string]string{claudeFile: before})
 		apply(t, dir, config.Default(), "")
 		if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 5 || !json.Valid([]byte(now)) {
@@ -406,6 +406,13 @@ func TestRollbackKeepsYourChange(t *testing.T) {
 	undo(t, dir).has(t, fmt.Sprintf("%-10s  %s", "guard", Changed), "stop        take out")
 	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !strings.Contains(now, `"timeout": 11`) {
 		t.Errorf("got\n%s", now)
+	}
+	// The user emptied a file that pf made. The plan has nothing to take out, so it stays.
+	dir = home(t, map[string]string{".claude/x": ""})
+	apply(t, dir, config.Default(), "")
+	write(t, dir+"/"+claudeFile, "{}")
+	if j := undo(t, dir); j.Changes != 0 || strings.Contains(j.Text, "deletes") || text(dir+"/"+claudeFile) != "{}" {
+		t.Errorf("got\n%s", j.Text)
 	}
 	// A file that was {} is not pf's to delete, whatever happened to it in between.
 	dir = home(t, map[string]string{claudeFile: "{}"})

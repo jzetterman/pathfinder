@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -21,7 +22,9 @@ func (h *Hook) same(other *Hook) bool {
 	}
 	plain := func(raw json.RawMessage) string {
 		var value any
-		_ = json.Unmarshal(raw, &value)
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		_ = d.Decode(&value)
 		data, _ := json.Marshal(value) // with sorted keys
 		return string(data)
 	}

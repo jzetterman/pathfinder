@@ -145,12 +145,21 @@ func TestChangeWhileAsking(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	// Another program takes pf's place in the meantime.
+	program, _ := os.ReadFile(home + "/.local/bin/pf")
+	swap := reader(func() { os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755) })
+	err := cli{home, swap, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply"})
+	if err == nil || !strings.Contains(err.Error(), "another program") {
+		t.Errorf("another program: %v", err)
+	}
+	os.WriteFile(home+"/.local/bin/pf", program, 0o755)
+
 	// Another pf starts a run in the meantime, and is cut off.
 	other := reader(func() {
 		os.MkdirAll(home+"/.local/state/pathfinder", 0o700)
 		os.WriteFile(home+"/.local/state/pathfinder/run.json", []byte(`{"version": 1}`), 0o600)
 	})
-	err := cli{home, other, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply", "--overwrite", "claude/guard"})
+	err = cli{home, other, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply", "--overwrite", "claude/guard"})
 	if err == nil || !strings.Contains(err.Error(), "another pf ran") {
 		t.Errorf("another run: %v", err)
 	}

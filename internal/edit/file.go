@@ -37,7 +37,7 @@ func missing(path string) string {
 }
 
 // Write replaces a file in one step, so no program reads half of it. A link stays a link:
-// the file behind it changes. The mode stays; a new file is the user's alone.
+// the file behind it changes. The mode and any access list stay; a new file is the user's alone.
 func Write(path, text string) error {
 	_, target, exists, err := Read(path)
 	if err != nil {
@@ -50,7 +50,7 @@ func Write(path, text string) error {
 			return err
 		}
 		mode = info.Mode().Perm()
-	} else if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	} else if err := makeFolder(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
 	temp, err := os.CreateTemp(filepath.Dir(target), tempName+"*")
@@ -58,7 +58,12 @@ func Write(path, text string) error {
 		return err
 	}
 	defer os.Remove(temp.Name())
-	_, err = temp.WriteString(text)
+	if exists {
+		err = keepAccess(target, temp)
+	}
+	if err == nil {
+		_, err = temp.WriteString(text)
+	}
 	if err = errors.Join(err, temp.Chmod(mode), temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
@@ -75,10 +80,24 @@ const tempName = ".pf-write-"
 func Sweep(target string) {
 	files, _ := os.ReadDir(filepath.Dir(target))
 	for _, f := range files {
-		if strings.HasPrefix(f.Name(), tempName) {
+		if number, ok := strings.CutPrefix(f.Name(), tempName); ok && strings.Trim(number, "0123456789") == "" {
 			_ = os.Remove(filepath.Join(filepath.Dir(target), f.Name()))
 		}
 	}
+}
+
+// makeFolder makes a folder and those above it, and puts each of them on the disk.
+func makeFolder(dir string, mode fs.FileMode) error {
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return nil
+	}
+	if err := makeFolder(filepath.Dir(dir), mode); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return syncFolder(dir)
 }
 
 // syncFolder puts a rename or a removal on the disk, so a power cut cannot undo an earlier

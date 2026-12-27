@@ -111,7 +111,8 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 	switch {
 	case equal(text, c.Before): // nobody else changed the file, so it ends up exact
 		return parts, c.After, nil
-	case text == nil && now == "", c.After == nil && strings.Join(strings.Fields(now), "") == "{}":
+	case text == nil && now == "",
+		c.After == nil && now != deref(text) && strings.Join(strings.Fields(now), "") == "{}": // only our hooks were in it
 		return parts, nil, nil
 	}
 	return parts, &now, nil
@@ -437,9 +438,9 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			continue
 		}
 		if result != nil {
-			return do(edit.Write(c.Path, *result))
+			return do(edit.Write(c.Target, *result))
 		}
-		if err := do(edit.Remove(c.Path)); err != nil {
+		if err := do(edit.Remove(c.Target)); err != nil {
 			return err
 		}
 		emptied()

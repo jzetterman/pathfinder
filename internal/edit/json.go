@@ -35,6 +35,7 @@ func parseJSON(text string) (*node, error) {
 		return nil, errors.New("it is not valid JSON")
 	}
 	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber() // a number can be too large for Go's own types
 	return readNode(d, text)
 }
 
