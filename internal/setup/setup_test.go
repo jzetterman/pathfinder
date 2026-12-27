@@ -432,6 +432,39 @@ func TestApplyKeepsPending(t *testing.T) {
 	}
 }
 
+// TestSkippedCutOff: a rollback of a cut-off run skips a file. The run stays cut off, so the
+// older record stays too, and an apply can still put the hooks in.
+func TestSkippedCutOff(t *testing.T) {
+	for _, next := range []string{"apply", "rollback"} {
+		dir := home(t, map[string]string{claudeFile: mine})
+		apply(t, dir, config.Default(), "")
+		changed := strings.Replace(text(dir+"/"+claudeFile), "--agent claude", "--agent claude && my-notify", 1)
+		write(t, dir+"/"+claudeFile, changed)
+		apply(t, dir, config.Default(), "claude/stop")
+		write(t, dir+"/"+codexFile, "{}")
+		step = func() { panic("stop") }
+		func() {
+			defer func() { step = func() {}; recover() }()
+			apply(t, dir, both, "")
+		}()
+		write(t, dir+"/"+codexFile, "{")
+		undo(t, dir).has(t, "skipped")
+		write(t, dir+"/"+codexFile, "{}")
+		if next == "apply" {
+			do(t, func() (*Job, error) { return Resume(dir) })
+			if n := strings.Count(text(dir+"/"+codexFile), "pf hook"); n != 5 || Unfinished(dir) {
+				t.Errorf("Codex has %d hooks", n)
+			}
+			continue
+		}
+		undo(t, dir)
+		undo(t, dir)
+		if now := text(dir + "/" + claudeFile); now != changed || text(dir+"/"+codexFile) != "{}" {
+			t.Errorf("got\n%s", now)
+		}
+	}
+}
+
 // TestPendingNotes: after the second rollback, pf has no hooks in the file and knows it.
 func TestPendingNotes(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
@@ -441,6 +474,10 @@ func TestPendingNotes(t *testing.T) {
 	undo(t, dir)
 	apply(t, dir, both, "")
 	write(t, dir+"/"+claudeFile, ours)
+	hooks[4].timeout = 700 // until then it knows its hooks, so a newer pf can update them
+	j, _ := Plan(dir, config.Config{Harnesses: config.Names{"claude"}}, "")
+	hooks[4].timeout = 600
+	j.has(t, "stop        "+string(Update))
 	undo(t, dir)
 	if j, _ := Plan(dir, config.Default(), ""); text(dir+"/"+claudeFile) != mine || j.Changes != 5 {
 		t.Errorf("got\n%s", j.Text)
@@ -647,6 +684,10 @@ func TestLinksAndBrokenFiles(t *testing.T) {
 	j.has(t, "links to a file that is not there")
 
 	os.RemoveAll(dir + "/.codex")
+	os.Symlink("later", dir+"/.codex") // such as a disk that is not there now
+	j, _ = Plan(dir, both, "")
+	j.has(t, "links to a folder that is not there")
+	os.Remove(dir + "/.codex")
 	os.Symlink("dotfiles", dir+"/.codex") // a new file behind a linked folder
 	os.Remove(dir + "/dotfiles/hooks.json")
 	j, _ = Plan(dir, config.Default(), "")

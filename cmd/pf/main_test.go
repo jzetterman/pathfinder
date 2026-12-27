@@ -114,7 +114,8 @@ func TestApply(t *testing.T) {
 	// Any other program in pf's place stops an apply, and not a rollback.
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
-	tryAll(t, home, []try{{"apply --yes", "", "already there", "another program"}, {"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
+	tryAll(t, home, []try{{"apply --yes", "", "already there", "another program"},
+		{"apply --dry-run", "", "already there", "another program"}, {"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
 		{"apply --dry-run", "", "preview", "another program"}})
 	unchanged("with another program")
 }

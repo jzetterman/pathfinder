@@ -18,7 +18,8 @@ func Read(path string) (text, target string, exists bool, err error) {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return "", "", false, fmt.Errorf("%s links to a file that is not there", path)
 		}
-		return "", missing(path), false, nil
+		target, err = missing(path)
+		return "", target, false, err
 	}
 	if err != nil {
 		return "", "", false, err
@@ -28,13 +29,18 @@ func Read(path string) (text, target string, exists bool, err error) {
 }
 
 // missing is the real path of a file that is not there: the folders above it can be links.
-func missing(path string) string {
+func missing(path string) (string, error) {
 	dir := filepath.Dir(path)
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil && dir != path {
-		real = missing(dir)
+		if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s links to a folder that is not there", dir)
+		}
+		if real, err = missing(dir); err != nil {
+			return "", err
+		}
 	}
-	return filepath.Join(real, filepath.Base(path))
+	return filepath.Join(real, filepath.Base(path)), nil
 }
 
 // Write replaces a file in one step, so no program reads half of it. target is the real file

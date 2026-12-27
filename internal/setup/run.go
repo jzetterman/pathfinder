@@ -391,7 +391,14 @@ func (j *Job) Do() error {
 		from, to = to, from
 	}
 	installed := maps.Clone(to)
-	left := slices.DeleteFunc(slices.Clone(j.record.Files), func(c change) bool { return !j.skip[c.Path] })
+	left := slices.DeleteFunc(slices.Clone(j.record.Files), func(c change) bool {
+		return !j.skip[c.Path] || !j.undo && j.record.waits(c)
+	})
+	if j.undo && len(left) > 0 && j.saved == runFile {
+		// Nobody can tell whether the run got to those files, and last.json is still that of an
+		// older run. So this one stays cut off, until a rollback or an apply gets to them.
+		return do(save(path(installedFile), j.record.Before))
+	}
 	for _, c := range left {
 		if delete(installed, c.Path); from[c.Path] != nil {
 			installed[c.Path] = from[c.Path]
@@ -447,8 +454,9 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			return fmt.Errorf("%s changed while pf ran, and the plan did not show that pf deletes it", c.Path)
 		}
 		emptied := func() {
-			if c.NewFolder && result == nil {
-				_ = edit.Remove(filepath.Dir(c.Target)) // fails when something else is in it by now
+			dir := filepath.Dir(c.Target)
+			if info, err := os.Lstat(dir); c.NewFolder && result == nil && err == nil && info.IsDir() {
+				_ = edit.Remove(dir) // fails when something else is in it by now
 			}
 		}
 		if equal(text, result) {
