@@ -232,6 +232,17 @@ func TestUninstall(t *testing.T) {
 			{"rollback --yes --forget", "", "take out", "pf gave up on a file"}, {"rollback --yes", "", "no run to undo", ""}})
 		os.Chmod(home+"/.claude", 0o700)
 		tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}})
+		// An uninstall skips a file and then stops at another one. The rest does not have the first.
+		os.Mkdir(home+"/.codex", 0o755)
+		tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+		codex, _ := os.ReadFile(home + "/.codex/hooks.json")
+		os.WriteFile(home+"/.codex/hooks.json", []byte("{"), 0o600)
+		os.Chmod(home+"/.claude", 0o500)
+		tryAll(t, home, []try{{"uninstall --yes", "", "skipped", "not finished"}})
+		os.Chmod(home+"/.claude", 0o700)
+		os.WriteFile(home+"/.codex/hooks.json", codex, 0o600)
+		tryAll(t, home, []try{{"uninstall --yes", "", "Done.", "Run `pf uninstall` again"}, {"uninstall --yes", "", "Done.", ""}})
+		os.RemoveAll(home + "/.codex")
 	}
 	// The user changed a hook, and another program took pf's place. The rest still goes.
 	program, _ := os.ReadFile(home + "/.local/bin/pf")
@@ -240,7 +251,8 @@ func TestUninstall(t *testing.T) {
 	data, _ := os.ReadFile(home + "/.claude/settings.json")
 	os.WriteFile(home+"/.claude/settings.json", bytes.Replace(data, []byte("600"), []byte("601"), 1), 0o600)
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
-	tryAll(t, home, []try{{"uninstall --yes", "", "The hooks that you changed still call pf", ""}})
+	tryAll(t, home, []try{{"uninstall --yes", "", "Some hooks still call pf", ""},
+		{"uninstall --yes", "", "Some hooks still call pf", ""}})
 	// A rollback that brings hooks back needs pf in its place.
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
 	ours, _ := os.ReadFile(home + "/.local/bin/pf.old")

@@ -137,6 +137,9 @@ type File struct {
 	Next           string // what is left for the user to do
 }
 
+// empty is what stays of a file that held only our hooks, and that pf did not make.
+var empty = "{}\n"
+
 func (h harness) path(home string) string { return filepath.Join(h.root(home), h.file) }
 
 // plan works out the changes that give one harness our hooks. only is the one part to put
@@ -153,13 +156,15 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 	}
 	old := notes.at(f.Path, target)
 	if old == nil {
-		old = &Note{}
+		if old = (&Note{}); exists { // pf did not make this file, so it stays when the hooks go
+			old.Without = &empty
+		}
 	}
 	after := before
 	in := Note{With: old.With, Without: old.Without, Hooks: map[string]*Hook{}} // what is ours in the file now
 	note := &Note{Harness: h.name, Target: target, With: &after, Hooks: map[string]*Hook{}}
 	maps.Copy(note.Hooks, old.Hooks)
-	var theirs []string // hooks that the user changed, and that this run writes over
+	var theirs []string // hooks that were the user's, and are ours after this run
 	for _, hook := range hooks {
 		group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
 			Program + " hook " + hook.name + " --agent " + h.name, hook.timeout, "pathfinder: " + hook.status}}})
@@ -178,6 +183,9 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 			state = Present
 			note.Hooks[hook.name] = now
 			in.Hooks[hook.name] = now
+			if !now.same(wrote) { // it was the user's until now, as with a file from a machine with a newer pf
+				theirs = append(theirs, hook.name)
+			}
 		case only == h.name+"/"+hook.name && now != nil:
 			state = Update
 		case only == h.name+"/"+hook.name:
@@ -257,8 +265,7 @@ func (h harness) takeOut(path string, note *Note) (f File, c change) {
 	}
 	c.NewFolder = note.NewFolder && target == note.Target
 	if link, err := os.Lstat(path); err == nil && link.Mode()&fs.ModeSymlink != 0 && c.After == nil {
-		empty := "{}\n" // pf made no link, so the user moved the file and keeps it
-		c.After = &empty
+		c.After = &empty // pf made no link, so the user moved the file and keeps it
 	}
 	f.Remove = exists && c.After == nil
 	for _, p := range f.Parts {

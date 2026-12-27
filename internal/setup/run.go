@@ -150,7 +150,6 @@ type Job struct {
 	Text    string // for a person
 	Changes int    // the parts it changes
 	Skipped bool   // it leaves out a file that it should change
-	Kept    bool   // it leaves a hook of ours that the user changed
 	Calls   bool   // it makes a harness call pf, or leaves one that does
 	Clears  bool   // it removes the records, with their copies of the user's files
 	More    bool   // after an uninstall: a file that it skipped still has our hooks
@@ -178,7 +177,6 @@ func newJob(home string, r record, files []File) *Job {
 			if slices.Contains([]State{Add, Update, TakeOut, PutBack}, p.State) {
 				j.Changes++
 			}
-			j.Kept = j.Kept || p.State == Changed || p.State == Multiple
 		}
 	}
 	return j
@@ -544,6 +542,22 @@ func (j *Job) Do() error {
 	return do(edit.Remove(path(runFile)))
 }
 
+// Left gives the files that still call pf after an uninstall, such as with a hook that the
+// user changed.
+func (j *Job) Left() (paths []string) {
+	for _, c := range j.record.Files {
+		paths = append(paths, c.Path)
+	}
+	for _, h := range harnesses {
+		paths = append(paths, h.path(j.home))
+	}
+	slices.Sort(paths)
+	return slices.DeleteFunc(slices.Compact(paths), func(path string) bool {
+		text, _, _, err := edit.Read(path)
+		return err != nil || len(find(text, "")) == 0
+	})
+}
+
 // clean removes what pf keeps for itself, after the last hook is out. Version 1 has files in
 // the same folder, so the folder goes only when it is empty.
 func (j *Job) clean(do func(error) error) error {
@@ -566,6 +580,7 @@ func (j *Job) file(stored *change, do func(error) error) error {
 	if j.undo {
 		c = c.turned()
 	}
+	saved, last := false, (*string)(nil) // whether the record is for the text in last by now
 	for {
 		text, _, err := read(c)
 		if err != nil {
@@ -594,8 +609,14 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			emptied()
 			return nil
 		}
-		if !equal(text, c.Before) { // save the new texts first, so an undo keeps the app's change
-			c.Before, c.After = text, result
+		if !equal(text, c.Before) && !(saved && equal(text, last)) {
+			// Save the new texts first, so an undo keeps the app's change. The run can have been
+			// here before, and what it did then is not a part of the text from before the run.
+			_, back, err := c.turned().on(text)
+			if err != nil {
+				return fmt.Errorf("%s: %w", c.Path, err)
+			}
+			saved, last, c.Before, c.After = true, text, back, result
 			*stored = c
 			if j.undo {
 				*stored = c.turned()

@@ -271,6 +271,9 @@ func TestStopAnywhere(t *testing.T) {
 			name := fmt.Sprintf("%s stopped at %d", way, n)
 			if kind := open(t, dir); kind == "" { // it was as good as done
 				same(t, name, tree(t, dir), done)
+				if way == Uninstall && text(state(dir, notesFile)) != "" {
+					t.Errorf("%s: the notes stayed", name)
+				}
 				continue
 			} else if kind != way {
 				t.Errorf("%s: open is %q", name, kind)
@@ -543,6 +546,29 @@ func TestUninstallIsExact(t *testing.T) {
 			t.Errorf("a second uninstall:\n%s", j.Text)
 		}
 	}
+	// Version 1 of pf keeps its own files in the same folder.
+	dir := home(t, map[string]string{claudeFile: mine})
+	write(t, state(dir, "personas/x"), "v1")
+	apply(t, dir, config.Default(), "")
+	uninstall(t, dir)
+	if left, _ := os.ReadDir(state(dir, "")); len(left) != 1 || text(state(dir, "personas/x")) != "v1" {
+		t.Errorf("left %v", left)
+	}
+}
+
+// TestUninstallAfterUpgrade: a synced file had a hook from a newer pf, which this one took for
+// a change by the user. After an upgrade it is the same as pf's own, so it goes too.
+func TestUninstallAfterUpgrade(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, config.Default(), "")
+	os.RemoveAll(state(dir, ""))
+	hooks[4].timeout = 500
+	apply(t, dir, config.Default(), "").has(t, "stop        "+string(Changed))
+	hooks[4].timeout = 600
+	apply(t, dir, config.Default(), "").has(t, "stop        "+string(Present))
+	if j := uninstall(t, dir); text(dir+"/"+claudeFile) != mine || len(j.Left()) != 0 {
+		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
+	}
 }
 
 // TestUninstallAfterSaves: an app saves the file between and after the applies.
@@ -578,7 +604,7 @@ func TestUninstallChangedHook(t *testing.T) {
 	write(t, dir+"/"+claudeFile, changed)
 	apply(t, dir, config.Default(), "")
 	j, _ := Remove(dir)
-	if j.has(t, "stop        "+string(Changed)); j.Changes != 4 || !j.Kept {
+	if j.has(t, "stop        "+string(Changed)); j.Changes != 4 {
 		t.Errorf("got\n%s", j.Text)
 	}
 	apply(t, dir, config.Default(), "claude/stop")
@@ -617,9 +643,15 @@ func TestUninstallChangedHook(t *testing.T) {
 	write(t, dir+"/"+claudeFile, mine)
 	apply(t, dir, config.Default(), "")
 	write(t, dir+"/"+claudeFile, changed)
-	uninstall(t, dir)
+	cut(t, 2, func() (*Job, error) { return Remove(dir) }) // the rest of the run does not name the hook
+	if left := resume(t, dir).Left(); len(left) != 1 || left[0] != dir+"/"+claudeFile {
+		t.Errorf("left %v", left)
+	}
 	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !strings.Contains(now, "601") {
 		t.Errorf("got\n%s", now)
+	}
+	if left := uninstall(t, dir).Left(); len(left) != 1 { // now without a note
+		t.Errorf("left %v", left)
 	}
 }
 
@@ -702,6 +734,19 @@ func TestUninstallWithoutNotes(t *testing.T) {
 	os.RemoveAll(state(dir, ""))
 	if j := uninstall(t, dir); j.Changes != 5 || strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine {
 		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
+	}
+	// Then pf cannot know whether it made the file, so the file stays.
+	for _, applied := range []bool{false, true} {
+		apply(t, dir, config.Config{Harnesses: config.Names{"codex"}}, "")
+		os.RemoveAll(state(dir, ""))
+		if applied {
+			apply(t, dir, config.Default(), "claude/stop")
+			apply(t, dir, config.Config{Harnesses: config.Names{"codex"}}, "")
+		}
+		uninstall(t, dir)
+		if now := text(dir + "/" + codexFile); strings.TrimSpace(now) != "{}" {
+			t.Errorf("got %q", now)
+		}
 	}
 }
 
@@ -809,6 +854,25 @@ func TestHarnessLeavesSettings(t *testing.T) {
 	t.Setenv("CODEX_HOME", dir+"/elsewhere")
 	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || !strings.Contains(text(dir+"/"+codexFile), "pf hook") {
 		t.Errorf("auto:\n%s", j.Text)
+	}
+}
+
+// TestHookOutBetween: an apply is cut off, and the user takes one hook out. The rollback of the
+// finished run takes out the others, also those of the first try.
+func TestHookOutBetween(t *testing.T) {
+	for n := 1; n < 4; n++ {
+		dir := home(t, map[string]string{claudeFile: mine})
+		cut(t, n, func() (*Job, error) { return Plan(dir, config.Default(), "") })
+		now, err := put(text(dir+"/"+claudeFile), "guard", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir+"/"+claudeFile, now)
+		resume(t, dir)
+		undo(t, dir)
+		if now := text(dir + "/" + claudeFile); now != mine {
+			t.Errorf("stop %d: got\n%s", n, now)
+		}
 	}
 }
 

@@ -242,8 +242,9 @@ func (c cli) change(command string, args []string) error {
 		return errors.New("a file that pf skipped earlier still has its hooks. Run `pf uninstall` again")
 	}
 	if command == setup.Uninstall && !job.Skipped {
-		if job.Kept {
-			fmt.Fprintln(c.out, "The hooks that you changed still call pf. Take them out before you delete the program.")
+		if left := now.Left(); len(left) > 0 {
+			fmt.Fprintf(c.out, "Some hooks still call pf, since you changed them. Take them out before you delete the program:\n  %s\n",
+				strings.Join(left, "\n  "))
 		}
 		fmt.Fprintf(c.out, "Your settings are still in %s, and the program in %s.\n", "~/.config/pathfinder", setup.Program)
 	}
