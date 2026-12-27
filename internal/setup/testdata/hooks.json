@@ -59,6 +59,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/pf hook session-start --agent codex",
+            "timeout": 30,
+            "statusMessage": "pathfinder: look for newer models"
+          }
+        ]
+      }
     ]
   }
 }

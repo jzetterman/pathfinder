@@ -257,6 +257,31 @@ func TestPin(t *testing.T) {
 	m.expect("review", "", "bans gpt-6.2-sol")
 }
 
+// TestNews: a new family is news once, and only after the first list.
+func TestNews(t *testing.T) {
+	m := newMachine(t)
+	os.Remove(m.home + "/.codex/models_cache.json")
+	news := func(want string) {
+		m.Helper()
+		if r, err := Update(m.home, m.cfg); err != nil || r.News() != want || r.Changed != (want != "") {
+			m.Errorf("%v: got %q, not %q", err, r.News(), want)
+		}
+	}
+	m.cfg.Models = config.Models{Hard: "claude/opus high", Review: "none", Quick: "none"}
+	news("hard now uses claude-opus-5-6.")
+	m.codex("gpt-6.2-sol")
+	news("")
+	m.codex("gpt-6.2-sol", "gpt-7-nova", "gpt-7-mini", "gpt-8-secret visibility=hide", "reserve")
+	m.cfg.Guard.BannedModels = config.Names{"mini"}
+	news("Codex has a new family, nova 7. To use it for a job: pf config set models.hard codex/nova")
+	m.codex("gpt-6.2-sol")
+	news("")
+	m.codex("gpt-6.2-sol", "gpt-7-nova")
+	news("")
+	m.cfg.Guard.BannedModels = config.Names{"opus"}
+	news("hard has no model now: your setting guard.banned-models bans opus.")
+}
+
 // TestFile has the text that the skills read, and that pf writes only a change.
 func TestFile(t *testing.T) {
 	m := newMachine(t)

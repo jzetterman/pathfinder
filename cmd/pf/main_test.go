@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/edit"
+	"github.com/jzetterman/pathfinder/internal/hook"
+	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
 // newHome is a home folder with Claude Code in it. ready puts the real pf in ~/.local/bin.
@@ -95,7 +98,7 @@ func TestApply(t *testing.T) {
 		t.Error("a preview made pf's folder")
 	}
 	tryAll(t, home, []try{{"apply", "y\n", "Go on? [y/N] Done.", ""}, {"apply", "", "nothing to do", ""}})
-	if strings.Count(file(), "pf hook") != 5 {
+	if strings.Count(file(), "pf hook") != len(setup.Parts())/2 {
 		t.Errorf("got %s", file())
 	}
 	tryAll(t, home, []try{{"rollback --dry-run", "", "take out", ""}, {"rollback --yes", "", "Done.", ""}})
@@ -381,4 +384,94 @@ func TestModels(t *testing.T) {
 	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
 		t.Error("the uninstall left something")
 	}
+}
+
+// TestHookNames: pf allows a call for a hook that it does not know, so a wrong name is silent.
+func TestHookNames(t *testing.T) {
+	for _, part := range setup.Parts() {
+		if _, name, _ := strings.Cut(part, "/"); !hook.Known(name) {
+			t.Errorf("pf has no hook %s", name)
+		}
+	}
+}
+
+// TestSessionStart runs the hook as a harness does.
+func TestSessionStart(t *testing.T) {
+	home := newHome(t, true)
+	offer := func(models string) {
+		os.MkdirAll(home+"/.codex", 0o755)
+		os.WriteFile(home+"/.codex/models_cache.json", []byte(`{"models": [`+models+`]}`), 0o600)
+	}
+	one := func(id string) string {
+		return `{"slug": "` + id + `", "visibility": "list", "supported_reasoning_levels": [{"effort": "high"}]}`
+	}
+	start := func() string {
+		t.Helper()
+		cmd := exec.Command(home+"/.local/bin/pf", "hook", "session-start", "--agent", "claude")
+		cmd.Stdin = strings.NewReader(`{"hook_event_name": "SessionStart", "source": "startup"}`)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Errorf("%v: %s", err, out)
+		}
+		if len(out) == 0 {
+			return ""
+		}
+		var got map[string]string
+		if err := json.Unmarshal(out, &got); err != nil || len(got) != 1 {
+			t.Errorf("%v: %s", err, out)
+		}
+		return got["systemMessage"]
+	}
+	want := func(parts ...string) {
+		t.Helper()
+		got := start()
+		for _, part := range parts {
+			if !strings.Contains(got, part) {
+				t.Errorf("no %q in %q", part, got)
+			}
+		}
+		if len(parts) == 0 && got != "" {
+			t.Errorf("got %q", got)
+		}
+	}
+	state := home + "/.local/state/pathfinder"
+
+	offer(one("gpt-6.1-sol"))
+	want() // pf is not in use yet, or not any more
+	if _, err := os.Stat(state); err == nil {
+		t.Error("the hook made pf's folder")
+	}
+	tryAll(t, home, []try{{"config set harnesses codex", "", "", ""}, {"config set models.quick none", "", "gpt-6.1-sol", ""}})
+	want()
+	offer(one("gpt-6.1-sol") + "," + one("gpt-6.2-sol"))
+	tryAll(t, home, []try{{"config get hooks.models", "", "true\n", ""}, {"config set hooks.models off", "", "", ""}})
+	want()
+	tryAll(t, home, []try{{"config set hooks.models on", "", "", ""}})
+	unlock, err := edit.Lock(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want() // another pf is busy
+	unlock()
+	want("pathfinder: hard now uses gpt-6.2-sol (was gpt-6.1-sol). To go back: pf config set models.hard \"codex/gpt-6.1-sol high\"\nreview now")
+	want() // once is enough
+	if text, _ := os.ReadFile(state + "/models.md"); !strings.Contains(string(text), "`gpt-6.2-sol`") {
+		t.Errorf("got %s", text)
+	}
+
+	offer(one("gpt-6.2-sol") + "," + one("gpt-7-nova"))
+	want("Codex has a new family, nova 7. To use it for a job: pf config set models.hard codex/nova")
+	want()
+
+	// A mistake in the settings shows, and moves no job.
+	offer(one("gpt-6.3-sol"))
+	file := home + "/.config/pathfinder/config.toml"
+	good, _ := os.ReadFile(file)
+	os.WriteFile(file, append([]byte("nonsense = 1\n"), good...), 0o600)
+	cmd := exec.Command(home+"/.local/bin/pf", "hook", "session-start")
+	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "nonsense") {
+		t.Errorf("got %s", out)
+	}
+	os.WriteFile(file, good, 0o600)
+	want("hard now uses gpt-6.3-sol")
 }

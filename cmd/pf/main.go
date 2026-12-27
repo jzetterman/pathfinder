@@ -279,7 +279,7 @@ func (c cli) change(command string, args []string) error {
 	}
 	if command == setup.Apply {
 		if report, err := c.models(); err != nil {
-			fmt.Fprintf(c.log, "pf could not pick the models: %v\n", err)
+			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
 		} else if report.Changed {
 			fmt.Fprintf(c.out, "Models for work that an agent hands to another agent:\n\n%s\n", report.Lines())
 		}

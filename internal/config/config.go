@@ -60,6 +60,7 @@ func (g Guard) Banned(model string) bool {
 type Hooks struct {
 	Check    bool `toml:"check"`     // bin/check and bin/check-file
 	SyncMain bool `toml:"sync-main"` // update local main after a merge
+	Models   bool `toml:"models"`    // look for newer models when a session starts
 }
 
 // Config is the whole settings file.
@@ -90,7 +91,7 @@ func Default() Config {
 	return Config{
 		Harnesses: Names{Auto},
 		Guard:     Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
-		Hooks:     Hooks{Check: true},
+		Hooks:     Hooks{Check: true, Models: true},
 		Models:    Models{Auto, Auto, Auto},
 	}
 }

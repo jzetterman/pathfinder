@@ -32,6 +32,7 @@ type Result struct {
 // Hook is one call from a harness.
 type Hook struct {
 	cfg   config.Config
+	valid bool // the settings have no mistake
 	home  string
 	agent string // from --agent; "" when the harness did not say
 }
@@ -39,11 +40,12 @@ type Hook struct {
 // names are the hooks. A name is permanent, because a session that is open keeps calling
 // the names it started with: add names, and never rename or remove one.
 var names = map[string]func(*Hook, Event) Result{
-	"guard":      (*Hook).guard,
-	"post-edit":  (*Hook).postEdit,
-	"post-merge": (*Hook).postMerge,
-	"stop":       (*Hook).stop,
-	"turn-start": (*Hook).turnStart,
+	"guard":         (*Hook).guard,
+	"session-start": (*Hook).sessionStart,
+	"post-edit":     (*Hook).postEdit,
+	"post-merge":    (*Hook).postMerge,
+	"stop":          (*Hook).stop,
+	"turn-start":    (*Hook).turnStart,
 }
 
 // Known reports whether pf has a hook with this name.
@@ -72,7 +74,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		return failed(err)
 	}
 	cfg, broken := config.Load(home)
-	h := &Hook{cfg: cfg, home: home}
+	h := &Hook{cfg: cfg, valid: broken == nil, home: home}
 	for i, a := range args {
 		if a == "--agent" && i+1 < len(args) {
 			h.agent = args[i+1]

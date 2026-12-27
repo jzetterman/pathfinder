@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
-	"github.com/jzetterman/pathfinder/internal/hook"
 )
 
 const (
@@ -187,7 +186,7 @@ func TestApplyAndUndo(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine, "bin/codex": "#!/bin/sh\n"})
 	before := tree(t, dir)
 	j := apply(t, dir, config.Default(), "")
-	if j.Changes != 10 || strings.Count(j.Text, " add\n") != 10 {
+	if j.Changes != 2*len(hooks) || strings.Count(j.Text, " add\n") != 2*len(hooks) {
 		t.Errorf("%d changes\n%s", j.Changes, j.Text)
 	}
 	j.has(t, "~/.codex/hooks.json (new file)")
@@ -202,7 +201,7 @@ func TestApplyAndUndo(t *testing.T) {
 	}
 	// A second run has nothing to do, and keeps the first one for a rollback.
 	after := tree(t, dir)
-	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != 10 {
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != 2*len(hooks) {
 		t.Errorf("again: %d changes\n%s", j.Changes, j.Text)
 	}
 	same(t, "again", tree(t, dir), after)
@@ -222,7 +221,7 @@ func TestUndoIsExact(t *testing.T) {
 	for _, before := range []string{loose, "", "\n", "{}", "{\n}\n", `{"hooks":{"Stop":[ ]}}`, "{\r\n\t\"a\": 1\r\n}", `{"a": 1e400}`} {
 		dir := home(t, map[string]string{claudeFile: before})
 		apply(t, dir, config.Default(), "")
-		if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 5 || !json.Valid([]byte(now)) {
+		if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != len(hooks) || !json.Valid([]byte(now)) {
 			t.Errorf("%q became %q", before, now)
 		}
 		undo(t, dir)
@@ -281,7 +280,7 @@ func TestStopAnywhere(t *testing.T) {
 			}
 			resume(t, dir)
 			same(t, name+", finished", tree(t, dir), done)
-			if j, err := Plan(dir, both, ""); err != nil || j.Changes != map[string]int{Apply: 0, Rollback: 10, Uninstall: 10}[way] {
+			if j, err := Plan(dir, both, ""); err != nil || j.Changes != map[string]int{Apply: 0, Rollback: 2 * len(hooks), Uninstall: 2 * len(hooks)}[way] {
 				t.Errorf("%s, finished: %v\n%s", name, err, j.Text)
 			}
 			if way == Apply {
@@ -343,7 +342,7 @@ func TestAppSavesDuringRun(t *testing.T) {
 	claude := config.Config{Harnesses: config.Names{"claude"}}
 	saves(loose)
 	apply(t, dir, claude, "")
-	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "light") || strings.Count(now, "pf hook") != 5 {
+	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "light") || strings.Count(now, "pf hook") != len(hooks) {
 		t.Errorf("got\n%s", now)
 	}
 	undo(t, dir)
@@ -388,7 +387,7 @@ func TestYourChangeStays(t *testing.T) {
 			if j := apply(t, dir, config.Default(), "claude/"+c.hook); j.Changes != 1 {
 				t.Errorf("overwrite:\n%s", j.Text)
 			}
-			if j := apply(t, dir, config.Default(), ""); strings.Count(j.Text, "already there") != 5 {
+			if j := apply(t, dir, config.Default(), ""); strings.Count(j.Text, "already there") != len(hooks) {
 				t.Errorf("after overwrite:\n%s", j.Text)
 			}
 			undo(t, dir)
@@ -444,7 +443,7 @@ func TestRollbackOfTwo(t *testing.T) {
 		if j := undo(t, dir); strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine || open(t, dir) != "" {
 			t.Errorf("stop %d: got\n%s", n, j.Text)
 		}
-		if j, _ := Plan(dir, both, ""); j.Changes != 10 {
+		if j, _ := Plan(dir, both, ""); j.Changes != 2*len(hooks) {
 			t.Errorf("stop %d: got\n%s", n, j.Text)
 		}
 		if !stopped {
@@ -466,7 +465,7 @@ func TestForget(t *testing.T) {
 		t.Fatal(err, open(t, dir))
 	}
 	write(t, dir+"/"+claudeFile, ours)
-	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != 5 || strings.Count(j.Text, string(Present)) != 5 {
+	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || strings.Count(j.Text, string(Present)) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	uninstall(t, dir)
@@ -605,7 +604,7 @@ func TestUninstallChangedHook(t *testing.T) {
 	write(t, dir+"/"+claudeFile, changed)
 	apply(t, dir, config.Default(), "")
 	j, _ := Remove(dir)
-	if j.has(t, "stop        "+string(Changed)); j.Changes != 4 {
+	if j.has(t, "stop        "+string(Changed)); j.Changes != len(hooks)-1 {
 		t.Errorf("got\n%s", j.Text)
 	}
 	apply(t, dir, config.Default(), "claude/stop")
@@ -699,13 +698,13 @@ func TestSwitchedLink(t *testing.T) {
 		link("a.json")
 		apply(t, dir, claude, "")
 		link("b.json")
-		if j := apply(t, dir, claude, ""); j.Changes != 5 {
+		if j := apply(t, dir, claude, ""); j.Changes != len(hooks) {
 			t.Errorf("got\n%s", j.Text)
 		}
 		if back {
 			link("a.json")
 		}
-		if j := uninstall(t, dir); j.Changes != 10 {
+		if j := uninstall(t, dir); j.Changes != 2*len(hooks) {
 			t.Errorf("got\n%s", j.Text)
 		}
 		if a, b := text(dir+"/a.json"), text(dir+"/b.json"); a != mine || b != loose {
@@ -724,7 +723,7 @@ func TestTwoLinks(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", dir+"/"+folder)
 			apply(t, dir, cfg, "")
 		}
-		if j := uninstall(t, dir); j.Changes != 5 || text(dir+"/real.json") != `{"hooks":{"Stop":[ ]},"theme":"dark"}` {
+		if j := uninstall(t, dir); j.Changes != len(hooks) || text(dir+"/real.json") != `{"hooks":{"Stop":[ ]},"theme":"dark"}` {
 			t.Errorf("%v: got\n%s\n%s", folders, j.Text, text(dir+"/real.json"))
 		}
 	}
@@ -744,7 +743,7 @@ func TestUninstallOldNotes(t *testing.T) {
 		apply(t, dir, claude, "")
 		hooks[4].timeout = 600
 		write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), "500", "600", 1)) // the sync
-		if j := uninstall(t, dir); j.Changes != 5 || text(dir+"/"+claudeFile) != before || len(j.Left()) != 0 {
+		if j := uninstall(t, dir); j.Changes != len(hooks) || text(dir+"/"+claudeFile) != before || len(j.Left()) != 0 {
 			t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
 		}
 	}
@@ -760,7 +759,7 @@ func TestUninstallOldNotes(t *testing.T) {
 		}
 	}
 	hooks[4].timeout = 600
-	if j := uninstall(t, dir); j.Changes != 5 || text(dir+"/"+claudeFile) != mine {
+	if j := uninstall(t, dir); j.Changes != len(hooks) || text(dir+"/"+claudeFile) != mine {
 		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
 	}
 }
@@ -834,7 +833,7 @@ func TestSwitchToDotfiles(t *testing.T) {
 	apply(t, dir, claude, "")
 	os.Rename(dir+"/"+claudeFile, dir+"/old.json")
 	os.Symlink("../dots/s.json", dir+"/"+claudeFile)
-	if j := apply(t, dir, claude, ""); j.Changes != 5 {
+	if j := apply(t, dir, claude, ""); j.Changes != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	if uninstall(t, dir); text(dir+"/dots/s.json") != loose {
@@ -871,7 +870,7 @@ func TestTurnsWithUpgrades(t *testing.T) {
 			j.has(t, "stop        "+string(Update))
 		}
 	}
-	if j := uninstall(t, dir); j.Changes != 5 || text(dir+"/"+claudeFile) != mine {
+	if j := uninstall(t, dir); j.Changes != len(hooks) || text(dir+"/"+claudeFile) != mine {
 		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
 	}
 }
@@ -1007,7 +1006,7 @@ func TestUninstallWithoutNotes(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine, codexFile: "{}"})
 	apply(t, dir, config.Config{Harnesses: config.Names{"claude"}}, "")
 	os.RemoveAll(state(dir, ""))
-	if j := uninstall(t, dir); j.Changes != 5 || strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine {
+	if j := uninstall(t, dir); j.Changes != len(hooks) || strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine {
 		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
 	}
 	// Then pf cannot know whether it made the file, so the file stays.
@@ -1106,7 +1105,7 @@ func TestHarnessLeavesSettings(t *testing.T) {
 	after := tree(t, dir)
 	only := config.Config{Harnesses: config.Names{"claude"}}
 	j := apply(t, dir, only, "")
-	if j.has(t, "hooks.json (not in your settings any more)"); j.Changes != 5 || text(dir+"/"+codexFile) != loose {
+	if j.has(t, "hooks.json (not in your settings any more)"); j.Changes != len(hooks) || text(dir+"/"+codexFile) != loose {
 		t.Errorf("got\n%s", j.Text)
 	}
 	undo(t, dir)
@@ -1118,10 +1117,10 @@ func TestHarnessLeavesSettings(t *testing.T) {
 	if j := apply(t, dir, config.Config{}, "claude/stop"); j.Changes != 0 {
 		t.Errorf("--overwrite did something else:\n%s", j.Text)
 	}
-	if j := apply(t, dir, both, ""); j.Changes != 5 {
+	if j := apply(t, dir, both, ""); j.Changes != len(hooks) {
 		t.Errorf("back in the settings:\n%s", j.Text)
 	}
-	if j := apply(t, dir, config.Config{}, ""); j.Changes != 10 || j.Calls || text(dir+"/"+claudeFile) != mine {
+	if j := apply(t, dir, config.Config{}, ""); j.Changes != 2*len(hooks) || j.Calls || text(dir+"/"+claudeFile) != mine {
 		t.Errorf("no harness:\n%s", j.Text)
 	}
 	// With auto, a harness that pf does not find now is not one that the user took out.
@@ -1178,7 +1177,7 @@ func TestSkippedResume(t *testing.T) {
 	write(t, dir+"/"+claudeFile, mine[1:])
 	do(t, func() (*Job, error) { return Resume(dir) }).has(t, "skipped")
 	write(t, dir+"/"+claudeFile, mine)
-	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != 5 || strings.Count(j.Text, string(Present)) != 5 {
+	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || strings.Count(j.Text, string(Present)) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 }
@@ -1212,7 +1211,7 @@ func TestTakenOutStaysOut(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
 	apply(t, dir, config.Default(), "")
 	write(t, dir+"/"+claudeFile, mine)
-	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, string(Gone)) != 5 {
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, string(Gone)) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	apply(t, dir, config.Default(), "claude/stop")
@@ -1221,7 +1220,7 @@ func TestTakenOutStaysOut(t *testing.T) {
 	}
 	// Without the file, it is a new setup.
 	os.RemoveAll(dir + "/.claude")
-	if j := apply(t, dir, both, ""); j.Changes != 10 {
+	if j := apply(t, dir, both, ""); j.Changes != 2*len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 }
@@ -1258,7 +1257,7 @@ func TestNewerPf(t *testing.T) {
 func TestTwice(t *testing.T) {
 	const stop = `{"hooks": [{"type": "command", "command": "~/.local/bin/pf hook stop --agent claude"}]}`
 	dir := home(t, map[string]string{claudeFile: `{"hooks": {"Stop": [` + stop + ", " + stop + `]}}`})
-	for only, changes := range map[string]int{"": 4, "claude/stop": 0} {
+	for only, changes := range map[string]int{"": len(hooks) - 1, "claude/stop": 0} {
 		j, err := Plan(dir, config.Default(), only)
 		if err != nil || j.Changes != changes {
 			t.Errorf("%d changes, %v", j.Changes, err)
@@ -1273,7 +1272,7 @@ func TestSharedGroup(t *testing.T) {
 	apply(t, dir, config.Default(), "")
 	const other = `{"type": "command", "command": "other"}, `
 	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), `"hooks": [`, `"hooks": [`+other, 1))
-	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != 5 {
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	hooks[0].timeout = 20 // a newer pf
@@ -1429,18 +1428,13 @@ func TestReady(t *testing.T) {
 }
 
 // TestNewFiles compares a first setup with testdata. A mistake there is silent: a harness
-// ignores an event it does not know, and pf allows a call for a hook it does not know.
+// ignores an event it does not know.
 func TestNewFiles(t *testing.T) {
 	dir := home(t, nil)
 	apply(t, dir, both, "")
 	for _, path := range []string{claudeFile, codexFile} {
 		if want := text("testdata/" + filepath.Base(path)); want == "" || text(dir+"/"+path) != want {
 			t.Errorf("%s:\n%s", path, text(dir+"/"+path))
-		}
-	}
-	for _, h := range hooks {
-		if !hook.Known(h.name) {
-			t.Errorf("pf has no hook %s", h.name)
 		}
 	}
 }

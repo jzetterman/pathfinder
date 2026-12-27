@@ -38,10 +38,18 @@ var auto = map[string][]config.Model{
 
 // Report is the outcome of an Update.
 type Report struct {
-	Changed bool // some job got another model
+	Changed bool // some job got another model, or a harness has a new family
+	moves   []string
+	fresh   []string // the new families
 	jobs    []string
 	picks   map[string]Pick
 	lists   []*list
+}
+
+// memory is what pf keeps between two updates.
+type memory struct {
+	Jobs     map[string]Pick     `json:"jobs"`
+	Families map[string][]string `json:"families"` // of each harness, all that pf ever saw
 }
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
@@ -61,20 +69,24 @@ func Update(home string, cfg config.Config) (*Report, error) {
 	for _, place := range setup.Places(home, cfg) {
 		r.lists = append(r.lists, read(home, place))
 	}
-	old := map[string]Pick{}
+	var old memory
 	if data, err := os.ReadFile(state(home, "models.json")); err == nil {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
 	for _, job := range cfg.Models.Jobs() {
-		last := old[job.Name]
+		last := old.Jobs[job.Name]
 		pick := r.job(job, last, cfg.Guard)
 		if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
 			pick.Was = last.Model
 		}
+		if pick.Model != last.Model {
+			r.moves = append(r.moves, pick.move(job.Name, last))
+		}
 		r.jobs, r.picks[job.Name] = append(r.jobs, job.Name), pick
-		r.Changed = r.Changed || pick.Model != old[job.Name].Model
 	}
-	data, err := json.MarshalIndent(r.picks, "", "  ")
+	seen := r.families(old.Families, cfg.Guard)
+	r.Changed = len(r.moves)+len(r.fresh) > 0
+	data, err := json.MarshalIndent(memory{r.picks, seen}, "", "  ")
 	if err != nil {
 		return r, err
 	}
@@ -90,6 +102,51 @@ func Update(home string, cfg config.Config) (*Report, error) {
 	}
 	return r, nil
 }
+
+// move tells a person about a job's new model, and how to go back.
+func (p Pick) move(job string, last Pick) string {
+	if p.Model == "" {
+		return fmt.Sprintf("%s has no model now: %s.", job, p.Note)
+	}
+	text := fmt.Sprintf("%s now uses %s", job, p.Model)
+	if last.Model == "" {
+		return text + "."
+	}
+	return fmt.Sprintf("%s (was %s). To go back: pf config set models.%s \"%s\"", text, last.Model, job,
+		strings.TrimSpace(last.Harness+"/"+last.Model+" "+last.Effort))
+}
+
+// families notes the families that are new since the last update, and gives all that pf ever saw. A
+// new one is only news: its name does not tell whether it is better.
+func (r *Report) families(old map[string][]string, guard config.Guard) map[string][]string {
+	seen := map[string][]string{}
+	for _, l := range r.lists {
+		name := l.place.Name
+		before, known := old[name]
+		seen[name] = slices.Clone(before)
+		if l.err != nil {
+			if !known {
+				delete(seen, name) // the first list is no news
+			}
+			continue
+		}
+		for _, family := range l.families() {
+			family, version, _ := strings.Cut(family, " ")
+			if slices.Contains(before, family) {
+				continue
+			}
+			seen[name] = append(seen[name], family)
+			if known && !guard.Banned(family) {
+				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s %s. To use it for a job: pf config set models.hard %s/%s",
+					l.place.Title, family, version, name, family))
+			}
+		}
+	}
+	return seen
+}
+
+// News tells what changed, in one line for each thing.
+func (r *Report) News() string { return strings.Join(append(slices.Clone(r.moves), r.fresh...), "\n") }
 
 // job picks for one job, by its setting.
 func (r *Report) job(job config.Job, old Pick, guard config.Guard) Pick {
@@ -237,7 +294,7 @@ func (p Pick) effort() string {
 	return p.Effort
 }
 
-// Lines gives a line for each job.
+// Lines gives a line for each job, and one for each new family.
 func (r *Report) Lines() string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
@@ -260,6 +317,9 @@ func (r *Report) Lines() string {
 	lines := strings.Split(b.String(), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	for _, line := range r.fresh {
+		lines = append(lines, line, "")
 	}
 	return strings.Join(lines, "\n")
 }

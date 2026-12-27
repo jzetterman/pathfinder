@@ -122,6 +122,7 @@ var hooks = []struct {
 	{"post-merge", "PostToolUse", "Bash", 300, "sync main after a merge"},
 	{"turn-start", "UserPromptSubmit", "", 30, "record the files"},
 	{"stop", "Stop", "", 600, "run bin/check"},
+	{"session-start", "SessionStart", "", 30, "look for newer models"},
 }
 
 // State says what a job does with a part, or why it does nothing.

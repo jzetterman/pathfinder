@@ -71,7 +71,12 @@ pf config set models.quick none                # no model: agents do that work t
   files are not a public format. If one changes, the jobs keep the models that they have.
 - Agents read the result in `~/.local/state/pathfinder/models.md`.
 
-So far `pf` checks when you run `pf apply` or `pf models`, or change one of these settings.
+`pf` checks when a session starts, and tells you there, once, when a job moved or a harness has a new family. A
+run without a screen, such as `codex exec`, can be the one that gets the message. `pf models` always shows the
+last move of each job and every family.
+
+To stop the check at the start: `pf config set hooks.models off`. `pf` still checks on `pf apply` and `pf models`,
+and when you change one of these settings.
 
 ## Hooks
 
@@ -83,6 +88,7 @@ A harness calls `pf hook NAME` and sends the event as JSON on standard input.
 | `post-edit` | After an edit | Runs the repo's `bin/check-file` on the changed files |
 | `turn-start` | When you send a prompt | Records the state of the files, in a repo with `bin/check` |
 | `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed in the checkout where the turn started. A failure sends the agent back, twice at most |
+| `session-start` | When a session starts | Looks for newer [models](#models-for-delegated-work), and tells you what changed |
 | `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
 
 A repo without `bin/check` or `bin/check-file` gets no checks. The checks run without
@@ -122,6 +128,7 @@ commit-text = false    # block em dashes and stock AI words in commits and pull 
 [hooks]
 check = true           # bin/check and bin/check-file
 sync-main = false      # update local main after a merge
+models = true          # look for newer models when a session starts
 
 [models]
 hard = "auto"          # difficult work, and a second opinion
