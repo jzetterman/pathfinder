@@ -120,14 +120,14 @@ func Set(text, key, value string) (string, error) {
 		v.SetBool(on)
 	case v.Kind() == reflect.String:
 		v.SetString(value)
-	case v.Type() == reflect.TypeFor[[]string]():
+	case v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.String:
 		items := []string{}
 		for item := range strings.SplitSeq(value, ",") {
 			if item = strings.TrimSpace(item); item != "" {
 				items = append(items, item)
 			}
 		}
-		v.Set(reflect.ValueOf(items))
+		v.Set(reflect.ValueOf(items).Convert(v.Type()))
 	default:
 		return "", fmt.Errorf("%s has more than one part. Change it in the file", key)
 	}
@@ -155,13 +155,13 @@ func place(text []byte, key, value string) (string, error) {
 	if bytes.Contains(text, []byte("\r\n")) {
 		line = "\r\n"
 	}
-	parent, name := "", key
-	if i := strings.LastIndex(key, "."); i >= 0 {
-		parent, name = key[:i], key[i+1:]
-	}
+	want := strings.Split(key, ".")
+	parent, name := want[:len(want)-1], want[len(want)-1]
 	p := unstable.Parser{KeepComments: true}
 	p.Reset(text)
-	table, end := "", -1 // where the last line of parent's table ends
+	var table []string
+	inList := false // under [[...]]
+	end := -1       // where the last line about parent ends
 	for p.NextExpression() {
 		e := p.Expression()
 		if e.Kind == unstable.Comment {
@@ -174,28 +174,24 @@ func place(text []byte, key, value string) (string, error) {
 			parts = append(parts, string(k.Data))
 			last = int(k.Raw.Offset + k.Raw.Length)
 		}
-		here := strings.Join(parts, ".")
-		if e.Kind != unstable.KeyValue {
-			table = here
-			if e.Kind == unstable.ArrayTable {
-				table += "[]"
-			}
-		} else {
-			if table != "" {
-				here = table + "." + here
-			}
-			stop := int(e.Raw.Offset + e.Raw.Length)
-			if here == key {
+		equals := last
+		if e.Kind == unstable.KeyValue {
+			last = int(e.Raw.Offset + e.Raw.Length)
+			here := slices.Concat(table, parts)
+			if !inList && slices.Equal(here, want) {
 				for it := e.Value().Children(); it.Next(); {
 					if it.Node().Kind == unstable.Comment {
 						return "", fmt.Errorf("%s has comments inside its list, which pf would lose. Change it in the file", key)
 					}
 				}
-				return string(text[:last]) + " = " + value + string(text[stop:]), nil
+				return string(text[:equals]) + " = " + value + string(text[last:]), nil
 			}
-			last = stop
+			parts = here[:len(here)-1]
+		} else {
+			table, inList = parts, e.Kind == unstable.ArrayTable
 		}
-		if table == parent {
+		if !inList && slices.Equal(parts, parent) {
+			name = strings.Join(want[len(table):], ".") // a dotted key, as in guard.root = "allow"
 			end = len(text)
 			if i := bytes.IndexByte(text[last:], '\n'); i >= 0 {
 				end = last + i + 1
@@ -210,7 +206,7 @@ func place(text []byte, key, value string) (string, error) {
 	if end >= 0 && end < len(head) {
 		return head[:end] + added + head[end:], nil
 	}
-	if parent == "" && end < 0 { // the top of the file, before any table
+	if len(parent) == 0 && end < 0 { // the top of the file, before any table
 		if head != "" {
 			added += line
 		}
@@ -223,7 +219,7 @@ func place(text []byte, key, value string) (string, error) {
 		if head != "" {
 			head += line
 		}
-		head += "[" + parent + "]" + line
+		head += "[" + strings.Join(parent, ".") + "]" + line
 	}
 	return head + added, nil
 }

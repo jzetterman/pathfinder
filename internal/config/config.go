@@ -50,9 +50,18 @@ type Hooks struct {
 
 // Config is the whole settings file.
 type Config struct {
-	Harnesses []string `toml:"harnesses"` // names from Harnesses
-	Guard     Guard    `toml:"guard"`
-	Hooks     Hooks    `toml:"hooks"`
+	Harnesses Names `toml:"harnesses"` // names from Harnesses
+	Guard     Guard `toml:"guard"`
+	Hooks     Hooks `toml:"hooks"`
+}
+
+// Names is a list that can also be one name without the brackets. A plain list would make
+// that an error, and the whole file would count as broken, guard rules too.
+type Names []string
+
+func (n *Names) UnmarshalText(text []byte) error {
+	*n = Names{string(text)}
+	return nil
 }
 
 // Auto stands for each harness that pf finds on this machine.
@@ -64,7 +73,7 @@ var Harnesses = []string{Auto, "claude", "codex"}
 // Default is what a machine with no settings file gets.
 func Default() Config {
 	return Config{
-		Harnesses: []string{Auto},
+		Harnesses: Names{Auto},
 		Guard:     Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
 		Hooks:     Hooks{Check: true},
 	}

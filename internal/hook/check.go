@@ -119,7 +119,7 @@ func (h *Hook) turnStart(e Event) Result {
 		return Result{}
 	}
 	root, files := repoRoot(e.Cwd), ""
-	if root != "" {
+	if root != "" && executable(filepath.Join(root, "bin/check")) { // else nothing would use it
 		files, _ = fingerprint(root) // when git fails, this turn has no check
 	}
 	if files == "" && s.Baseline == "" {

@@ -9,20 +9,30 @@ import (
 )
 
 // Read gives a file's text and the real file behind any links. A missing file has no text,
-// and exists is false.
+// exists is false, and target is where it would go.
 func Read(path string) (text, target string, exists bool, err error) {
 	target, err = filepath.EvalSymlinks(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return "", "", false, fmt.Errorf("%s links to a file that is not there", path)
 		}
-		return "", path, false, nil
+		return "", missing(path), false, nil
 	}
 	if err != nil {
 		return "", "", false, err
 	}
 	data, err := os.ReadFile(target)
 	return string(data), target, err == nil, err
+}
+
+// missing is the real path of a file that is not there: the folders above it can be links.
+func missing(path string) string {
+	dir := filepath.Dir(path)
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil && dir != path {
+		real = missing(dir)
+	}
+	return filepath.Join(real, filepath.Base(path))
 }
 
 // Write replaces a file in one step, so no program reads half of it. A link stays a link:

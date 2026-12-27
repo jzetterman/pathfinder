@@ -97,7 +97,7 @@ func TestPlanLeavesYourChange(t *testing.T) {
 	g := file["hooks"]["Stop"][0]
 	g["hooks"] = append([]any{map[string]any{"type": "command", "command": "other"}}, g["hooks"].([]any)...)
 	text, _ := json.Marshal(file)
-	if f := Plan(home(t, map[string]string{".claude/settings.json": string(text)}), config.Default())[0]; f.Changes() {
+	if f := Plan(home(t, map[string]string{".claude/settings.json": string(text)}), config.Default())[0]; f.Changes() || f.Parts[4].State != Present {
 		t.Errorf("a shared group: %+v", f.Parts)
 	}
 }
@@ -136,6 +136,12 @@ func TestPlanSkips(t *testing.T) {
 	os.Remove(dir + "/dotfiles/hooks.json")
 	if f := Plan(dir, config.Default())[1]; f.Err == nil {
 		t.Error("a broken link has a plan")
+	}
+	os.RemoveAll(dir + "/.codex")
+	os.Symlink("dotfiles", dir+"/.codex") // a new file behind a linked folder
+	files = Plan(dir, config.Default())
+	if want := "~/.codex/hooks.json (new file) (the real file is ~/dotfiles/hooks.json)"; !strings.Contains(Text(dir, files), want) {
+		t.Errorf("no %q in\n%s", want, Text(dir, files))
 	}
 }
 

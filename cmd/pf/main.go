@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -72,6 +73,11 @@ func run(args []string) (string, error) {
 		text, err := cfg.Get(args[2])
 		return text, errors.Join(err, broken)
 	case is(4, "config", "set"):
+		unlock, err := edit.Lock(home, 5*time.Second)
+		if err != nil {
+			return "", err
+		}
+		defer unlock()
 		path := config.Path(home)
 		text, _, _, err := edit.Read(path)
 		if err != nil {

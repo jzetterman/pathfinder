@@ -1,8 +1,12 @@
 package config
 
 import (
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 const sample = `# my settings
@@ -38,6 +42,9 @@ func TestSet(t *testing.T) {
 		{"above the first table", "# note\n[hooks]\n", "harnesses", "codex", "# note", "harnesses = [\"codex\"]\n\n# note"},
 		{"an empty table", "[guard]\n[hooks]\n", "guard.root", "block", "[guard]\n", "[guard]\nroot = \"block\"\n"},
 		{"a dotted key", "guard.root = \"allow\"\n", "guard.root", "block", `"allow"`, `"block"`},
+		{"beside a dotted key", "guard.root = \"allow\"\n\n[hooks]\n", "guard.signing", "true", "\"allow\"\n", "\"allow\"\nguard.signing = true\n"},
+		{"a quoted key that looks the same", "\"guard.root\" = \"mine\"\n", "guard.root", "block", "\"mine\"\n", "\"mine\"\n\n[guard]\nroot = \"block\"\n"},
+		{"one name without brackets", "harnesses = \"codex\"\n", "harnesses", "auto", `"codex"`, `["auto"]`},
 		{"only a deny rule", "[[guard.deny]]\nprogram = \"x\"\n", "guard.root", "block", "\"x\"\n", "\"x\"\n\n[guard]\nroot = \"block\"\n"},
 		{"Windows line ends", "[guard]\r\nroot = \"allow\"\r\n", "guard.signing", "true", "\"allow\"\r\n", "\"allow\"\r\nsigning = true\r\n"},
 		{"a setting pf does not know", "new = 1\n", "hooks.check", "off", "new = 1\n", "new = 1\n\n[hooks]\ncheck = false\n"},
@@ -85,4 +92,50 @@ func TestString(t *testing.T) {
 			t.Errorf("%s: %q, %v", key, got, err)
 		}
 	}
+}
+
+// TestOneHarness: a name without brackets must not make the guard forget its rules.
+func TestOneHarness(t *testing.T) {
+	c, wrong, err := parse([]byte("harnesses = \"codex\"\n[guard]\nroot = \"block\"\n"))
+	if err != nil || len(wrong) > 0 || c.Guard.Root != RootBlock || len(c.Harnesses) != 1 || c.Harnesses[0] != "codex" {
+		t.Errorf("%+v %v %v", c, wrong, err)
+	}
+}
+
+// FuzzSet: a change leaves every other key in the file alone, known to pf or not.
+func FuzzSet(f *testing.F) {
+	f.Add(sample, 0)
+	f.Add("guard.root = \"allow\"\n[a.b]\nc = [{d = 1}, 2]\n[hooks]\n", 1)
+	f.Add("\"guard.root\" = 1\n[[x]]\n[x.guard]\nroot = 2\n", 2)
+	f.Fuzz(func(t *testing.T, text string, which int) {
+		change := [][2]string{{"guard.root", "block"}, {"harnesses", "codex"}, {"hooks.sync-main", "on"}, {"guard.paths", "~/a"}}[uint(which)%4]
+		out, err := Set(text, change[0], change[1])
+		if err != nil || toml.Unmarshal([]byte(text), new(map[string]any)) != nil {
+			return
+		}
+		others := func(text string) map[string]any {
+			var all map[string]any
+			if err := toml.Unmarshal([]byte(text), &all); err != nil {
+				t.Fatalf("%v in %q", err, text)
+			}
+			table, name, nested := strings.Cut(change[0], ".")
+			if !nested {
+				delete(all, table)
+			} else if inner, ok := all[table].(map[string]any); ok {
+				inner = maps.Clone(inner)
+				delete(inner, name)
+				if all[table] = inner; len(inner) == 0 {
+					delete(all, table)
+				}
+			}
+			return all
+		}
+		if a, b := others(text), others(out); !reflect.DeepEqual(a, b) && len(a)+len(b) > 0 {
+			t.Errorf("%q became %q", text, out)
+		}
+		// Without quotes, each # starts a comment.
+		if !strings.ContainsAny(text, "\"'") && strings.Count(out, "#") < strings.Count(text, "#") {
+			t.Errorf("a comment is gone: %q became %q", text, out)
+		}
+	})
 }

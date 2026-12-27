@@ -148,7 +148,7 @@ func (h harness) plan(home string) File {
 	f := File{Title: h.title, Path: filepath.Join(h.root(home), h.file)}
 	var exists bool
 	f.Before, f.Target, exists, f.Err = edit.Read(f.Path)
-	f.New = !exists
+	f.New = !exists && f.Err == nil
 	if f.Err != nil {
 		return f
 	}
@@ -218,11 +218,10 @@ func Text(home string, files []File) string {
 	var b strings.Builder
 	for _, f := range files {
 		fmt.Fprintf(&b, "%s: %s", f.Title, short(f.Path))
-		switch {
-		case f.Err != nil:
-		case f.New:
+		if f.New {
 			b.WriteString(" (new file)")
-		case f.Target != f.Path:
+		}
+		if f.Err == nil && f.Target != f.Path {
 			fmt.Fprintf(&b, " (the real file is %s)", short(f.Target))
 		}
 		b.WriteString("\n")
