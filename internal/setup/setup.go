@@ -2,7 +2,7 @@
 package setup
 
 import (
-	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -70,23 +69,22 @@ type command struct {
 const Program = "~/.local/bin/pf"
 
 // Ready reports why the hooks cannot use the program at Program, or nil. Other tools have a
-// pf too, and so does version 1. Many programs exit 2 on a command they do not know, and a
-// harness reads that as "block", so such a pf would block every call.
+// pf too. Many programs exit 2 on a command they do not know, and a harness reads that as
+// "block", so such a pf would block every call. Go keeps the module's name in each program
+// it builds, so Ready can tell without running it.
 func Ready(home string) error {
 	path := filepath.Join(home, strings.TrimPrefix(Program, "~/"))
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the hooks call %s, which is not there yet", Program)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "hook", "guard")
-	cmd.Stdin, cmd.WaitDelay = strings.NewReader("{}"), time.Second
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s is another program or an older pf (%w). The hooks call it, and it could block every "+
-			"command of your agents. Replace it first", Program, err)
+	if info, err := buildinfo.ReadFile(path); err != nil || info.Main.Path != module {
+		return fmt.Errorf("%s is another program. The hooks call it, and it could block every command of your agents. "+
+			"Move it away first", Program)
 	}
 	return nil
 }
+
+const module = "github.com/jzetterman/pathfinder"
 
 // hooks are the parts that pf adds. Each is always there, and the settings switch what it
 // does. So a changed setting works at once, in open sessions too.
@@ -136,11 +134,10 @@ type File struct {
 // Changes reports whether the plan writes the file.
 func (f File) Changes() bool { return f.Err == nil && f.After != f.Before }
 
-// Plan works out each file for the harnesses in the settings, or for those on this machine
-// when the settings name none.
+// Plan works out each file for the harnesses in the settings.
 func Plan(home string, cfg config.Config) (files []File) {
 	for _, h := range harnesses {
-		if cfg.Harnesses == nil && h.found(home) || slices.Contains(cfg.Harnesses, h.name) {
+		if slices.Contains(cfg.Harnesses, h.name) || slices.Contains(cfg.Harnesses, config.Auto) && h.found(home) {
 			files = append(files, h.plan(home))
 		}
 	}

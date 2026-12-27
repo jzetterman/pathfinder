@@ -65,14 +65,12 @@ func run(args []string) (string, error) {
 	case is(1, "apply"):
 		return "", errors.New("this version cannot write to a harness yet. `pf apply --dry-run` shows what it would add")
 	case is(2, "config", "get"), is(3, "config", "get"):
-		cfg, err := config.Load(home)
-		if err != nil {
-			return "", err
-		}
+		cfg, broken := config.Load(home) // still the settings that the hooks use
 		if len(args) == 2 {
-			return cfg.String(), nil
+			return cfg.String(), broken
 		}
-		return cfg.Get(args[2])
+		text, err := cfg.Get(args[2])
+		return text, errors.Join(err, broken)
 	case is(4, "config", "set"):
 		path := config.Path(home)
 		text, _, _, err := edit.Read(path)
@@ -95,7 +93,7 @@ func preview(home string) (string, error) {
 	}
 	files := setup.Plan(home, cfg)
 	if len(files) == 0 {
-		return "No harness to set up. pf knows Claude Code and Codex.\n", nil
+		return "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.\n", nil
 	}
 	text := setup.Text(home, files) + "This was a preview. Nothing changed.\n"
 	for _, f := range files {

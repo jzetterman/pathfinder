@@ -39,7 +39,8 @@ get past it can. If a hook itself fails, the call goes through.
 
 ## Settings
 
-They are in `~/.config/pathfinder/config.toml`. Edit the file, or let `pf` do it. Your comments stay:
+They are in `~/.config/pathfinder/config.toml`. Edit the file, or let `pf` do it. Your comments stay, and
+`pf` refuses a change that would lose one:
 
 ```sh
 pf config get                      # every setting
@@ -51,7 +52,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 `guard.deny` is the one setting that only the file can change. These are the defaults:
 
 ```toml
-# harnesses = ["claude", "codex"]  # leave it out to use each one on this machine
+harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex"
 
 [guard]
 force-push = true      # block pushes that replace commits on the server

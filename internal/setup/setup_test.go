@@ -3,11 +3,13 @@ package setup
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/hook"
 )
 
 // home is a new home folder with these files, and no harness on PATH.
@@ -108,7 +110,7 @@ func TestPlanChoosesHarnesses(t *testing.T) {
 		}
 		return out
 	}
-	for want, names := range map[string][]string{"Claude Code ": nil, "": {}, "Codex ": {"codex"}} {
+	for want, names := range map[string][]string{"Claude Code ": {"auto"}, "": {}, "Codex ": {"codex"}, "Claude Code Codex ": {"auto", "codex"}} {
 		if got := titles(config.Config{Harnesses: names}); got != want {
 			t.Errorf("%v: got %q", names, got)
 		}
@@ -138,16 +140,43 @@ func TestPlanSkips(t *testing.T) {
 }
 
 func TestReady(t *testing.T) {
-	for script, want := range map[string]string{
-		"": "not there yet", "exit 2": "could block every command", "exit 1": "another program", "cat >/dev/null": "",
+	pf := t.TempDir() + "/pf"
+	if out, err := exec.Command("go", "build", "-ldflags=-s -w", "-trimpath", "-o", pf, "../../cmd/pf").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	built, _ := os.ReadFile(pf)
+	for name, c := range map[string]struct{ program, want string }{
+		"none":  {"", "not there yet"},
+		"other": {"#!/bin/sh\ntouch \"$0.ran\"\n", "another program"},
+		"ours":  {string(built), ""},
 	} {
-		files := map[string]string{".local/bin/pf": "#!/bin/sh\nPATH=/usr/bin:/bin\n" + script + "\n"}
-		if script == "" {
+		files := map[string]string{".local/bin/pf": c.program}
+		if c.program == "" {
 			files = nil
 		}
-		err := Ready(home(t, files))
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("%q: %v", script, err)
+		dir := home(t, files)
+		err := Ready(dir)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(dir + "/.local/bin/pf.ran"); err == nil {
+			t.Error("Ready ran the program")
+		}
+	}
+}
+
+// TestNewFiles compares a first setup with testdata. A mistake there is silent: a harness
+// ignores an event it does not know, and pf allows a call for a hook it does not know.
+func TestNewFiles(t *testing.T) {
+	for _, f := range Plan(home(t, nil), config.Config{Harnesses: []string{"claude", "codex"}}) {
+		want, err := os.ReadFile("testdata/" + filepath.Base(f.Path))
+		if err != nil || f.After != string(want) {
+			t.Errorf("%s: %v\n%s", f.Path, err, f.After)
+		}
+	}
+	for _, h := range hooks {
+		if !hook.Known(h.name) {
+			t.Errorf("pf has no hook %s", h.name)
 		}
 	}
 }

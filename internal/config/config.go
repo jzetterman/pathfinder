@@ -50,19 +50,23 @@ type Hooks struct {
 
 // Config is the whole settings file.
 type Config struct {
-	Harnesses []string `toml:"harnesses"` // nil means every harness on this machine
+	Harnesses []string `toml:"harnesses"` // names from Harnesses
 	Guard     Guard    `toml:"guard"`
 	Hooks     Hooks    `toml:"hooks"`
 }
 
+// Auto stands for each harness that pf finds on this machine.
+const Auto = "auto"
+
 // Harnesses are the names that the setting harnesses can hold.
-var Harnesses = []string{"claude", "codex"}
+var Harnesses = []string{Auto, "claude", "codex"}
 
 // Default is what a machine with no settings file gets.
 func Default() Config {
 	return Config{
-		Guard: Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
-		Hooks: Hooks{Check: true},
+		Harnesses: []string{Auto},
+		Guard:     Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
+		Hooks:     Hooks{Check: true},
 	}
 }
 
@@ -119,7 +123,7 @@ func parse(data []byte) (c Config, wrong []string, err error) {
 		if slices.Contains(Harnesses, name) {
 			return false
 		}
-		wrong = append(wrong, fmt.Sprintf("harnesses has %q; use %s", name, strings.Join(Harnesses, " or ")))
+		wrong = append(wrong, fmt.Sprintf("harnesses has %q; use %s", name, strings.Join(Harnesses, ", ")))
 		return true
 	})
 	return c, wrong, nil

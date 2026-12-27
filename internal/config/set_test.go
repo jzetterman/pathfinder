@@ -27,7 +27,8 @@ func TestSet(t *testing.T) {
 	for _, c := range []struct{ name, text, key, value, old, new string }{
 		{"over a value, with its comment", sample, "guard.root", "pkexec", `root = 'allow'   # for now`, `root = "pkexec"   # for now`},
 		{"top level", sample, "harnesses", "claude, codex", `harnesses = ["claude"] #`, `harnesses = ["claude", "codex"] #`},
-		{"a list on more lines", sample, "guard.paths", "~/b,/c", "paths = [\n  \"~/a\", # first\n]", `paths = ["~/b", "/c"]`},
+		{"a list on more lines", "[guard]\npaths = [\n  \"~/a\",\n] # mine\n", "guard.paths", "~/b#1,/c", "[\n  \"~/a\",\n]", `["~/b#1", "/c"]`},
+		{"a # that is no comment", "[guard]\npaths = [\"~/b#1\"]\n", "guard.paths", "/c", `"~/b#1"`, `"/c"`},
 		{"at the end of its table", sample, "guard.signing", "on", "# first\n]\n", "# first\n]\nsigning = true\n"},
 		{"a file with no last line end", sample, "hooks.sync-main", "true", "check = true", "check = true\nsync-main = true\n"},
 		{"an empty file", "", "harnesses", "codex", "", "harnesses = [\"codex\"]\n"},
@@ -52,10 +53,13 @@ func TestSet(t *testing.T) {
 		{"no such setting", "", "guard.rot", "x", "guard.root"},
 		{"not a value of root", "", "guard.root", "maybe", "allow, pkexec or block"},
 		{"not true or false", "", "hooks.check", "yes please", "true or false"},
-		{"not a harness", "", "harnesses", "claude,vim", "claude or codex"},
+		{"not a harness", "", "harnesses", "claude,vim", "auto, claude, codex"},
 		{"not a full path", "", "guard.paths", "secrets", "start it with /"},
 		{"a list of rules", "", "guard.deny", "x", "in the file"},
 		{"a broken file", "[guard\n", "guard.root", "block", "fix the file first"},
+		{"comments in a list", sample, "guard.paths", "~/b", "comments inside"},
+		{"another mistake in the file", "harnesses = [\"vim\"]\n", "guard.root", "maybe", "\"maybe\""},
+		{"a new mistake for an old one", "[guard]\npaths = [\"x\"]\n", "guard.paths", "y", "\"y\""},
 		{"an inline table", "guard = { root = \"allow\" }\n", "guard.root", "block", "by hand"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

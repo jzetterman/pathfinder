@@ -50,10 +50,6 @@ func find(c *Config, key string) (reflect.Value, error) {
 func (c Config) String() string {
 	var b strings.Builder
 	for _, f := range fields(&c) {
-		if f.key == "harnesses" && f.value.IsNil() {
-			b.WriteString("# harnesses is not set, so pf uses each one it finds\n")
-			continue
-		}
 		b.WriteString(f.key + " = " + literal(f.value) + "\n")
 	}
 	return b.String()
@@ -140,8 +136,10 @@ func Set(text, key, value string) (string, error) {
 		return "", err
 	}
 	after, wrong, err := parse([]byte(out))
-	if len(wrong) > len(had) {
-		return "", errors.New(wrong[len(wrong)-1])
+	for _, w := range wrong {
+		if !slices.Contains(had, w) {
+			return "", errors.New(w)
+		}
 	}
 	// An unusual file, such as one with guard = { ... }, can end up wrong. Never write that.
 	if err != nil || after.String() != before.String() {
@@ -161,11 +159,14 @@ func place(text []byte, key, value string) (string, error) {
 	if i := strings.LastIndex(key, "."); i >= 0 {
 		parent, name = key[:i], key[i+1:]
 	}
-	p := unstable.Parser{}
+	p := unstable.Parser{KeepComments: true}
 	p.Reset(text)
 	table, end := "", -1 // where the last line of parent's table ends
 	for p.NextExpression() {
 		e := p.Expression()
+		if e.Kind == unstable.Comment {
+			continue
+		}
 		var parts []string
 		last := 0
 		for it := e.Key(); it.Next(); {
@@ -185,6 +186,11 @@ func place(text []byte, key, value string) (string, error) {
 			}
 			stop := int(e.Raw.Offset + e.Raw.Length)
 			if here == key {
+				for it := e.Value().Children(); it.Next(); {
+					if it.Node().Kind == unstable.Comment {
+						return "", fmt.Errorf("%s has comments inside its list, which pf would lose. Change it in the file", key)
+					}
+				}
 				return string(text[:last]) + " = " + value + string(text[stop:]), nil
 			}
 			last = stop
