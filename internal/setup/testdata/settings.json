@@ -1,0 +1,64 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/pf hook guard --agent claude",
+            "timeout": 10,
+            "statusMessage": "pathfinder: check the call"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/pf hook post-edit --agent claude",
+            "timeout": 90,
+            "statusMessage": "pathfinder: check the edited files"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/pf hook post-merge --agent claude",
+            "timeout": 300,
+            "statusMessage": "pathfinder: sync main after a merge"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/pf hook turn-start --agent claude",
+            "timeout": 30,
+            "statusMessage": "pathfinder: record the files"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/pf hook stop --agent claude",
+            "timeout": 600,
+            "statusMessage": "pathfinder: run bin/check"
+          }
+        ]
+      }
+    ]
+  }
+}

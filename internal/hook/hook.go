@@ -46,6 +46,9 @@ var names = map[string]func(*Hook, Event) Result{
 	"turn-start": (*Hook).turnStart,
 }
 
+// Known reports whether pf has a hook with this name.
+func Known(name string) bool { return names[name] != nil }
+
 // Run runs the hook called name on the event in stdin. An unknown name allows the call:
 // a newer or older pf may have written it into the harness's settings.
 //

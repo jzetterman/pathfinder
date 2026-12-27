@@ -3,7 +3,20 @@
 One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
 other harnesses, in one program called `pf`.
 
-**Not ready to install.** So far this repo has the hooks. The installer comes next.
+**Not ready to install.** So far `pf` runs the hooks, changes its own settings, and shows what it
+would add to Claude Code and Codex. It cannot add it yet.
+
+## See what it would do
+
+`pf apply --dry-run` lists each file and each hook that `pf` would add. It writes nothing.
+
+- Your own hooks and settings stay as they are, and yours come first.
+- If you changed a hook of `pf`'s, it stays the way you made it.
+- A link stays a link. The plan names the real file behind it.
+- A file that is not valid JSON is skipped, and the plan says why.
+- The hooks call `~/.local/bin/pf`. The plan warns you if that is a different program, because
+  that could block every command of your agents.
+- `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses.
 
 ## Hooks
 
@@ -13,7 +26,7 @@ A harness calls `pf hook NAME` and sends the event as JSON on standard input.
 |---|---|---|
 | `guard` | Before a tool call | Blocks a call that breaks a rule below |
 | `post-edit` | After an edit | Runs the repo's `bin/check-file` on the changed files |
-| `turn-start` | When you send a prompt | Records the state of the files |
+| `turn-start` | When you send a prompt | Records the state of the files, in a repo with `bin/check` |
 | `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed in the checkout where the turn started. A failure sends the agent back, twice at most |
 | `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
 
@@ -26,9 +39,21 @@ get past it can. If a hook itself fails, the call goes through.
 
 ## Settings
 
-`~/.config/pathfinder/config.toml`. These are the defaults:
+They are in `~/.config/pathfinder/config.toml`. Edit the file, or let `pf` do it. Your comments stay, and
+`pf` refuses a change that would lose one:
+
+```sh
+pf config get                      # every setting
+pf config get guard.root           # one, for a script
+pf config set guard.root pkexec
+pf config set guard.paths '~/work/secrets,/etc/app'
+```
+
+`guard.deny` is the one setting that only the file can change. These are the defaults:
 
 ```toml
+harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex"
+
 [guard]
 force-push = true      # block pushes that replace commits on the server
 private-keys = true    # block programs that show or copy a private key in ~/.ssh

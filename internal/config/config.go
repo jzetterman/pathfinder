@@ -1,4 +1,4 @@
-// Package config reads the settings in ~/.config/pathfinder/config.toml.
+// Package config reads and changes the settings in ~/.config/pathfinder/config.toml.
 package config
 
 import (
@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -30,15 +31,15 @@ type Deny struct {
 
 // Guard switches the rules that can block a tool call.
 type Guard struct {
-	ForcePush    bool     `toml:"force-push"`
-	PrivateKeys  bool     `toml:"private-keys"`
-	Paths        []string `toml:"paths"` // more files and folders that agents may not open
-	Root         Root     `toml:"root"`
-	Signing      bool     `toml:"signing"`
-	Checkouts    bool     `toml:"checkouts"`
-	BannedModels []string `toml:"banned-models"`
-	CommitText   bool     `toml:"commit-text"`
-	Deny         []Deny   `toml:"deny"`
+	ForcePush    bool   `toml:"force-push"`
+	PrivateKeys  bool   `toml:"private-keys"`
+	Paths        Names  `toml:"paths"` // more files and folders that agents may not open
+	Root         Root   `toml:"root"`
+	Signing      bool   `toml:"signing"`
+	Checkouts    bool   `toml:"checkouts"`
+	BannedModels Names  `toml:"banned-models"`
+	CommitText   bool   `toml:"commit-text"`
+	Deny         []Deny `toml:"deny"`
 }
 
 // Hooks switches the hooks that do work instead of blocking a call.
@@ -49,15 +50,32 @@ type Hooks struct {
 
 // Config is the whole settings file.
 type Config struct {
-	Guard Guard `toml:"guard"`
-	Hooks Hooks `toml:"hooks"`
+	Harnesses Names `toml:"harnesses"` // names from Harnesses
+	Guard     Guard `toml:"guard"`
+	Hooks     Hooks `toml:"hooks"`
 }
+
+// Names is a list that can also be one name without the brackets. A plain list would make
+// that an error, and the whole file would count as broken, guard rules too.
+type Names []string
+
+func (n *Names) UnmarshalText(text []byte) error {
+	*n = Names{string(text)}
+	return nil
+}
+
+// Auto stands for each harness that pf finds on this machine.
+const Auto = "auto"
+
+// Harnesses are the names that the setting harnesses can hold.
+var Harnesses = []string{Auto, "claude", "codex"}
 
 // Default is what a machine with no settings file gets.
 func Default() Config {
 	return Config{
-		Guard: Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
-		Hooks: Hooks{Check: true},
+		Harnesses: Names{Auto},
+		Guard:     Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
+		Hooks:     Hooks{Check: true},
 	}
 }
 
@@ -73,15 +91,27 @@ func Load(home string) (Config, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Default(), nil
 	}
-	c := Default()
-	var unknown *toml.StrictMissingError
-	if err == nil {
-		err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
-	}
-	if err != nil && !errors.As(err, &unknown) {
+	if err != nil {
 		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
 	}
-	var wrong []string
+	c, wrong, err := parse(data)
+	if err != nil {
+		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
+	}
+	if len(wrong) > 0 {
+		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
+	}
+	return c, nil
+}
+
+// parse reads the text of a settings file. wrong names each setting that has no effect.
+func parse(data []byte) (c Config, wrong []string, err error) {
+	c = Default()
+	var unknown *toml.StrictMissingError
+	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
+	if err != nil && !errors.As(err, &unknown) {
+		return Default(), nil, err
+	}
 	if unknown != nil {
 		for _, e := range unknown.Errors {
 			wrong = append(wrong, "there is no setting "+strings.Join(e.Key(), "."))
@@ -98,8 +128,12 @@ func Load(home string) (Config, error) {
 			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
 		}
 	}
-	if len(wrong) > 0 {
-		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
-	}
-	return c, nil
+	c.Harnesses = slices.DeleteFunc(c.Harnesses, func(name string) bool {
+		if slices.Contains(Harnesses, name) {
+			return false
+		}
+		wrong = append(wrong, fmt.Sprintf("harnesses has %q; use %s", name, strings.Join(Harnesses, ", ")))
+		return true
+	})
+	return c, wrong, nil
 }

@@ -8,7 +8,9 @@ paths and accounts of real people and companies out of it.
 | `cmd/pf` | The command |
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
-| `internal/config` | The settings file and its defaults |
+| `internal/config` | The settings file, its defaults, and `pf config` |
+| `internal/setup` | What `pf` adds to each harness, and the plan for it |
+| `internal/edit` | Changes one part of a user's file |
 
 Rules:
 
@@ -16,6 +18,10 @@ Rules:
   unknown name allows the call.
 - **A crash must not block work.** Exit 2 means "deny" to a harness, and Go exits 2 on a
   panic. Go through `hook.Run`, and never add a goroutine to a hook without its own recover.
+- **A user's file is theirs.** Add to it, and leave every other byte alone. Never read a file into
+  a map and write that back.
+- **`~/.local/bin/pf` can be another program.** Check it with `setup.Ready` before anything makes a
+  harness call it.
 - A guard rule returns the reason to block, or "". The reason tells the agent what to do instead.
 - Hooks start no program that a repo configures, other than `bin/check` and `bin/check-file`.
 - `shared_test.go` and `testdata/shared.json` also hold for version 1. Its script can run

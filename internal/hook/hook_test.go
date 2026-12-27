@@ -382,6 +382,16 @@ func TestStopFollowsTheTurn(t *testing.T) {
 	}
 }
 
+// TestNoCheckNoScan: in a repo without bin/check, turn-start leaves nothing behind.
+func TestNoCheckNoScan(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "")
+	m.hook("turn-start", obj{})
+	if left, _ := os.ReadDir(m.home + "/.local/state/pathfinder/hooks"); len(left) != 0 {
+		t.Errorf("got %v", left)
+	}
+}
+
 // TestInterruptStopsTheCheck: bin/check has its own process group, so pf passes the
 // signal on.
 func TestInterruptStopsTheCheck(t *testing.T) {
