@@ -23,8 +23,8 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the
   file is the same as before, byte for byte. A file that `pf` made goes, unless you moved it since.
 - `pf uninstall` also removes what `pf` keeps in `~/.local/state/pathfinder`, so there is no rollback
-  of it. Your settings and the program stay. A hook of `pf`'s that you changed stays too, and still
-  calls the program.
+  of it. It keeps its notes on a file that it had to skip. Your settings and the program stay. A hook
+  of `pf`'s that you changed stays too, and still calls the program.
 - If you take a harness out of the settings, the next `pf apply` takes its hooks out.
 - If a run is cut off, the next command says so. The same command finishes it. `pf rollback` can also
   undo an apply or an uninstall that was cut off.

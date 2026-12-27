@@ -246,7 +246,7 @@ func (c cli) change(command string, args []string) error {
 	}
 	if command == setup.Uninstall && !job.Skipped {
 		if left := now.Left(); len(left) > 0 {
-			fmt.Fprintf(c.out, "Some hooks still call pf, and they are not as pf wrote them. Take them out before you delete the program:\n  %s\n",
+			fmt.Fprintf(c.out, "Some hooks still call pf. Take them out before you delete the program:\n  %s\n",
 				strings.Join(left, "\n  "))
 		}
 		fmt.Fprintf(c.out, "Your settings are still in %s, and the program in %s.\n", "~/.config/pathfinder", setup.Program)

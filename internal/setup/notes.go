@@ -148,40 +148,32 @@ func place(name string) int {
 // at gives the note for h's file at path, which leads to target now. When the user has
 // pointed a link at another file, the note of the first one stays, under its real path.
 func (n Notes) at(h harness, path, target string) *Note {
-	old := n[path]
-	if old != nil && old.Target == target {
-		return old
-	}
 	text, _, _, _ := edit.Read(path)
-	var other *Note // of another link to the same file, or from before a link moved
+	var here *Note // the best one for the file itself: of any link to it, or from before a link moved
 	for _, path := range n.of(h) {
 		if note := n[path]; note.Target == target {
-			if other == nil {
-				other = note
-			} else {
-				other = best(text, other, note)
-			}
+			here = best(text, note, here)
 		}
 	}
-	if old == nil {
-		return other
+	old := n[path]
+	if old == nil || old.Target == target {
+		return here
 	}
 	first, real, exists, err := edit.Read(old.Target)
-	if err == nil && (!exists || real == target) {
-		return old.moved(target)
-	}
-	if err != nil || real == old.Target {
+	switch {
+	case err == nil && (!exists || real == target): // the same file, or another one took its place
+	case err != nil || real == old.Target:
 		n[old.Target] = best(first, old, n[old.Target])
-	} else { // the first file has moved too, and a link to it is in its old place
+	default: // the first file has moved too, and a link to it is in its old place
 		n[real] = best(first, old.moved(real), n[real])
 	}
-	if other == nil && old.fits(text) > 0 { // a copy of the first file
-		other = old.moved(target)
+	if here == nil && old.fits(text) > 0 { // the first file in a new place, or a copy of it
+		here = old.moved(target)
 	}
-	if other == nil {
+	if here == nil { // a file that pf has not seen
 		delete(n, path)
 	}
-	return other
+	return here
 }
 
 // moved gives the note for the same file in another place, which the user chose. So the
@@ -211,7 +203,8 @@ func (n Notes) settle(h harness) {
 			continue
 		}
 		if kept, ok := first[target]; ok {
-			n[kept] = best(text, n[kept], n[path])
+			// Another link needs the file, so it stays, even if pf made it.
+			n[kept] = best(text, n[kept], n[path]).moved(target)
 			delete(n, path)
 		} else {
 			first[target] = path
@@ -223,7 +216,7 @@ func (n Notes) settle(h harness) {
 // left counts for more than any number of hooks.
 func (n *Note) fits(text string) (count int) {
 	if equal(&text, n.With) {
-		return len(n.Hooks) + len(hooks) + 1
+		count = 100 // more than there will be hooks
 	}
 	for name, hook := range n.Hooks {
 		if spots := find(text, name); len(spots) == 1 && spots[0].hook.same(hook) {

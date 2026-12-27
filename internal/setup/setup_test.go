@@ -826,6 +826,74 @@ func TestLeftBehindLink(t *testing.T) {
 	}
 }
 
+// The user moves to dotfiles after they installed pf: a link to a file that pf has not seen.
+func TestSwitchToDotfiles(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	dir := home(t, map[string]string{claudeFile: mine, "dots/s.json": loose})
+	apply(t, dir, claude, "")
+	os.Rename(dir+"/"+claudeFile, dir+"/old.json")
+	os.Symlink("../dots/s.json", dir+"/"+claudeFile)
+	if j := apply(t, dir, claude, ""); j.Changes != 5 {
+		t.Errorf("got\n%s", j.Text)
+	}
+	if uninstall(t, dir); text(dir+"/dots/s.json") != loose {
+		t.Errorf("got\n%s", text(dir+"/dots/s.json"))
+	}
+}
+
+// pf made a file, and a second profile links to it.
+func TestLinkToOurFile(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	for _, folder := range []string{"/.a", "/.z"} { // before and after .claude
+		dir := home(t, map[string]string{folder + "/x": ""})
+		apply(t, dir, claude, "")
+		os.Symlink("../"+claudeFile, dir+folder+"/settings.json")
+		t.Setenv("CLAUDE_CONFIG_DIR", dir+folder)
+		apply(t, dir, claude, "")
+		if uninstall(t, dir); text(dir+folder+"/settings.json") != "{}\n" {
+			t.Errorf("%s: got %q", folder, text(dir+folder+"/settings.json"))
+		}
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+	}
+}
+
+// Two profiles share a file and take turns, each time with a newer pf.
+func TestTurnsWithUpgrades(t *testing.T) {
+	defer func() { hooks[4].timeout = 600 }()
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	dir := home(t, map[string]string{claudeFile: mine, ".work/x": ""})
+	os.Symlink("../"+claudeFile, dir+"/.work/settings.json")
+	for i, folder := range []string{"/.claude", "/.work", "/.claude"} {
+		t.Setenv("CLAUDE_CONFIG_DIR", dir+folder)
+		hooks[4].timeout = 400 + 100*i
+		if j := apply(t, dir, claude, ""); i > 0 {
+			j.has(t, "stop        "+string(Update))
+		}
+	}
+	if j := uninstall(t, dir); j.Changes != 5 || text(dir+"/"+claudeFile) != mine {
+		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
+	}
+}
+
+// The user merges two profiles: a link to the first file takes the place of the second one.
+// The second folder sorts first, so its note wins if the two fit the file equally well.
+func TestMergedProfiles(t *testing.T) {
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	first := "{\"hooks\": {}, \"theme\": \"dark\"}\n"
+	dir := home(t, map[string]string{claudeFile: first, ".a/settings.json": `{"hooks":{"Stop":[]}}`})
+	for i, folder := range []string{"/.claude", "/.a", "/.a"} {
+		if i == 2 {
+			os.Remove(dir + "/.a/settings.json")
+			os.Symlink("../"+claudeFile, dir+"/.a/settings.json")
+		}
+		t.Setenv("CLAUDE_CONFIG_DIR", dir+folder)
+		apply(t, dir, claude, "")
+	}
+	if uninstall(t, dir); text(dir+"/"+claudeFile) != first {
+		t.Errorf("got\n%s", text(dir+"/"+claudeFile))
+	}
+}
+
 // A cut-off uninstall that had not reached the file does not take the user's edits for its own.
 func TestEditsBeforeResume(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
