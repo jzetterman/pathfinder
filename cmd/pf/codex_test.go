@@ -9,9 +9,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
 // The test program is also a stand-in for Codex, when it runs under that name.
@@ -98,6 +101,8 @@ func fakeCodex() {
 			fmt.Println(`{"method":"configWarning","params":{}}`)
 			fmt.Printf(`{"id":%v,"method":"a/request","params":{}}`+"\n", m.ID)
 			switch mode {
+			case "bad file":
+				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": []any{}, "warnings": []any{"unknown field theme"}}}}
 			case "hooks off":
 				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": []any{}}}}
 			case "old":
@@ -176,7 +181,7 @@ var approved = []string{"guard trusted", "post-edit trusted", "post-merge truste
 func TestCodexApproval(t *testing.T) {
 	home := codexHome(t)
 	os.RemoveAll(home + "/.codex")
-	tryAll(t, home, []try{{"apply --dry-run", "", "pf approves its own hooks for you", ""}})
+	tryAll(t, home, []try{{"apply --dry-run", "", "as /hooks in Codex does: guard, post-edit, post-merge, turn-start, stop.", ""}})
 	if _, err := os.Stat(home + "/.codex"); err == nil {
 		t.Error("a preview made Codex's folder")
 	}
@@ -192,7 +197,7 @@ func TestCodexApproval(t *testing.T) {
 	tryAll(t, home, []try{{"apply", "", "nothing to do", ""}})
 	// A run that was cut off after it wrote the file, or a user who never said yes.
 	os.Remove(trustFile())
-	tryAll(t, home, []try{{"apply", "", "have not approved them", "needs --yes"}, {"apply --yes", "", "Done.", ""}})
+	tryAll(t, home, []try{{"apply", "", "pf approves these for you", "needs --yes"}, {"apply --yes", "", "Done.", ""}})
 	expect(t, approved...)
 	// A hook that the user turned off in Codex stays off, and so does one that they changed.
 	all := loadTrust()
@@ -324,34 +329,104 @@ func TestCodexNoSurprise(t *testing.T) {
 	expect(t, "guard untrusted")
 }
 
-// A hook that the user changed, approved and turned off stays off when pf puts its own back.
-func TestCodexOverwriteKeepsSwitch(t *testing.T) {
+// A hook that the user changed, approved and turned off stays off when pf puts its own back,
+// also when that one goes to another place. The guard is not a part of that.
+func TestCodexOverwrite(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprint("shared ", shared), func(t *testing.T) {
+			home := codexHome(t)
+			tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+			file := home + "/.codex/hooks.json"
+			data, _ := os.ReadFile(file)
+			changed := strings.Replace(string(data), "600", "601", 1)
+			if shared { // the user put a hook of their own in our group
+				ours := regexp.MustCompile(`\{[^{}]*pf hook stop[^{}]*\}`)
+				changed = ours.ReplaceAllString(changed, `{"type": "command", "command": "mine"}, $0`)
+			}
+			os.WriteFile(file, []byte(changed), 0o600)
+			all, off := loadTrust(), false
+			for _, h := range codexHooks() {
+				key := h["key"].(string)
+				if strings.Contains(h["command"].(string), "hook stop") {
+					all[key] = trust{h["currentHash"].(string), &off}
+				} else if h["command"] == "mine" || strings.Contains(h["command"].(string), "guard") {
+					delete(all, key)
+				}
+			}
+			data, _ = json.Marshal(all)
+			os.WriteFile(trustFile(), data, 0o600)
+			tryAll(t, home, []try{{"apply --yes --overwrite codex/stop", "", "as /hooks in Codex does: stop.", ""}})
+			if got := status(); slices.Contains(got, "mine untrusted") != shared {
+				t.Errorf("Codex has %q", got)
+			}
+			for _, line := range status() {
+				if strings.HasPrefix(line, "stop") && !strings.HasSuffix(line, " off") || strings.HasPrefix(line, "guard") && line != "guard untrusted" {
+					t.Errorf("Codex has %q", line)
+				}
+			}
+			// The user turns pf's on, and then goes back to their own, which they approve again.
+			all = loadTrust()
+			for _, h := range codexHooks() {
+				if strings.Contains(h["command"].(string), "hook stop") {
+					all[h["key"].(string)] = trust{h["currentHash"].(string), nil}
+				}
+			}
+			data, _ = json.Marshal(all)
+			os.WriteFile(trustFile(), data, 0o600)
+			tryAll(t, home, []try{{"rollback --yes", "", "Codex waits for your approval", ""}})
+			for _, line := range status() {
+				if line == "stop trusted" {
+					t.Error("pf approved a hook that the user wrote")
+				}
+			}
+		})
+	}
+}
+
+// The user adds a copy of their hook in the middle of an uninstall. The others keep their state.
+func TestCodexCopyDuringRun(t *testing.T) {
 	home := codexHome(t)
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
-	file := home + "/.codex/hooks.json"
-	data, _ := os.ReadFile(file)
-	os.WriteFile(file, []byte(strings.Replace(string(data), "600", "601", 1)), 0o600)
-	all, off := loadTrust(), false
+	addCodexHooks(t, home, "twice", "once")
+	all := loadTrust()
 	for _, h := range codexHooks() {
-		if h["trustStatus"] == "modified" {
-			all[h["key"].(string)] = trust{h["currentHash"].(string), &off}
-		}
+		all[h["key"].(string)] = trust{h["currentHash"].(string), nil}
 	}
-	data, _ = json.Marshal(all)
+	data, _ := json.Marshal(all)
 	os.WriteFile(trustFile(), data, 0o600)
-	tryAll(t, home, []try{{"apply --yes --overwrite codex/stop", "", "Done.", ""}, {"apply", "", "nothing to do", ""}})
-	expect(t, "guard trusted", "post-edit trusted", "post-merge trusted", "stop modified off", "turn-start trusted")
+	job, err := setup.Remove(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvals := job.Approvals()
+	if err := job.Do(); err != nil {
+		t.Fatal(err)
+	}
+	addCodexHooks(t, home, "twice")
+	approvals.Settle()
+	if got := status(); len(got) != 3 || got[0] != "once trusted" {
+		t.Errorf("Codex has %q", got)
+	}
+}
+
+// Codex does not list hooks while they are off in its settings, so pf cannot keep their state.
+func TestCodexUninstallHooksOff(t *testing.T) {
+	home := codexHome(t)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	addCodexHooks(t, home, "mine")
+	t.Setenv("FAKE_CODEX", "hooks off")
+	tryAll(t, home, []try{{"uninstall --yes", "", "Codex can want a new approval", ""}})
 }
 
 func TestCodexGivesNoAnswer(t *testing.T) {
 	for mode, reason := range map[string]string{"old": "unknown method", "broken": "extra =", "forgets": "did not keep",
-		"hooks off": "does not see them", "elsewhere": "uses the folder"} {
+		"hooks off": "does not see them", "bad file": "unknown field theme", "elsewhere": "uses the folder"} {
 		t.Run(mode, func(t *testing.T) {
 			home := codexHome(t)
 			t.Setenv("FAKE_CODEX", mode)
 			again := reason // each time, until Codex answers
 			if mode == "forgets" {
-				again = "have not approved them"
+				again = "pf approves these for you"
 			}
 			tryAll(t, home, []try{{"apply --yes", "", reason, ""}, {"apply --yes", "", again, ""}})
 			if data, _ := os.ReadFile(home + "/.codex/hooks.json"); !strings.Contains(string(data), "pf hook guard") {
@@ -365,8 +440,7 @@ func TestCodexGivesNoAnswer(t *testing.T) {
 	}
 	home := codexHome(t)
 	os.Remove(home + "/bin/codex")
-	tryAll(t, home, []try{{"apply --yes", "", "open Codex and type /hooks", ""}, {"apply", "", "nothing to do", ""},
-		{"uninstall --yes", "", "Done.", ""}})
+	tryAll(t, home, []try{{"apply --yes", "", "finds no codex command", ""}, {"apply", "", "finds no codex command", ""}})
 	addCodexHooks(t, home, "mine")
-	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}, {"uninstall --yes", "", "Codex can want a new approval", ""}})
+	tryAll(t, home, []try{{"uninstall --yes", "", "Codex can want a new approval", ""}})
 }

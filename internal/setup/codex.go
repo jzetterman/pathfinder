@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -26,9 +27,9 @@ type Approvals struct {
 	home, folder string // the user's, and Codex's
 	target       string // the real file with the hooks
 	before       []codexHook
-	wants        bool // the file has hooks of ours after the job
-	adds         bool
-	err          error // why Codex did not answer
+	wants        bool     // the file has hooks of ours after the job
+	approve      []string // our hooks that the job gives an approval
+	err          error    // why Codex did not answer
 }
 
 type codexHook struct {
@@ -54,21 +55,34 @@ func (j *Job) Approvals() *Approvals {
 			continue
 		}
 		a.target = f.Target
+		var there []string
 		for _, p := range f.Parts {
-			a.adds = a.adds || slices.Contains([]State{Add, Update, PutBack}, p.State)
-			a.wants = a.wants || a.adds || p.State == Present
-		}
-		if a.wants || slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State == TakeOut }) {
-			if _, a.err = os.Stat(a.folder); a.err != nil { // Codex would make it, also for a preview
-				_, a.err = exec.LookPath(codex().program)
-				return a
+			switch p.State {
+			case Add, Update, PutBack:
+				a.approve = append(a.approve, p.Name)
+			case Present:
+				there = append(there, p.Name)
 			}
-			a.err = a.ask(func(s *codexServer) (err error) {
-				a.before, err = a.list(s)
-				return err
-			})
+		}
+		a.wants = len(a.approve)+len(there) > 0
+		if !a.wants && !slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State == TakeOut }) {
+			return nil
+		}
+		if _, err := os.Stat(a.folder); err != nil { // Codex would make it, also for a preview
+			_, a.err = codexProgram()
 			return a
 		}
+		a.err = a.ask(func(s *codexServer) (err error) {
+			a.before, err = a.list(s)
+			return err
+		})
+		for _, name := range there {
+			waits := func(h codexHook) bool { return h.Command == hookCommand(name, "codex") && h.Enabled && !h.approved() }
+			if !j.only && slices.ContainsFunc(a.before, waits) {
+				a.approve = append(a.approve, name)
+			}
+		}
+		return a
 	}
 	return nil
 }
@@ -77,29 +91,31 @@ func codex() harness {
 	return harnesses[slices.IndexFunc(harnesses, func(h harness) bool { return h.name == "codex" })]
 }
 
-// Plan tells what pf does about the approvals, or "" for nothing. pf approves no hook without
-// this text.
+func codexProgram() (string, error) {
+	program, err := exec.LookPath(codex().program)
+	if err != nil {
+		return "", errors.New("it finds no codex command")
+	}
+	return program, nil
+}
+
+// Plan tells what pf does about the approvals, or "" for nothing. pf approves only the hooks
+// that it names here.
 func (a *Approvals) Plan() string {
 	switch {
 	case a == nil || !a.wants:
-	case errors.Is(a.err, exec.ErrNotFound) && a.adds:
-		return "Codex runs a new hook only after you approve it: open Codex and type /hooks.\n\n"
-	case errors.Is(a.err, exec.ErrNotFound): // this machine has no Codex to look at
 	case a.err != nil:
-		return fmt.Sprintf("Codex runs a hook only after you approve it, and pf cannot do that for you: %v. "+
+		return fmt.Sprintf("Codex runs a hook only after you approve it. pf cannot do that for you: %v. "+
 			"Open Codex and type /hooks.\n\n", a.err)
-	case a.adds:
-		return "Codex runs a hook only after you approve it. pf approves its own hooks for you, as /hooks in Codex does.\n\n"
-	case a.Waits():
-		return "Codex does not run every hook of pf's yet, since you have not approved them. pf approves them for you, as /hooks in Codex does.\n\n"
+	case len(a.approve) > 0:
+		return fmt.Sprintf("Codex runs a hook only after you approve it. pf approves these for you, as /hooks in Codex does: %s.\n\n",
+			strings.Join(a.approve, ", "))
 	}
 	return ""
 }
 
-// Waits reports whether Codex skips a hook of ours that is in the file already.
-func (a *Approvals) Waits() bool {
-	return a != nil && a.wants && a.err == nil && len(a.edits(a.before)) > 0
-}
+// Waits reports whether pf has a hook to approve.
+func (a *Approvals) Waits() bool { return a != nil && a.err == nil && len(a.approve) > 0 }
 
 // Settle approves our hooks after the job, and gives a hook that moved the state that it had.
 // It returns what is left for the user to do, or "".
@@ -162,12 +178,15 @@ type codexState struct {
 // writes it gets an approval, and one that moved gets the state that it had. A hook that the
 // user turned off stays off, also when pf replaces it.
 func (a *Approvals) edits(now []codexHook) (edits []codexEdit) {
-	exact := a.exact()
+	exact := map[string]bool{}
+	for _, command := range a.exact() {
+		exact[command] = slices.ContainsFunc(a.approve, func(name string) bool { return command == hookCommand(name, "codex") })
+	}
 	states := map[string]codexState{}
 	for _, h := range now {
 		approve, on, moved := h.approved(), h.Enabled, false
 		if was := a.was(h, now); was != nil && was.Key != h.Key {
-			approve, on, moved = was.approved(), was.Enabled, true
+			approve, on, moved = was.approved() && was.CurrentHash == h.CurrentHash, was.Enabled, true
 		}
 		approve = approve || exact[h.Command] && on
 		if approve == h.approved() && on == h.Enabled {
@@ -193,25 +212,24 @@ func (a *Approvals) edits(now []codexHook) (edits []codexEdit) {
 	return edits
 }
 
-// exact gives the commands of the hooks that are in the file exactly as pf writes them, and that
-// the job wants there.
-func (a *Approvals) exact() map[string]bool {
+// exact gives the commands of the hooks that are in the file exactly as pf writes them.
+func (a *Approvals) exact() (commands []string) {
 	text, _, _, _ := edit.Read(a.target)
-	exact := map[string]bool{}
 	for i, hook := range hooks {
-		if spots := find(text, hook.name); a.wants && len(spots) == 1 && spots[0].hook.same(codex().want(i)) {
-			exact[hookCommand(hook.name, "codex")] = true
+		if spots := find(text, hook.name); len(spots) == 1 && spots[0].hook.same(codex().want(i)) {
+			commands = append(commands, hookCommand(hook.name, "codex"))
 		}
 	}
-	return exact
+	return commands
 }
 
 // was finds a hook in the list from before the job. Copies of one hook have the same hash, and
-// keep their order.
+// keep their order. One that pf replaced has another hash and the same command.
 func (a *Approvals) was(h codexHook, now []codexHook) *codexHook {
+	replaced := !slices.ContainsFunc(a.before, func(b codexHook) bool { return b.CurrentHash == h.CurrentHash })
 	same := func(list []codexHook) (at []int) {
 		for i, other := range list {
-			if other.CurrentHash == h.CurrentHash {
+			if other.CurrentHash == h.CurrentHash || replaced && other.Command == h.Command {
 				at = append(at, i)
 			}
 		}
@@ -247,8 +265,9 @@ func forget(key string) codexEdit {
 func (a *Approvals) list(s *codexServer) (list []codexHook, err error) {
 	var got struct {
 		Data []struct {
-			Hooks  []codexHook
-			Errors []struct{ Message string }
+			Hooks    []codexHook
+			Warnings []string
+			Errors   []struct{ Message string }
 		}
 	}
 	if err := s.call("hooks/list", map[string]any{"cwds": []string{a.home}}, &got); err != nil {
@@ -265,8 +284,11 @@ func (a *Approvals) list(s *codexServer) (list []codexHook, err error) {
 			list = append(list, h)
 		}
 	}
-	for command := range a.exact() {
+	for _, command := range a.exact() {
 		if !slices.ContainsFunc(list, func(h codexHook) bool { return h.Command == command }) {
+			if why := got.Data[0].Warnings; len(why) > 0 { // such as a key in the file that Codex does not know
+				return nil, fmt.Errorf("Codex does not see them: %s", why[0])
+			}
 			return nil, errors.New("Codex does not see them. Hooks can be off in its config.toml")
 		}
 	}
@@ -288,7 +310,7 @@ type codexServer struct {
 
 // ask starts the app server for one conversation.
 func (a *Approvals) ask(talk func(*codexServer) error) error {
-	program, err := exec.LookPath(codex().program)
+	program, err := codexProgram()
 	if err != nil {
 		return err
 	}
@@ -343,8 +365,9 @@ func (s *codexServer) send(message map[string]any) error {
 // call sends a request and waits for its answer. Codex sends other messages in between.
 func (s *codexServer) call(method string, params, result any) error {
 	s.id++
+	silent := errors.New("Codex gave no answer") // the same each time, for the plan
 	if err := s.send(map[string]any{"id": s.id, "method": method, "params": params}); err != nil {
-		return err
+		return silent
 	}
 	for {
 		var got struct {
@@ -354,7 +377,7 @@ func (s *codexServer) call(method string, params, result any) error {
 			Error  *struct{ Message string }
 		}
 		if err := s.out.Decode(&got); err != nil {
-			return fmt.Errorf("Codex gave no answer to %s: %w", method, err)
+			return silent
 		}
 		if got.Method != "" || got.ID != float64(s.id) {
 			continue

@@ -159,6 +159,7 @@ type Job struct {
 	home   string
 	files  []File
 	record record
+	only   bool // it changes one part
 	saved  bool // run.json holds the record already
 	undo   bool // it takes back a run that was cut off
 	noted  bool // the notes changed, even if no file does
@@ -293,7 +294,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	r.Notes = notes
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.noted = show(home, files, true), calls, !notes.same(old)
+	j.Text, j.Calls, j.noted, j.only = show(home, files, true), calls, !notes.same(old), only != ""
 	j.show(files)
 	return j, nil
 }
