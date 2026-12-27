@@ -35,7 +35,7 @@ apply and rollback show their plan and ask first. They also take:
   --yes                  do not ask
 `
 
-const lockLimit = 5 * time.Second
+var lockLimit = 5 * time.Second
 
 func main() {
 	args := os.Args[1:]
@@ -69,7 +69,7 @@ type cli struct {
 func (c cli) run(args []string) error {
 	command := strings.Join(args[:min(1, len(args))], "")
 	if setup.Unfinished(c.home) && command != "apply" && command != "rollback" {
-		fmt.Fprintln(c.log, "pf: the last run was cut off. `pf apply` finishes it, and `pf rollback` undoes it.")
+		fmt.Fprintln(c.log, "pf: the last run was cut off. "+setup.CutOff)
 	}
 	switch {
 	case command == "help" || command == "-h" || command == "--help":
@@ -127,7 +127,7 @@ func (c cli) change(command string, args []string) error {
 	}
 	cut := setup.Unfinished(c.home)
 	if cut && only != "" {
-		return errors.New("the last run was cut off. Finish it with `pf apply`, or undo it with `pf rollback`")
+		return errors.New("the last run was cut off. First choose: " + setup.CutOff)
 	}
 	build := func() (*setup.Job, error) {
 		switch {
@@ -152,9 +152,9 @@ func (c cli) change(command string, args []string) error {
 	}
 	switch {
 	case cut && command == "apply":
-		fmt.Fprint(c.out, "The last run was cut off. This finishes it:\n\n")
+		fmt.Fprint(c.out, "The last run was cut off. This puts its changes in:\n\n")
 	case cut:
-		fmt.Fprint(c.out, "The last run was cut off. This undoes it:\n\n")
+		fmt.Fprint(c.out, "The last run was cut off. This takes its changes back:\n\n")
 	case command == "rollback":
 		fmt.Fprint(c.out, "This undoes the last run:\n\n")
 	}
@@ -165,7 +165,7 @@ func (c cli) change(command string, args []string) error {
 	fmt.Fprint(c.out, job.Text)
 	idle := job.Changes == 0 && !cut && command == "apply"
 	var ready, skipped error
-	if command == "apply" && !idle {
+	if command == "apply" { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
 	}
 	if job.Skipped {
@@ -208,7 +208,12 @@ func (c cli) change(command string, args []string) error {
 	if err := now.Do(); err != nil {
 		return err
 	}
-	if !idle {
+	switch {
+	case job.Skipped && command == "rollback":
+		fmt.Fprintln(c.out, "pf keeps the record of what it skipped. Run `pf rollback` again when you have fixed that.")
+	case job.Skipped && !idle:
+		fmt.Fprintln(c.out, "Done, except for what pf skipped.")
+	case !idle:
 		fmt.Fprintln(c.out, "Done.")
 	}
 	return skipped

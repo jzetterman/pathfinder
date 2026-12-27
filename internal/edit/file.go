@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Read gives a file's text and the real file behind any links. A missing file has no text,
@@ -52,7 +53,7 @@ func Write(path, text string) error {
 	} else if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(target), tempName)
+	temp, err := os.CreateTemp(filepath.Dir(target), tempName+"*")
 	if err != nil {
 		return err
 	}
@@ -67,14 +68,16 @@ func Write(path, text string) error {
 	return syncFolder(target)
 }
 
-const tempName = ".pf-write-*"
+const tempName = ".pf-write-"
 
-// Sweep removes what a Write that was killed left next to path. The caller holds the lock,
-// so no other Write is busy there.
-func Sweep(path string) {
-	old, _ := filepath.Glob(filepath.Join(filepath.Dir(missing(path)), tempName))
-	for _, name := range old {
-		_ = os.Remove(name)
+// Sweep removes what a Write that was killed left next to target, the real file. The caller
+// holds the lock, so no other Write is busy there.
+func Sweep(target string) {
+	files, _ := os.ReadDir(filepath.Dir(target))
+	for _, f := range files {
+		if strings.HasPrefix(f.Name(), tempName) {
+			_ = os.Remove(filepath.Join(filepath.Dir(target), f.Name()))
+		}
 	}
 }
 

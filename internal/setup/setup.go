@@ -128,6 +128,7 @@ type File struct {
 	Path           string
 	Target         string // the real file, when Path is a link or goes through one
 	New            bool
+	Remove         bool // the run made the file, so its rollback deletes it
 	Parts          []Part
 	Err            error  // why pf leaves the file alone
 	Next           string // what is left for the user to do
@@ -140,6 +141,9 @@ type Installed map[string]map[string]*Hook
 func (h harness) plan(home, only string, has map[string]*Hook) (f File, c change) {
 	f = File{Harness: h.name, Title: h.title, Path: filepath.Join(h.root(home), h.file)}
 	before, target, exists, err := edit.Read(f.Path)
+	if err == nil {
+		err = valid(before)
+	}
 	f.Target, f.New, f.Err = target, !exists && err == nil, err
 	if err != nil {
 		return f, c
@@ -216,6 +220,9 @@ func show(home string, files []File, hint bool) string {
 		fmt.Fprintf(&b, "%s: %s", f.Title, short(f.Path))
 		if f.New {
 			b.WriteString(" (new file)")
+		}
+		if f.Remove {
+			b.WriteString(" (pf made this file and deletes it)")
 		}
 		if f.Err == nil && short(f.Target) != short(f.Path) {
 			fmt.Fprintf(&b, " (the real file is %s)", short(f.Target))

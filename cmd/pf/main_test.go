@@ -101,10 +101,20 @@ func TestApply(t *testing.T) {
 	tryAll(t, home, []try{{"rollback --dry-run", "", "take out", ""}, {"rollback --yes", "", "Done.", ""}})
 	unchanged("after the rollback")
 
+	// A file that pf cannot change makes the command fail, and the rollback can go on later.
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	ours := file()
+	os.WriteFile(home+"/.claude/settings.json", []byte("{"), 0o600)
+	tryAll(t, home, []try{{"rollback --yes", "", "keeps the record", "cannot change every file"},
+		{"apply --yes", "", "nothing to do", "cannot change every file"}})
+	os.WriteFile(home+"/.claude/settings.json", []byte(ours), 0o600)
+	tryAll(t, home, []try{{"rollback --yes", "", "Done.", ""}})
+	unchanged("after the second rollback")
+
 	// Any other program in pf's place stops an apply, and not a rollback.
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
-	tryAll(t, home, []try{{"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
+	tryAll(t, home, []try{{"apply --yes", "", "already there", "another program"}, {"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
 		{"apply --dry-run", "", "preview", "another program"}})
 	unchanged("with another program")
 }
@@ -135,6 +145,15 @@ func TestChangeWhileAsking(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	// Another pf starts a run in the meantime, and is cut off.
+	other := reader(func() {
+		os.MkdirAll(home+"/.local/state/pathfinder", 0o700)
+		os.WriteFile(home+"/.local/state/pathfinder/run.json", []byte(`{"version": 1}`), 0o600)
+	})
+	err := cli{home, other, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply", "--overwrite", "claude/guard"})
+	if err == nil || !strings.Contains(err.Error(), "another pf ran") {
+		t.Errorf("another run: %v", err)
+	}
 }
 
 // TestCutOff: the next command says that a run was cut off, and what to do.
@@ -144,26 +163,31 @@ func TestCutOff(t *testing.T) {
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
 	os.Rename(state+"last.json", state+"run.json") // as if the last step never came
 	tryAll(t, home, []try{
-		{"config get hooks.check", "", "`pf apply` finishes it", ""},
+		{"config get hooks.check", "", "`pf apply` puts its changes in", ""},
 		{"apply --overwrite claude/stop", "", "", "cut off"},
-		{"apply", "", "This finishes it", "needs --yes"},
-		{"rollback --dry-run", "", "The last run was cut off. This undoes it", ""},
+		{"apply", "", "This puts its changes in", "needs --yes"},
+		{"rollback --dry-run", "", "The last run was cut off. This takes its changes back", ""},
 		{"apply --yes", "", "Done.", ""},
 		{"apply", "", "nothing to do", ""},
 		{"rollback --yes", "", "This undoes the last run", ""},
+		{"apply --yes", "", "Done.", ""},
 	})
+	os.Rename(state+"last.json", state+"run.json")
+	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
+	tryAll(t, home, []try{{"apply --yes", "", "puts its changes in", "another program"}})
 }
 
 // TestLockHeld: a second pf waits for the first, and does nothing when that takes too long.
 func TestLockHeld(t *testing.T) {
-	home := newHome(t, false)
+	home := newHome(t, true)
 	unlock, err := edit.Lock(home, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := edit.Lock(home, 50*time.Millisecond); err == nil {
-		t.Error("two locks at one time")
-	}
+	defer func(old time.Duration) { lockLimit = old }(lockLimit)
+	lockLimit = 50 * time.Millisecond
+	tryAll(t, home, []try{{"apply --yes", "", "add", "another pf is changing files"},
+		{"config set guard.root block", "", "", "another pf is changing files"}})
 	unlock()
 	if unlock, err = edit.Lock(home, time.Second); err != nil {
 		t.Error(err)

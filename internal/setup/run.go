@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +19,8 @@ import (
 // A run changes the harnesses' files in steps, and any step can be the last one before the
 // power goes. So pf first saves run.json, with all that it needs to finish the run or to
 // undo it. Each step looks at the file first, so doing one twice is harmless. The last step
-// of a finished run renames run.json to last.json, which `pf rollback` uses.
+// of a finished run renames run.json to last.json, which `pf rollback` uses. A rollback that
+// has to skip a file keeps last.json for it, since that can hold the only copy of a hook.
 //
 // Both hold the text of the user's files, which can have keys in it: only the user can read them.
 const (
@@ -69,8 +71,8 @@ func (c change) turned() change {
 // leaves. A part that is neither as it was nor as it will be is the user's by now.
 func (c change) on(text *string) (parts []Part, result *string, err error) {
 	now, goal := deref(text), deref(c.After)
-	if strings.TrimSpace(now) != "" && !json.Valid([]byte(now)) {
-		return nil, nil, errors.New("it is not valid JSON")
+	if err := valid(now); err != nil {
+		return nil, nil, err
 	}
 	for _, p := range c.Parts {
 		spots := find(now, p.Name)
@@ -113,6 +115,14 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 		return parts, nil, nil
 	}
 	return parts, &now, nil
+}
+
+// valid reports a file that pf cannot read. An empty one is fine.
+func valid(text string) error {
+	if strings.TrimSpace(text) != "" && !json.Valid([]byte(text)) {
+		return errors.New("it is not valid JSON")
+	}
+	return nil
 }
 
 func deref(text *string) string {
@@ -178,6 +188,9 @@ func save(path string, value any) error {
 	}
 	return edit.Write(path, b.String())
 }
+
+// CutOff tells what to do after a run that was cut off. It holds for an apply and a rollback.
+const CutOff = "`pf apply` puts its changes in, and `pf rollback` takes them back."
 
 // Unfinished reports whether a run was cut off.
 func Unfinished(home string) bool {
@@ -278,7 +291,9 @@ func again(home, name string, undo bool) (*Job, error) {
 		var text *string
 		text, f.Target, f.Err = read(c)
 		if f.Err == nil {
-			f.Parts, _, f.Err = c.on(text)
+			var result *string
+			f.Parts, result, f.Err = c.on(text)
+			f.Remove = f.Err == nil && text != nil && result == nil
 		}
 		if undo {
 			for i, p := range f.Parts {
@@ -340,25 +355,40 @@ func (j *Job) Do() error {
 	}
 	edit.Sweep(path(runFile))
 	for i, c := range j.record.Files {
+		edit.Sweep(c.Target)
 		if j.skip[c.Path] {
 			continue
 		}
-		edit.Sweep(c.Path)
 		if err := j.file(&j.record.Files[i], do); err != nil {
-			return fmt.Errorf("%w. The run is not finished: `pf apply` finishes it, and `pf rollback` undoes it", err)
+			return fmt.Errorf("%w. The run was cut off: %s", err, CutOff)
 		}
 	}
-	installed := j.record.After
+	// A skipped file keeps its old notes, and a rollback also keeps its record.
+	from, to := j.record.Before, j.record.After
 	if j.undo {
-		installed = j.record.Before
+		from, to = to, from
+	}
+	installed := maps.Clone(to)
+	left := slices.DeleteFunc(slices.Clone(j.record.Files), func(c change) bool { return !j.skip[c.Path] })
+	for _, c := range left {
+		if delete(installed, c.Path); from[c.Path] != nil {
+			installed[c.Path] = from[c.Path]
+		}
 	}
 	if err := do(save(path(installedFile), installed)); err != nil {
 		return err
 	}
-	if j.undo {
+	if j.undo && len(left) == 0 {
 		return do(edit.Remove(path(runFile)))
 	}
-	return do(edit.Move(path(runFile), path(lastFile)))
+	if err := do(edit.Move(path(runFile), path(lastFile))); err != nil || len(left) == 0 {
+		return err
+	}
+	j.record.After = installed
+	if j.undo {
+		j.record.Files = left
+	}
+	return do(save(path(lastFile), j.record))
 }
 
 // file carries out one change. An app can save the file at any time, so it reads the file
@@ -386,7 +416,13 @@ func (j *Job) file(stored *change, do func(error) error) error {
 				return fmt.Errorf("%s changed while pf ran, and %s is not what the plan showed", c.Path, p.Name)
 			}
 		}
+		emptied := func() {
+			if c.NewFolder && result == nil {
+				_ = os.Remove(filepath.Dir(c.Target)) // fails when something else is in it by now
+			}
+		}
 		if equal(text, result) {
+			emptied()
 			return nil
 		}
 		if !equal(text, c.Before) { // save the new texts first, so an undo keeps the app's change
@@ -406,9 +442,7 @@ func (j *Job) file(stored *change, do func(error) error) error {
 		if err := do(edit.Remove(c.Path)); err != nil {
 			return err
 		}
-		if c.NewFolder {
-			_ = os.Remove(filepath.Dir(c.Target)) // fails when something else is in it by now
-		}
+		emptied()
 		return nil
 	}
 }
