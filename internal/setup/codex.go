@@ -37,6 +37,14 @@ type codexHook struct {
 	Enabled                                            bool
 }
 
+// name gives which of our hooks it calls, or "".
+func (h codexHook) name() string {
+	if m := ours.FindStringSubmatch(h.Command); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 func (h codexHook) approved() bool { return h.TrustStatus == "trusted" || h.TrustStatus == "managed" }
 
 // stored reports whether Codex keeps something about the hook's place in its config.toml.
@@ -75,6 +83,9 @@ func (j *Job) Approvals() *Approvals {
 		a.err = a.ask(func(s *codexServer) (err error) {
 			a.before, err = a.list(s)
 			return err
+		})
+		a.approve = slices.DeleteFunc(a.approve, func(name string) bool { // it stays off
+			return slices.ContainsFunc(a.before, func(h codexHook) bool { return h.name() == name && !h.Enabled })
 		})
 		for _, name := range there {
 			waits := func(h codexHook) bool { return h.Command == hookCommand(name, "codex") && h.Enabled && !h.approved() }
@@ -224,12 +235,12 @@ func (a *Approvals) exact() (commands []string) {
 }
 
 // was finds a hook in the list from before the job. Copies of one hook have the same hash, and
-// keep their order. One that pf replaced has another hash and the same command.
+// keep their order. One that pf replaced has another hash, and calls the same hook of ours.
 func (a *Approvals) was(h codexHook, now []codexHook) *codexHook {
-	replaced := !slices.ContainsFunc(a.before, func(b codexHook) bool { return b.CurrentHash == h.CurrentHash })
+	replaced := h.name() != "" && !slices.ContainsFunc(a.before, func(b codexHook) bool { return b.CurrentHash == h.CurrentHash })
 	same := func(list []codexHook) (at []int) {
 		for i, other := range list {
-			if other.CurrentHash == h.CurrentHash || replaced && other.Command == h.Command {
+			if other.CurrentHash == h.CurrentHash || replaced && other.name() == h.name() {
 				at = append(at, i)
 			}
 		}
@@ -284,15 +295,30 @@ func (a *Approvals) list(s *codexServer) (list []codexHook, err error) {
 			list = append(list, h)
 		}
 	}
+	missing := len(list) == 0 && a.filled()
 	for _, command := range a.exact() {
-		if !slices.ContainsFunc(list, func(h codexHook) bool { return h.Command == command }) {
-			if why := got.Data[0].Warnings; len(why) > 0 { // such as a key in the file that Codex does not know
-				return nil, fmt.Errorf("Codex does not see them: %s", why[0])
-			}
-			return nil, errors.New("Codex does not see them. Hooks can be off in its config.toml")
-		}
+		missing = missing || !slices.ContainsFunc(list, func(h codexHook) bool { return h.Command == command })
+	}
+	if why := got.Data[0].Warnings; missing && len(why) > 0 { // such as a key in the file that Codex does not know
+		return nil, fmt.Errorf("Codex does not see them: %s", why[0])
+	}
+	if missing {
+		return nil, errors.New("Codex does not see them. Hooks can be off in its config.toml")
 	}
 	return list, nil
+}
+
+// filled reports whether the file has a hook, of anyone's.
+func (a *Approvals) filled() bool {
+	text, _, _, _ := edit.Read(a.target)
+	var events map[string][]any
+	_ = json.Unmarshal([]byte(edit.GetJSON(text, "hooks")), &events)
+	for _, groups := range events {
+		if len(groups) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func sameFile(a, b string) bool {

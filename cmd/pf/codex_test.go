@@ -101,6 +101,9 @@ func fakeCodex() {
 			fmt.Println(`{"method":"configWarning","params":{}}`)
 			fmt.Printf(`{"id":%v,"method":"a/request","params":{}}`+"\n", m.ID)
 			switch mode {
+			case "one short":
+				some := slices.DeleteFunc(codexHooks(), func(h map[string]any) bool { return strings.Contains(h["command"].(string), "guard") })
+				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": some}}}
 			case "bad file":
 				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": []any{}, "warnings": []any{"unknown field theme"}}}}
 			case "hooks off":
@@ -339,6 +342,7 @@ func TestCodexOverwrite(t *testing.T) {
 			file := home + "/.codex/hooks.json"
 			data, _ := os.ReadFile(file)
 			changed := strings.Replace(string(data), "600", "601", 1)
+			changed = strings.Replace(changed, "~/.local/bin/pf hook stop", "/opt/pf hook stop", 1)
 			if shared { // the user put a hook of their own in our group
 				ours := regexp.MustCompile(`\{[^{}]*pf hook stop[^{}]*\}`)
 				changed = ours.ReplaceAllString(changed, `{"type": "command", "command": "mine"}, $0`)
@@ -355,7 +359,10 @@ func TestCodexOverwrite(t *testing.T) {
 			}
 			data, _ = json.Marshal(all)
 			os.WriteFile(trustFile(), data, 0o600)
-			tryAll(t, home, []try{{"apply --yes --overwrite codex/stop", "", "as /hooks in Codex does: stop.", ""}})
+			out, err := pf(home, "apply --yes --overwrite codex/stop", "")
+			if err != nil || !strings.Contains(out, "Codex waits for your approval") || strings.Contains(out, "pf approves") {
+				t.Errorf("%v: %s", err, out)
+			}
 			if got := status(); slices.Contains(got, "mine untrusted") != shared {
 				t.Errorf("Codex has %q", got)
 			}
@@ -375,7 +382,7 @@ func TestCodexOverwrite(t *testing.T) {
 			os.WriteFile(trustFile(), data, 0o600)
 			tryAll(t, home, []try{{"rollback --yes", "", "Codex waits for your approval", ""}})
 			for _, line := range status() {
-				if line == "stop trusted" {
+				if strings.HasSuffix(line, "stop trusted") {
 					t.Error("pf approved a hook that the user wrote")
 				}
 			}
@@ -409,6 +416,38 @@ func TestCodexCopyDuringRun(t *testing.T) {
 	}
 }
 
+// Hooks go off in Codex in the middle of an uninstall. Then pf leaves its records alone.
+func TestCodexOffDuringRun(t *testing.T) {
+	home := codexHome(t)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	addCodexHooks(t, home, "mine")
+	job, err := setup.Remove(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvals := job.Approvals()
+	if err := job.Do(); err != nil {
+		t.Fatal(err)
+	}
+	before := loadTrust()
+	t.Setenv("FAKE_CODEX", "hooks off")
+	if left := approvals.Settle(); !strings.Contains(left, "does not see them") || !maps.Equal(before, loadTrust()) {
+		t.Errorf("%q\n%v", left, loadTrust())
+	}
+}
+
+// Only the part that --overwrite names gets an approval, and the plan says which.
+func TestCodexOverwriteApprovesOne(t *testing.T) {
+	home := codexHome(t)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	os.Remove(trustFile())
+	file := home + "/.codex/hooks.json"
+	data, _ := os.ReadFile(file)
+	os.WriteFile(file, []byte(strings.Replace(string(data), "600", "601", 1)), 0o600)
+	tryAll(t, home, []try{{"apply --yes --overwrite codex/stop", "", "as /hooks in Codex does: stop.", ""}})
+	expect(t, "guard untrusted", "post-edit untrusted", "post-merge untrusted", "stop trusted", "turn-start untrusted")
+}
+
 // Codex does not list hooks while they are off in its settings, so pf cannot keep their state.
 func TestCodexUninstallHooksOff(t *testing.T) {
 	home := codexHome(t)
@@ -420,7 +459,7 @@ func TestCodexUninstallHooksOff(t *testing.T) {
 
 func TestCodexGivesNoAnswer(t *testing.T) {
 	for mode, reason := range map[string]string{"old": "unknown method", "broken": "extra =", "forgets": "did not keep",
-		"hooks off": "does not see them", "bad file": "unknown field theme", "elsewhere": "uses the folder"} {
+		"hooks off": "does not see them", "bad file": "unknown field theme", "one short": "does not see them", "elsewhere": "uses the folder"} {
 		t.Run(mode, func(t *testing.T) {
 			home := codexHome(t)
 			t.Setenv("FAKE_CODEX", mode)
