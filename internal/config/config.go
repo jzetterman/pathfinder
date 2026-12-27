@@ -1,4 +1,4 @@
-// Package config reads the settings in ~/.config/pathfinder/config.toml.
+// Package config reads and changes the settings in ~/.config/pathfinder/config.toml.
 package config
 
 import (
@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -49,9 +50,13 @@ type Hooks struct {
 
 // Config is the whole settings file.
 type Config struct {
-	Guard Guard `toml:"guard"`
-	Hooks Hooks `toml:"hooks"`
+	Harnesses []string `toml:"harnesses"` // nil means every harness on this machine
+	Guard     Guard    `toml:"guard"`
+	Hooks     Hooks    `toml:"hooks"`
 }
+
+// Harnesses are the names that the setting harnesses can hold.
+var Harnesses = []string{"claude", "codex"}
 
 // Default is what a machine with no settings file gets.
 func Default() Config {
@@ -73,15 +78,27 @@ func Load(home string) (Config, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Default(), nil
 	}
-	c := Default()
-	var unknown *toml.StrictMissingError
-	if err == nil {
-		err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
-	}
-	if err != nil && !errors.As(err, &unknown) {
+	if err != nil {
 		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
 	}
-	var wrong []string
+	c, wrong, err := parse(data)
+	if err != nil {
+		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
+	}
+	if len(wrong) > 0 {
+		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
+	}
+	return c, nil
+}
+
+// parse reads the text of a settings file. wrong names each setting that has no effect.
+func parse(data []byte) (c Config, wrong []string, err error) {
+	c = Default()
+	var unknown *toml.StrictMissingError
+	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
+	if err != nil && !errors.As(err, &unknown) {
+		return Default(), nil, err
+	}
 	if unknown != nil {
 		for _, e := range unknown.Errors {
 			wrong = append(wrong, "there is no setting "+strings.Join(e.Key(), "."))
@@ -98,8 +115,12 @@ func Load(home string) (Config, error) {
 			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
 		}
 	}
-	if len(wrong) > 0 {
-		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
-	}
-	return c, nil
+	c.Harnesses = slices.DeleteFunc(c.Harnesses, func(name string) bool {
+		if slices.Contains(Harnesses, name) {
+			return false
+		}
+		wrong = append(wrong, fmt.Sprintf("harnesses has %q; use %s", name, strings.Join(Harnesses, " or ")))
+		return true
+	})
+	return c, wrong, nil
 }

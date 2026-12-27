@@ -3,7 +3,20 @@
 One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
 other harnesses, in one program called `pf`.
 
-**Not ready to install.** So far this repo has the hooks. The installer comes next.
+**Not ready to install.** So far `pf` runs the hooks, changes its own settings, and shows what it
+would add to Claude Code and Codex. It cannot add it yet.
+
+## See what it would do
+
+`pf apply --dry-run` lists each file and each hook that `pf` would add. It writes nothing.
+
+- Your own hooks and settings stay as they are, and yours come first.
+- If you changed a hook of `pf`'s, it stays the way you made it.
+- A link stays a link. The plan names the real file behind it.
+- A file that is not valid JSON is skipped, and the plan says why.
+- The hooks call `~/.local/bin/pf`. The plan warns you if that is a different program, because
+  that could block every command of your agents.
+- `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses.
 
 ## Hooks
 
@@ -26,9 +39,20 @@ get past it can. If a hook itself fails, the call goes through.
 
 ## Settings
 
-`~/.config/pathfinder/config.toml`. These are the defaults:
+They are in `~/.config/pathfinder/config.toml`. Edit the file, or let `pf` do it. Your comments stay:
+
+```sh
+pf config get                      # every setting
+pf config get guard.root           # one, for a script
+pf config set guard.root pkexec
+pf config set guard.paths '~/work/secrets,/etc/app'
+```
+
+`guard.deny` is the one setting that only the file can change. These are the defaults:
 
 ```toml
+# harnesses = ["claude", "codex"]  # leave it out to use each one on this machine
+
 [guard]
 force-push = true      # block pushes that replace commits on the server
 private-keys = true    # block programs that show or copy a private key in ~/.ssh

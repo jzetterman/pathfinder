@@ -1,25 +1,107 @@
-// Command pf sets up and starts coding agents. So far it has the hooks only.
+// Command pf sets up coding agents. So far it runs the hooks, changes the settings and
+// shows what it would add.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/hook"
+	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
-const usage = "usage: pf hook NAME [--agent AGENT]"
+const usage = `usage: pf COMMAND
+
+  apply --dry-run        show what pf would add to each harness
+  config get [KEY]       show one setting, or all of them
+  config set KEY VALUE   change one setting; a list takes commas
+  hook NAME              what the harnesses call; not for people
+`
 
 func main() {
-	if len(os.Args) < 3 || os.Args[1] != "hook" {
-		fmt.Fprintln(os.Stderr, usage)
+	args := os.Args[1:]
+	if len(args) > 1 && args[0] == "hook" {
+		result := hook.Run(args[1], args[2:], os.Stdin)
+		io.WriteString(os.Stdout, result.Stdout)
+		if result.Stderr != "" {
+			fmt.Fprintln(os.Stderr, result.Stderr)
+		}
+		os.Exit(result.Exit)
+	}
+	text, err := run(args)
+	fmt.Print(text)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pf: "+err.Error())
 		os.Exit(1) // never 2: a harness reads that as "deny"
 	}
-	result := hook.Run(os.Args[2], os.Args[3:], os.Stdin)
-	io.WriteString(os.Stdout, result.Stdout)
-	if result.Stderr != "" {
-		fmt.Fprintln(os.Stderr, result.Stderr)
+}
+
+// run gives the output of a command for people.
+func run(args []string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
 	}
-	os.Exit(result.Exit)
+	is := func(n int, words ...string) bool {
+		if len(args) != n {
+			return false
+		}
+		for i, w := range words {
+			if args[i] != w {
+				return false
+			}
+		}
+		return true
+	}
+	switch {
+	case is(1, "help"), is(1, "-h"), is(1, "--help"):
+		return usage, nil
+	case is(2, "apply", "--dry-run"):
+		return preview(home)
+	case is(1, "apply"):
+		return "", errors.New("this version cannot write to a harness yet. `pf apply --dry-run` shows what it would add")
+	case is(2, "config", "get"), is(3, "config", "get"):
+		cfg, err := config.Load(home)
+		if err != nil {
+			return "", err
+		}
+		if len(args) == 2 {
+			return cfg.String(), nil
+		}
+		return cfg.Get(args[2])
+	case is(4, "config", "set"):
+		path := config.Path(home)
+		text, _, _, err := edit.Read(path)
+		if err != nil {
+			return "", err
+		}
+		text, err = config.Set(text, args[2], args[3])
+		if err != nil {
+			return "", err
+		}
+		return "", edit.Write(path, text)
+	}
+	return "", errors.New("I do not know that command\n\n" + usage)
+}
+
+func preview(home string) (string, error) {
+	cfg, err := config.Load(home)
+	if err != nil {
+		return "", err // a plan from half the settings would mislead
+	}
+	files := setup.Plan(home, cfg)
+	if len(files) == 0 {
+		return "No harness to set up. pf knows Claude Code and Codex.\n", nil
+	}
+	text := setup.Text(home, files) + "This was a preview. Nothing changed.\n"
+	for _, f := range files {
+		if f.Err != nil {
+			err = errors.New("pf cannot add to every file; see the reasons above")
+		}
+	}
+	return text, errors.Join(err, setup.Ready(home))
 }
