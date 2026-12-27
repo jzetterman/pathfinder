@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/hook"
@@ -1441,5 +1442,21 @@ func TestNewFiles(t *testing.T) {
 		if !hook.Known(h.name) {
 			t.Errorf("pf has no hook %s", h.name)
 		}
+	}
+}
+
+// Codex can be a script. When pf gives up on it, the program that it started still has the pipes.
+func TestCodexHangs(t *testing.T) {
+	dir := home(t, map[string]string{".codex/x": "", "bin/codex": "#!/bin/sh\n/bin/sleep 5 &\nwait\n"})
+	limit := codexLimit
+	codexLimit = 100 * time.Millisecond
+	defer func() { codexLimit = limit }()
+	j, err := Plan(dir, config.Config{Harnesses: config.Names{"codex"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if a := j.Approvals(); a.err == nil || !strings.Contains(a.err.Error(), "did not answer") || time.Since(start) > 2*time.Second {
+		t.Errorf("after %v: %v", time.Since(start), a.err)
 	}
 }

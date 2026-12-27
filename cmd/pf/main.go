@@ -179,7 +179,8 @@ func (c cli) change(command string, args []string) error {
 		fmt.Fprint(c.out, "pf's own records go too, with their copies of your files. After that, there is no rollback.\n\n")
 	}
 	approvals := job.Approvals()
-	fmt.Fprint(c.out, approvals.Plan())
+	approvalPlan := approvals.Plan()
+	fmt.Fprint(c.out, approvalPlan)
 	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits()
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
@@ -227,10 +228,12 @@ func (c cli) change(command string, args []string) error {
 	if now == nil || now.Text != job.Text {
 		return errors.New("something changed since the plan, so pf did nothing. Try again")
 	}
-	now.Forget = forget
-	if approvals = nil; !idle {
-		approvals = now.Approvals() // Codex can know more by now than when pf showed the plan
+	if approvals = nil; !idle { // Codex can say something else by now, such as after an upgrade
+		if approvals = now.Approvals(); approvals.Plan() != approvalPlan {
+			return errors.New("something changed in Codex since the plan, so pf did nothing. Try again")
+		}
 	}
+	now.Forget = forget
 	if err := now.Do(); err != nil {
 		return err
 	}
