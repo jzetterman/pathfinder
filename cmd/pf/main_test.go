@@ -330,3 +330,53 @@ func TestSetTogether(t *testing.T) {
 		}
 	}
 }
+
+// TestModels runs the commands that pick a model.
+func TestModels(t *testing.T) {
+	home := newHome(t, true)
+	folder := home + "/.claude/cache/model-catalog"
+	offer := func(ids ...string) {
+		var list []string
+		for _, id := range ids {
+			list = append(list, `{"id": "`+id+`", "runtime": {"effort_levels": ["high"]}}`)
+		}
+		os.MkdirAll(folder, 0o755)
+		os.WriteFile(folder+"/a-cc.json", []byte(`{"fetchedAt": 1, "catalog": {"surface": "cc", "config": {"models": [`+strings.Join(list, ",")+`]}}}`), 0o600)
+	}
+	offer("claude-opus-5-5")
+	file := home + "/.local/state/pathfinder/models.md"
+	tryAll(t, home, []try{{"apply --dry-run", "", "This was a preview", ""}})
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a preview wrote the models")
+	}
+	tryAll(t, home, []try{{"apply --yes", "", "hard    claude  claude-opus-5-5  high", ""}})
+	offer("claude-opus-5-5", "claude-opus-5-6")
+	tryAll(t, home, []try{
+		{"apply --yes", "", "claude-opus-5-6  high  was claude-opus-5-5", ""},
+		{"models", "", "claude: opus 5.6 (list of", ""},
+		{"config set models.review claude/claude-opus-5-5", "", "review  claude  claude-opus-5-5  default", ""},
+		{"config set models.review opus", "", "", `such as "codex/sol high"`},
+		{"config get models.review", "", "claude/claude-opus-5-5", ""},
+		{"config set hooks.check off", "", "", ""},
+		{"config set guard.banned-models opus", "", "hard    none", ""},
+		{"config set guard.banned-models ,", "", "hard    claude  claude-opus-5-6", ""},
+	})
+	if text, _ := os.ReadFile(file); !strings.Contains(string(text), "| review | claude | `claude-opus-5-5` | default |") {
+		t.Errorf("got %s", text)
+	}
+
+	settings := home + "/.config/pathfinder/config.toml"
+	good, _ := os.ReadFile(settings)
+	os.WriteFile(settings, []byte(strings.Replace(string(good), "claude/claude-opus-5-5", "opus", 1)), 0o600)
+	before, _ := os.ReadFile(file)
+	tryAll(t, home, []try{{"models", "", "", `models.review is "opus"`}})
+	if after, _ := os.ReadFile(file); string(after) != string(before) {
+		t.Errorf("a mistake in the settings changed a job: %s", after)
+	}
+	os.WriteFile(settings, good, 0o600)
+
+	tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}})
+	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
+		t.Error("the uninstall left something")
+	}
+}

@@ -1,0 +1,252 @@
+package models
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jzetterman/pathfinder/internal/config"
+)
+
+// machine has both harnesses, and lists that a test can change.
+type machine struct {
+	*testing.T
+	home string
+	cfg  config.Config
+}
+
+func newMachine(t *testing.T) *machine {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("PATH", home+"/bin")
+	m := &machine{t, home, config.Default()}
+	m.claude("claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-haiku-4-5-20251001 -")
+	m.codex("gpt-6.2-sol", "gpt-6.10-sol-fast", "gpt-6-luna low")
+	return m
+}
+
+func (m *machine) write(path, text string) {
+	m.Helper()
+	path = filepath.Join(m.home, path)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		m.Fatal(err)
+	}
+}
+
+// each entry is "id EFFORTS KEY=VALUE": the efforts with commas, or - for none; the default is low,high.
+func entries(list []string, build func(id string, efforts []string, extra map[string]any) map[string]any) string {
+	out := []any{}
+	for _, item := range list {
+		words, efforts, extra := strings.Fields(item), []string{"low", "high"}, map[string]any{}
+		for _, word := range words[1:] {
+			if key, value, ok := strings.Cut(word, "="); ok {
+				extra[key] = value
+				if value == "true" {
+					extra[key] = true
+				}
+			} else if efforts = strings.Split(word, ","); word == "-" {
+				efforts = nil
+			}
+		}
+		out = append(out, build(words[0], efforts, extra))
+	}
+	data, _ := json.Marshal(out)
+	return string(data)
+}
+
+func (m *machine) claude(list ...string) {
+	full := entries(list, func(id string, efforts []string, extra map[string]any) map[string]any {
+		extra["id"], extra["runtime"] = id, map[string]any{"effort_levels": efforts}
+		return extra
+	})
+	names := entries(list, func(id string, _ []string, _ map[string]any) map[string]any { return map[string]any{"id": id} })
+	const file = `{"fetchedAt": %d, "catalog": {"surface": "%s", "config": {"models": %s}}}`
+	m.write(".claude/cache/model-catalog/a-cc.badges.json", fmt.Sprintf(file, 2000, "cc", names))
+	m.write(".claude/cache/model-catalog/a-cc.json", fmt.Sprintf(file, 2000, "cc", full))
+	m.write(".claude/cache/model-catalog/b-cc.json", fmt.Sprintf(file, 1000, "cc", `[{"id": "claude-opus-9", "runtime": {}}]`))
+	m.write(".claude/cache/model-catalog/c.json", fmt.Sprintf(file, 3000, "web", `[{"id": "claude-opus-9", "runtime": {}}]`))
+}
+
+func (m *machine) codex(list ...string) {
+	m.write(".codex/models_cache.json", `{"fetched_at": "2026-01-02T03:04:05.678Z", "models": `+
+		entries(list, func(id string, efforts []string, extra map[string]any) map[string]any {
+			levels := []any{}
+			for _, e := range efforts {
+				levels = append(levels, map[string]string{"effort": e})
+			}
+			entry := map[string]any{"slug": id, "visibility": "list", "supported_reasoning_levels": levels, "upgrade": nil}
+			for key, value := range extra {
+				if entry[key] = value; key == "retires" {
+					entry["upgrade"] = map[string]any{"model": "x", "retirement_at": value}
+				}
+			}
+			return entry
+		})+`}`)
+}
+
+// expect updates, and compares a job with "model effort". note is a part of the note, or "" for none.
+func (m *machine) expect(job, want, note string) *Report {
+	m.Helper()
+	r, err := Update(m.home, m.cfg)
+	if err != nil {
+		m.Fatal(err)
+	}
+	p := r.picks[job]
+	if got := strings.TrimSpace(p.Model + " " + p.Effort); got != want {
+		m.Errorf("%s is %q, not %q (%s)", job, got, want, p.Note)
+	}
+	if !strings.Contains(p.Note, note) || note == "" && p.Note != "" {
+		m.Errorf("%s has the note %q, not %q", job, p.Note, note)
+	}
+	return r
+}
+
+func TestSplit(t *testing.T) {
+	for id, want := range map[string]string{
+		"gpt-6.2-sol": "sol [6 2]", "gpt-6-sol": "sol [6]", "gpt-6.0-sol": "sol [6]", "gpt-6.10-sol-fast": "sol-fast [6 10]",
+		"claude-opus-5-6": "opus [5 6]", "claude-haiku-4-5-20251001": "haiku [4 5]", "claude-3-5-sonnet-20241022": "sonnet [3 5]",
+		"gpt-5": "gpt [5]", "gpt-5-2025-08-07": "gpt [5]", "gpt-reserve": "reserve []", "codex-auto-review": "auto-review []",
+	} {
+		family, version := split(id)
+		if got := fmt.Sprint(family, " ", version); got != want {
+			t.Errorf("%s is %s, not %s", id, got, want)
+		}
+	}
+}
+
+func TestAuto(t *testing.T) {
+	m := newMachine(t)
+	m.expect("hard", "claude-opus-5-6 high", "")
+	m.expect("review", "gpt-6.2-sol high", "")
+	m.expect("quick", "gpt-6-luna", "")
+
+	m.cfg.Harnesses = config.Names{"claude"} // Codex is here, but pf leaves it alone
+	m.expect("review", "claude-opus-5-6 high", "")
+	m.expect("quick", "claude-sonnet-5-6", "")
+	m.cfg.Harnesses = config.Names{"codex"}
+	m.expect("hard", "gpt-6.2-sol high", "")
+	m.cfg.Harnesses = nil
+	m.expect("hard", "", "no harness")
+
+	m.cfg = config.Default()
+	m.cfg.Guard.BannedModels = config.Names{"opus", "luna", "sonnet"}
+	m.expect("hard", "gpt-6.2-sol high", "not opus: your setting guard.banned-models")
+	m.expect("quick", "", "bans sonnet")
+}
+
+// TestNewer: a job moves to a newer model of its family, and to nothing else.
+func TestNewer(t *testing.T) {
+	m := newMachine(t)
+	if r := m.expect("review", "gpt-6.2-sol high", ""); !r.Changed {
+		t.Error("the first pick is a change")
+	}
+	if r := m.expect("review", "gpt-6.2-sol high", ""); r.Changed {
+		t.Error("nothing changed")
+	}
+	m.codex("gpt-6.2-sol", "gpt-6.9-sol", "gpt-6.10-sol", "gpt-7-sol visibility=hide", "gpt-7.1-sol-fast", "gpt-8-nova")
+	r := m.expect("review", "gpt-6.10-sol high", "")
+	if !r.Changed || !strings.Contains(r.Lines(), "was gpt-6.2-sol") {
+		t.Errorf("the change does not show: %s", r)
+	}
+	if r = m.expect("review", "gpt-6.10-sol high", ""); !strings.Contains(r.Lines(), "was gpt-6.2-sol") {
+		t.Error("the change shows until the next one")
+	}
+
+	m.codex("gpt-6.10-sol", "gpt-7-sol low")
+	m.expect("review", "gpt-6.10-sol high", "gpt-7-sol has no effort high")
+	m.cfg.Models.Review = "codex/sol"
+	m.expect("review", "gpt-7-sol", "")
+	m.cfg.Models.Review = "codex/sol high"
+	m.expect("review", "gpt-6.10-sol high", "gpt-7-sol has no effort high")
+
+	m.cfg.Models.Hard = "claude/opus"
+	m.claude("claude-opus-5-6", "claude-opus-6 min_claude_code_version=3.10.0", "claude-opus-7 disabled=true", "claude-opus-8 section=deprecated")
+	m.expect("hard", "claude-opus-5-6", "") // no program tells its version
+	for _, c := range [][2]string{{"3.9.1", "claude-opus-5-6"}, {"3.10.0", "claude-opus-6"}, {"3.9.1", "claude-opus-5-6"}} {
+		m.write("bin/claude", "#!/bin/sh\necho '"+c[0]+" (Claude Code)'\n")
+		m.expect("hard", c[1], "")
+	}
+
+	m.claude("claude-sol-9")
+	m.cfg.Models.Review = "claude/sol"
+	m.expect("review", "claude-sol-9", "")
+	m.cfg.Models.Review = "codex/sol" // the same family name elsewhere
+	m.expect("review", "gpt-7-sol", "")
+}
+
+// TestNeverBack: a list that got shorter moves no job to an older model.
+func TestNeverBack(t *testing.T) {
+	m := newMachine(t)
+	m.expect("review", "gpt-6.2-sol high", "")
+	m.codex("gpt-6.1-sol", "gpt-6-luna")
+	m.expect("review", "gpt-6.2-sol high", "does not list it now")
+	m.codex("gpt-6-luna")
+	m.expect("review", "gpt-6.2-sol high", "does not list it now")
+	m.codex()
+	m.expect("review", "gpt-6.2-sol high", "pf keeps it: the list is empty")
+	m.write(".codex/models_cache.json", `{"models": 3}`)
+	if r := m.expect("review", "gpt-6.2-sol high", "does not know its format"); strings.Contains(r.String(), "Open Codex") {
+		t.Error("to open Codex does not help here")
+	}
+	os.Remove(m.home + "/.codex/models_cache.json")
+	m.expect("review", "gpt-6.2-sol high", "Open Codex once")
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol visibility=hide retires=2999-01-01T00:00:00Z")
+	m.expect("review", "gpt-6.2-sol high", "")
+
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol retires=2020-01-01T00:00:00Z")
+	m.expect("review", "gpt-6.1-sol high", "") // only the harness itself can take it away
+	m.cfg.Guard.BannedModels = config.Names{"gpt-6.1"}
+	m.cfg.Models.Review = "codex/sol high"
+	m.expect("review", "", "bans sol")
+}
+
+func TestPin(t *testing.T) {
+	m := newMachine(t)
+	m.codex("gpt-6.2-sol", "gpt-6.1-sol visibility=hide", "gpt-6-sol retires=2020-01-01T00:00:00Z")
+	for setting, want := range map[config.Model][2]string{
+		"codex/gpt-6.1-sol high":  {"gpt-6.1-sol high", ""},
+		"codex/gpt-6.1-sol ultra": {"", "It has: low, high"},
+		"codex/gpt-6-sol":         {"", "does not offer gpt-6-sol any more"},
+		"codex/gpt-5-sol":         {"gpt-5-sol", "does not list it"},
+		"codex/nova":              {"", "no family nova. It has: sol 6.2"},
+		"none":                    {"", "you turned it off"},
+	} {
+		m.cfg.Models.Review = setting
+		m.expect("review", want[0], want[1])
+	}
+	m.cfg.Models.Review = "codex/gpt-6.2-sol"
+	m.cfg.Guard.BannedModels = config.Names{"sol"}
+	m.expect("review", "", "bans gpt-6.2-sol")
+}
+
+// TestFile has the text that the skills read, and that pf writes only a change.
+func TestFile(t *testing.T) {
+	m := newMachine(t)
+	m.cfg.Models.Quick = "none"
+	m.expect("review", "gpt-6.2-sol high", "")
+	path := state(m.home, "models.md")
+	text, _ := os.ReadFile(path)
+	for _, want := range []string{"| hard | claude | `claude-opus-5-6` | high |\n", "| review | codex | `gpt-6.2-sol` | high |\n",
+		"No model for quick: you turned it off."} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	before, _ := os.Stat(path)
+	m.expect("review", "gpt-6.2-sol high", "")
+	if after, _ := os.Stat(path); !os.SameFile(before, after) {
+		t.Error("pf wrote the file again without a change")
+	}
+	os.WriteFile(state(m.home, "models.json"), []byte("{"), 0o600)
+	os.Remove(path)
+	m.expect("review", "gpt-6.2-sol high", "")
+	if again, _ := os.ReadFile(path); !slices.Equal(again, text) {
+		t.Errorf("got %s", again)
+	}
+}

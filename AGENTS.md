@@ -10,6 +10,7 @@ paths and accounts of real people and companies out of it.
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
 | `internal/setup` | What `pf` adds to each harness. `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right |
+| `internal/models` | Picks the model for each job of delegated work. `list.go` reads the list that each harness keeps on disk |
 | `internal/edit` | Changes one part of a user's file |
 
 Rules:

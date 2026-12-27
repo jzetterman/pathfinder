@@ -1,5 +1,5 @@
 // Command pf sets up coding agents. So far it adds its hooks, takes them back, runs them,
-// and changes the settings.
+// picks the models for delegated work, and changes the settings.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/hook"
+	"github.com/jzetterman/pathfinder/internal/models"
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -28,6 +29,7 @@ const usage = `usage: pf COMMAND
   rollback               undo the last apply
       --forget           give up on a file that it cannot change
   uninstall              take out every hook that pf added
+  models                 pick the newest models again, and show them
   config get [KEY]       show one setting, or all of them
   config set KEY VALUE   change one setting; a list takes commas
   hook NAME              what the harnesses call; not for people
@@ -80,6 +82,18 @@ func (c cli) run(args []string) error {
 		return nil
 	case changes:
 		return c.change(command, args[1:])
+	case command == "models" && len(args) == 1:
+		unlock, err := edit.Lock(c.home, lockLimit)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		report, err := c.models()
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(c.out, report)
+		return nil
 	case command == "config" && len(args) > 1 && args[1] == "get" && len(args) < 4:
 		cfg, broken := config.Load(c.home) // still the settings that the hooks use
 		if len(args) == 2 {
@@ -108,7 +122,31 @@ func (c cli) set(key, value string) error {
 	if text, err = config.Set(text, key, value); err != nil {
 		return err
 	}
-	return edit.Write(target, text)
+	if err := edit.Write(target, text); err != nil {
+		return err
+	}
+	// Other settings decide about the models too, such as the banned ones.
+	mine := strings.HasPrefix(key, "models.")
+	if mine || models.Picked(c.home) {
+		report, err := c.models()
+		if err != nil {
+			return fmt.Errorf("the setting is saved, but pf did not pick the models: %w", err)
+		}
+		if mine || report.Changed {
+			fmt.Fprint(c.out, report.Lines())
+		}
+	}
+	return nil
+}
+
+// models picks the models. The caller holds the lock. Half the settings could move a job to
+// another account, so a mistake in them stops it.
+func (c cli) models() (*models.Report, error) {
+	cfg, err := config.Load(c.home)
+	if err != nil {
+		return nil, err
+	}
+	return models.Update(c.home, cfg)
 }
 
 // change shows what apply, rollback or uninstall would do, asks, and does it.
@@ -239,6 +277,13 @@ func (c cli) change(command string, args []string) error {
 	}
 	if left := approvals.Settle(); left != "" {
 		fmt.Fprintln(c.log, left)
+	}
+	if command == setup.Apply {
+		if report, err := c.models(); err != nil {
+			fmt.Fprintf(c.log, "pf could not pick the models: %v\n", err)
+		} else if report.Changed {
+			fmt.Fprintf(c.out, "Models for work that an agent hands to another agent:\n\n%s\n", report.Lines())
+		}
 	}
 	if now.GaveUp != nil {
 		return fmt.Errorf("pf gave up on a file: %w", now.GaveUp)
