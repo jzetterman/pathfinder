@@ -379,6 +379,9 @@ func isEditor(c shell.Command) bool {
 // scriptFlag is -e, alone or last in a group: the next word is a script.
 var scriptFlag = regexp.MustCompile(`^-[A-Za-z0-9]*e$`)
 
+// attachedScript is -e in a group with the script in the same word, as in -nep.
+var attachedScript = regexp.MustCompile(`^-[acnlprsuwzE0-9]*e.`)
+
 // editedFiles gives the files that sed, awk, jq and their kind read, without the script.
 func editedFiles(c shell.Command) (files []string) {
 	scripted := false
@@ -389,7 +392,7 @@ func editedFiles(c shell.Command) (files []string) {
 		case a == "--expression" || scriptFlag.MatchString(a) && c.Program != "jq" && c.Program != "yq":
 			scripted = true
 			i++
-		case strings.HasPrefix(a, "--expression="):
+		case strings.HasPrefix(a, "--expression="), attachedScript.MatchString(a) && c.Program != "jq" && c.Program != "yq":
 			scripted = true
 		case a == "-f" || a == "--file" || a == "--from-file":
 			scripted = true

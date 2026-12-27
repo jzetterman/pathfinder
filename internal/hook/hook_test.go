@@ -316,6 +316,7 @@ func TestMergeKeepsFiles(t *testing.T) {
 		"filter":       {"", "filter"},
 		"own filter":   {"", "filter"},
 		"in main only": {"", "filter"},
+		"unmasked":     {"", "filter"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, "[hooks]\nsync-main = true\n")
@@ -323,7 +324,20 @@ func TestMergeKeepsFiles(t *testing.T) {
 				m.write(m.repo+"/sub/.gitattributes", "*.bin filter=lfs\n")
 				m.commit(m.repo, "attributes")
 			}
+			if name == "unmasked" {
+				m.write(m.repo+"/.gitattributes", "merged.txt -filter\n")
+				m.commit(m.repo, "attributes")
+			}
 			clone, _ := m.merged(true)
+			if name == "unmasked" { // the merge removes the line that keeps the user's filter off
+				m.write(m.home+"/attributes", "merged.txt filter=lfs\n")
+				m.git(clone, "config", "core.attributesFile", m.home+"/attributes")
+				m.git(clone, "config", "filter.lfs.smudge", "false")
+				m.git(clone, "config", "filter.lfs.required", "true")
+				m.git(m.repo, "rm", "-q", ".gitattributes")
+				m.commit(m.repo, "no attributes")
+				m.git(m.repo, "push", "-q", m.home+"/origin.git", "HEAD:main")
+			}
 			if name == "own filter" {
 				m.write(clone+"/.git/info/attributes", "*.txt filter=lfs\n")
 			}
@@ -455,7 +469,7 @@ func TestPatchInText(t *testing.T) {
 	m := newMachine(t, "[guard]\npaths = [\"~/protected\"]\n")
 	patch := "<<'EOF'%s\n*** Begin Patch\n*** Update File: ~/protected/x\n*** End Patch\nEOF"
 	m.expect("allow", "cat "+strings.Replace(patch, "%s", " > docs.md", 1))
-	m.expect("deny", "apply_patch "+strings.Replace(patch, "%s", "", 1))
+	m.expect("deny", "apply_patch "+strings.Replace(patch, "%s", "", 1), "pwd && apply_patch "+strings.Replace(patch, "%s", "", 1))
 }
 
 func TestBrokenSettingsKeepMessages(t *testing.T) {
@@ -523,16 +537,16 @@ func TestPathsInText(t *testing.T) {
 	m.write(m.home+"/secret/a", "x")
 	m.expect("allow",
 		`sed -i "s|IdentityFile .*|IdentityFile ~/.ssh/id_rsa|" ~/.ssh/config`, `sed -i '' 's|~/.ssh/id_rsa|x|' ansible.cfg`,
-		`sed -n -e 's|~/.ssh/id_rsa|x|p' a.txt`, `perl -pi -e 's|~/.ssh/id_rsa|x|' a.txt`, `sed 's|~/secret/a|x|' a.txt`,
+		`sed -n -e 's|~/.ssh/id_rsa|x|p' a.txt`, `perl -pi -e 's|~/.ssh/id_rsa|x|' a.txt`, `sed -es'|~/.ssh/id_rsa|x|' a.txt`, `sed 's|~/secret/a|x|' a.txt`,
 		`yq -i '.key = "~/.ssh/id_rsa"' c.yml`, `yq eval '.key = "~/.ssh/id_rsa"' c.yml`,
 		`jq --arg key "$HOME/.ssh/id_rsa" '.path=$key' c.json`, `awk -v k=~/.ssh/id_rsa '{print k}' a.txt`,
 		"tar czf b.tgz --exclude=$HOME/.ssh $HOME", "tar czf b.tgz --exclude=.ssh -C ~ .", "tar czf b.tgz --exclude=$HOME/secret $HOME",
-		`rsync -a --exclude "$HOME/.ssh" ~/ /mnt/backup/`, "cd ~ && zip -r /tmp/b.zip . -x '.ssh/*'",
+		"rsync -a --exclude=/.ssh/ ~/ /mnt/backup/", "cd ~ && zip -r /tmp/b.zip . -x '.ssh/*'",
 		"find ~ -not -path '*/.ssh/*' -type f -exec grep -l foo {} +", "find ~ -maxdepth 1 -type f -exec grep -l PATH {} +",
 		"diff <(ssh-keygen -y -f ~/.ssh/id_rsa) ~/.ssh/id_rsa.pub", "scp -ri ~/.ssh/id_rsa dir h:",
 		"install -d -m 700 ~/.ssh ~/.ssh/sub")
 	m.expect("deny",
-		"sed -n p ~/.ssh/id_rsa", "sed -n -e p ~/.ssh/id_rsa", "sed -f ~/.ssh/id_rsa x", "awk '{print}' ~/.ssh/id_rsa", "jq -R . ~/.ssh/id_rsa",
+		"sed -n p ~/.ssh/id_rsa", "sed -n -e p ~/.ssh/id_rsa", "sed -nep ~/.ssh/id_rsa", "perl -ne'print' ~/.ssh/id_rsa", "sed -f ~/.ssh/id_rsa x", "awk '{print}' ~/.ssh/id_rsa", "jq -R . ~/.ssh/id_rsa",
 		"tar czf b.tgz -C ~ secret", "tar czf b.tgz -C ~ secret/a", "tar xzf b.tgz -C ~/secret", "cp x ~/secret/", "cat ~/secret/a",
 		"tar czf b.tgz --exclude=x ~/.ssh", "zip -r b.zip ~/.ssh -x '*.pub'", "diff <(cat ~/.ssh/id_rsa) x",
 		"perl -ne 'print' ~/.ssh/id_rsa", "perl -pe '' ~/.ssh/id_rsa", "batcat ~/.ssh/id_rsa", "fish -c 'cat ~/.ssh/id_rsa'",

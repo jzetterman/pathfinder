@@ -165,11 +165,12 @@ func usesFilter(checkout, from, to string) bool {
 	if err != nil {
 		return true
 	}
-	// Each file gives three fields: its name, "filter" and the filter's name.
+	// Each file gives three fields: its name, "filter" and the filter's name. "unset"
+	// counts too: the update can remove the line that keeps a filter off.
 	out, err := gitInput(files, cleanEnv(), 30*time.Second, checkout, "check-attr", "--stdin", "-z", "filter")
 	fields := strings.Split(out, "\x00")
 	for i := 2; i < len(fields); i += 3 {
-		if fields[i] != "unspecified" && fields[i] != "unset" {
+		if fields[i] != "unspecified" {
 			return true
 		}
 	}
@@ -246,7 +247,8 @@ func syncMain(root string, write bool) (string, error) {
 		// files half updated.
 		if usesFilter(checkout, local, remote) {
 			return "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git filter, such " +
-				"as Git LFS, so it was not synced. If that checkout is yours, run " + safe + " there.", nil
+				"as Git LFS, so it was not synced. A filter that fails leaves the files half updated. If that checkout is " +
+				"yours, check that the filter works there, then run " + safe + ".", nil
 		}
 		// The untracked files are asked for, so status.showUntrackedFiles=no cannot hide
 		// one. status does not list ignored files; merge stops before it replaces one.
