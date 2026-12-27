@@ -126,6 +126,53 @@ func undo(t *testing.T, dir string) *Job {
 	return do(t, func() (*Job, error) { return Undo(dir) })
 }
 
+func uninstall(t *testing.T, dir string) *Job {
+	t.Helper()
+	return do(t, func() (*Job, error) { return Remove(dir) })
+}
+
+func resume(t *testing.T, dir string) *Job {
+	t.Helper()
+	return do(t, func() (*Job, error) { return Resume(dir) })
+}
+
+// open gives the kind of the run that is not finished, or "".
+func open(t *testing.T, dir string) string {
+	t.Helper()
+	kind, err := Cut(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kind
+}
+
+// cut runs a job and stops it at step n. It reports whether the job got that far.
+func cut(t *testing.T, n int, build func() (*Job, error)) (stopped bool) {
+	t.Helper()
+	j, err := build()
+	if err != nil || j == nil {
+		t.Fatal(j, err)
+	}
+	count := 0
+	step = func() {
+		if count++; count == n {
+			panic("stop")
+		}
+	}
+	defer func() {
+		step = func() {}
+		if r := recover(); r != nil && r != "stop" {
+			panic(r)
+		} else {
+			stopped = r != nil
+		}
+	}()
+	if err := j.Do(); err != nil {
+		t.Fatal(err)
+	}
+	return false
+}
+
 func (j *Job) has(t *testing.T, wants ...string) {
 	t.Helper()
 	for _, want := range wants {
@@ -158,7 +205,7 @@ func TestApplyAndUndo(t *testing.T) {
 		t.Errorf("again: %d changes\n%s", j.Changes, j.Text)
 	}
 	same(t, "again", tree(t, dir), after)
-	for _, name := range []string{lastFile, installedFile} {
+	for _, name := range []string{lastFile, notesFile} {
 		if info, err := os.Stat(state(dir, name)); err != nil || info.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", name, info, err)
 		}
@@ -187,8 +234,8 @@ func TestUndoIsExact(t *testing.T) {
 	}
 }
 
-// TestStopAnywhere stops a run after each change on the disk, and then finishes or undoes it.
-// The rollback of a finished run is stopped the same way.
+// TestStopAnywhere stops each kind of run after each change on the disk, and then finishes it
+// and undoes it.
 func TestStopAnywhere(t *testing.T) {
 	start := func() string { return home(t, map[string]string{claudeFile: mine}) } // pf makes ~/.codex
 	dir := start()
@@ -196,34 +243,25 @@ func TestStopAnywhere(t *testing.T) {
 	apply(t, dir, both, "")
 	after := tree(t, dir)
 
-	// cut runs the job and stops it at step n. It reports whether the job got that far.
-	cut := func(n int, build func() (*Job, error)) (stopped bool) {
-		j, err := build()
-		if err != nil || j == nil {
-			t.Fatal(j, err)
+	for _, way := range []string{Apply, Rollback, Uninstall} {
+		done, undone := after, before
+		if way != Apply {
+			done, undone = before, after
 		}
-		count := 0
-		step = func() {
-			if count++; count == n {
-				panic("stop")
-			}
-		}
-		defer func() { step = func() {}; stopped = recover() != nil }()
-		if err := j.Do(); err != nil {
-			t.Fatal(err)
-		}
-		return false
-	}
-	for _, way := range []string{"apply", "rollback"} {
 		steps := 0
 		for n := 1; ; n++ {
 			run := func() (string, bool) {
 				dir := start()
-				if way == "apply" {
-					return dir, cut(n, func() (*Job, error) { return Plan(dir, both, "") })
+				if way != Apply {
+					apply(t, dir, both, "")
 				}
-				apply(t, dir, both, "")
-				return dir, cut(n, func() (*Job, error) { return Undo(dir) })
+				return dir, cut(t, n, func() (*Job, error) {
+					return map[string]func() (*Job, error){
+						Apply:     func() (*Job, error) { return Plan(dir, both, "") },
+						Rollback:  func() (*Job, error) { return Undo(dir) },
+						Uninstall: func() (*Job, error) { return Remove(dir) },
+					}[way]()
+				})
 			}
 			dir, stopped := run()
 			if !stopped {
@@ -231,22 +269,37 @@ func TestStopAnywhere(t *testing.T) {
 			}
 			steps++
 			name := fmt.Sprintf("%s stopped at %d", way, n)
-			if !Unfinished(dir) { // the last step
-				same(t, name, tree(t, dir), map[string]map[string]string{"apply": after, "rollback": before}[way])
+			if kind := open(t, dir); kind == "" { // it was as good as done
+				same(t, name, tree(t, dir), done)
 				continue
+			} else if kind != way {
+				t.Errorf("%s: open is %q", name, kind)
 			}
-			do(t, func() (*Job, error) { return Resume(dir) })
-			same(t, name+", finished", tree(t, dir), after)
-			if j := apply(t, dir, both, ""); j.Changes != 0 {
-				t.Errorf("%s, finished: left\n%s", name, j.Text)
+			resume(t, dir)
+			same(t, name+", finished", tree(t, dir), done)
+			if j, err := Plan(dir, both, ""); err != nil || j.Changes != map[string]int{Apply: 0, Rollback: 10, Uninstall: 10}[way] {
+				t.Errorf("%s, finished: %v\n%s", name, err, j.Text)
 			}
-			undo(t, dir)
-			same(t, name+", finished and undone", tree(t, dir), before)
+			if way == Apply {
+				undo(t, dir)
+				same(t, name+", finished and undone", tree(t, dir), undone)
+			}
+			if left, _ := os.ReadDir(state(dir, "")); way == Uninstall && len(left) != 0 {
+				t.Errorf("%s: left %v", name, left)
+			}
 
 			dir, _ = run()
 			write(t, dir+"/.claude/.pf-write-1", "a write that was killed")
-			undo(t, dir)
-			same(t, name+", undone", tree(t, dir), before)
+			undo(t, dir) // of a rollback, this is the rest
+			want := undone
+			if way == Rollback {
+				want = done
+			}
+			same(t, name+", undone", tree(t, dir), want)
+			if way == Uninstall { // and then a new one is still exact
+				uninstall(t, dir)
+				same(t, name+", undone and out", tree(t, dir), before)
+			}
 
 			// An app saves its settings its own way before the next command.
 			dir, _ = run()
@@ -255,12 +308,14 @@ func TestStopAnywhere(t *testing.T) {
 			settings["theme"] = "light"
 			data, _ := json.Marshal(settings)
 			write(t, dir+"/"+claudeFile, string(data))
-			undo(t, dir)
-			var got, want map[string]any
+			if undo(t, dir); way == Uninstall {
+				uninstall(t, dir)
+			}
+			var got, wanted map[string]any
 			json.Unmarshal([]byte(text(dir+"/"+claudeFile)), &got)
-			json.Unmarshal([]byte(strings.Replace(mine, "dark", "light", 1)), &want)
-			if fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("%s, app saved, undone:\n%v\n%v", name, got, want)
+			json.Unmarshal([]byte(strings.Replace(mine, "dark", "light", 1)), &wanted)
+			if fmt.Sprint(got) != fmt.Sprint(wanted) {
+				t.Errorf("%s, app saved, undone:\n%v\n%v", name, got, wanted)
 			}
 		}
 		if steps < 5 {
@@ -300,11 +355,11 @@ func TestAppSavesDuringRun(t *testing.T) {
 	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "stop is not what the plan showed") {
 		t.Errorf("got %v", err)
 	}
-	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !Unfinished(dir) {
+	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || open(t, dir) != Apply {
 		t.Errorf("got\n%s", now)
 	}
 	undo(t, dir)
-	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "--mine") || Unfinished(dir) {
+	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "--mine") || open(t, dir) != "" {
 		t.Errorf("undone:\n%s", now)
 	}
 }
@@ -341,7 +396,7 @@ func TestYourChangeStays(t *testing.T) {
 }
 
 // TestSkippedRollback: the record can hold the only copy of the user's hook, so a rollback
-// that cannot change a file keeps it.
+// that cannot change a file stays open.
 func TestSkippedRollback(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
 	apply(t, dir, config.Default(), "")
@@ -353,134 +408,270 @@ func TestSkippedRollback(t *testing.T) {
 		write(t, dir+"/"+claudeFile, ours[1:])
 		write(t, dir+"/.claude/.pf-write-1", "a write that was killed")
 		undo(t, dir).has(t, "skipped: it is not valid JSON")
-		if left, _ := os.ReadDir(dir + "/.claude"); len(left) != 1 {
+		if left, _ := os.ReadDir(dir + "/.claude"); len(left) != 1 || open(t, dir) != Rollback {
 			t.Errorf("left: %v", left)
 		}
 	}
 	write(t, dir+"/"+claudeFile, ours)
 	undo(t, dir)
-	if now := text(dir + "/" + claudeFile); now != changed {
+	if now := text(dir + "/" + claudeFile); now != changed || open(t, dir) != "" {
 		t.Errorf("got\n%s", now)
 	}
-
-	// Of two files, the second rollback changes only the one that was skipped.
-	dir = home(t, map[string]string{claudeFile: mine})
-	apply(t, dir, both, "")
-	ours = text(dir + "/" + claudeFile)
-	write(t, dir+"/"+claudeFile, ours[1:])
-	undo(t, dir).has(t, "hooks.json (pf made this file and deletes it)")
-	write(t, dir+"/"+claudeFile, ours)
-	if j, _ := Plan(dir, both, ""); strings.Count(j.Text, " add\n") != 5 || strings.Count(j.Text, string(Present)) != 5 {
-		t.Errorf("got\n%s", j.Text)
-	}
-	if j := undo(t, dir); strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine {
-		t.Errorf("got\n%s", j.Text)
-	}
-	if j, _ := Undo(dir); j != nil {
-		t.Errorf("still something to undo:\n%s", j.Text)
+	if j, err := Undo(dir); j != nil || err != nil {
+		t.Errorf("still something to undo: %v", err)
 	}
 }
 
-// TestApplyKeepsPending: an apply between the two rollbacks keeps the record of the skipped
-// file, also when it is cut off.
-func TestApplyKeepsPending(t *testing.T) {
-	claude := config.Config{Harnesses: config.Names{"claude"}}
-	for _, stop := range []int{0, 1, 2, 3} {
+// TestRollbackOfTwo: of two files, the second rollback changes only the one that was skipped,
+// wherever the first one was cut off.
+func TestRollbackOfTwo(t *testing.T) {
+	for n := 1; ; n++ {
 		dir := home(t, map[string]string{claudeFile: mine})
-		apply(t, dir, claude, "")
-		changed := strings.Replace(text(dir+"/"+claudeFile), "--agent claude", "--agent claude && my-notify", 1)
-		write(t, dir+"/"+claudeFile, changed)
-		apply(t, dir, claude, "claude/stop")
+		apply(t, dir, both, "")
 		ours := text(dir + "/" + claudeFile)
 		write(t, dir+"/"+claudeFile, ours[1:])
+		stopped := cut(t, n, func() (*Job, error) { return Undo(dir) })
 		undo(t, dir)
-		if stop == 0 { // the second rollback is cut off, and the user changes their mind
-			write(t, dir+"/"+claudeFile, ours)
-			os.Rename(state(dir, lastFile), state(dir, runFile))
-			do(t, func() (*Job, error) { return Resume(dir) }).has(t, string(Present))
-		} else {
-			count := 0
-			step = func() {
-				if count++; count == stop {
-					panic("stop")
-				}
-			}
-			func() {
-				defer func() { step = func() {}; recover() }()
-				apply(t, dir, both, "")
-			}()
-			if !Unfinished(dir) {
-				t.Fatalf("not cut off at %d", stop)
-			}
-			do(t, func() (*Job, error) { return Resume(dir) })
-			if n := strings.Count(text(dir+"/"+codexFile), "pf hook"); n != 5 {
-				t.Errorf("Codex has %d hooks", n)
-			}
-			write(t, dir+"/"+claudeFile, ours)
-		}
-		undo(t, dir)
-		if now := text(dir + "/" + claudeFile); now != changed {
-			t.Errorf("stop %d: got\n%s", stop, now)
-		}
 		if _, err := os.Stat(dir + "/.codex"); err == nil {
-			t.Error("Codex's folder stayed")
+			t.Errorf("stop %d: Codex is not undone", n)
 		}
-		// pf still knows that the user changed the hook, and did not take anything out.
-		if j, _ := Plan(dir, claude, ""); !strings.Contains(j.Text, "stop        "+string(Changed)) || strings.Count(j.Text, string(Present)) != 4 {
-			t.Errorf("stop %d: got\n%s", stop, j.Text)
+		write(t, dir+"/"+codexFile, "{\"new\": 1}") // not a part of this rollback any more
+		write(t, dir+"/"+claudeFile, ours)
+		if j := undo(t, dir); strings.Contains(j.Text, "Codex") || text(dir+"/"+claudeFile) != mine || open(t, dir) != "" {
+			t.Errorf("stop %d: got\n%s", n, j.Text)
 		}
-	}
-}
-
-// TestSkippedCutOff: a rollback of a cut-off run skips a file. The run stays cut off, so the
-// older record stays too, and an apply can still put the hooks in.
-func TestSkippedCutOff(t *testing.T) {
-	for _, next := range []string{"apply", "rollback"} {
-		dir := home(t, map[string]string{claudeFile: mine})
-		apply(t, dir, config.Default(), "")
-		changed := strings.Replace(text(dir+"/"+claudeFile), "--agent claude", "--agent claude && my-notify", 1)
-		write(t, dir+"/"+claudeFile, changed)
-		apply(t, dir, config.Default(), "claude/stop")
-		write(t, dir+"/"+codexFile, "{}")
-		step = func() { panic("stop") }
-		func() {
-			defer func() { step = func() {}; recover() }()
-			apply(t, dir, both, "")
-		}()
-		write(t, dir+"/"+codexFile, "{")
-		undo(t, dir).has(t, "skipped")
-		write(t, dir+"/"+codexFile, "{}")
-		if next == "apply" {
-			do(t, func() (*Job, error) { return Resume(dir) })
-			if n := strings.Count(text(dir+"/"+codexFile), "pf hook"); n != 5 || Unfinished(dir) {
-				t.Errorf("Codex has %d hooks", n)
-			}
-			continue
+		if j, _ := Plan(dir, both, ""); j.Changes != 10 {
+			t.Errorf("stop %d: got\n%s", n, j.Text)
 		}
-		undo(t, dir)
-		undo(t, dir)
-		if now := text(dir + "/" + claudeFile); now != changed || text(dir+"/"+codexFile) != "{}" {
-			t.Errorf("got\n%s", now)
+		if !stopped {
+			break
 		}
 	}
 }
 
-// TestPendingNotes: after the second rollback, pf has no hooks in the file and knows it.
-func TestPendingNotes(t *testing.T) {
+// TestForget: a rollback gives up on a file, and pf goes on with the hooks that are in it.
+func TestForget(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
-	apply(t, dir, config.Default(), "")
+	apply(t, dir, both, "")
 	ours := text(dir + "/" + claudeFile)
 	write(t, dir+"/"+claudeFile, ours[1:])
 	undo(t, dir)
-	apply(t, dir, both, "")
+	j, _ := Undo(dir)
+	j.Forget = true
+	if err := j.Do(); err != nil || open(t, dir) != "" {
+		t.Fatal(err, open(t, dir))
+	}
 	write(t, dir+"/"+claudeFile, ours)
-	hooks[4].timeout = 700 // until then it knows its hooks, so a newer pf can update them
-	j, _ := Plan(dir, config.Config{Harnesses: config.Names{"claude"}}, "")
-	hooks[4].timeout = 600
-	j.has(t, "stop        "+string(Update))
-	undo(t, dir)
-	if j, _ := Plan(dir, config.Default(), ""); text(dir+"/"+claudeFile) != mine || j.Changes != 5 {
+	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != 5 || strings.Count(j.Text, string(Present)) != 5 {
 		t.Errorf("got\n%s", j.Text)
+	}
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); now != mine {
+		t.Errorf("got\n%s", now)
+	}
+}
+
+// TestSkippedApply: an apply is cut off, and then it cannot get to the file. Nobody can tell
+// whether it wrote the hooks, so pf must neither forget them nor think that the user took
+// them out.
+func TestSkippedApply(t *testing.T) {
+	for _, way := range []string{"finish", "undo", "forget"} {
+		for n := 1; n < 5; n++ {
+			dir := home(t, map[string]string{claudeFile: mine})
+			cut(t, n, func() (*Job, error) { return Plan(dir, both, "") })
+			wrote := text(dir + "/" + claudeFile)
+			write(t, dir+"/"+claudeFile, wrote[1:])
+			switch j, err := Undo(dir); {
+			case err != nil:
+				t.Fatal(err)
+			case way == "finish":
+				resume(t, dir).has(t, "skipped")
+			case way == "undo":
+				undo(t, dir)
+				if open(t, dir) != Apply { // last.json is still that of an older run
+					t.Error("the apply did not stay open")
+				}
+				resume(t, dir)
+			default:
+				j.Forget = true
+				if err := j.Do(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind := open(t, dir); kind != "" {
+				t.Errorf("%s at %d: the %s stayed open", way, n, kind)
+			}
+			write(t, dir+"/"+claudeFile, wrote)
+			name := fmt.Sprintf("%s at %d", way, n)
+			if j, _ := Plan(dir, both, ""); strings.Contains(j.Text, string(Gone)) || strings.Contains(j.Text, string(Changed)) {
+				t.Errorf("%s: got\n%s", name, j.Text)
+			}
+			uninstall(t, dir)
+			if now := text(dir + "/" + claudeFile); now != mine {
+				t.Errorf("%s, uninstalled:\n%s", name, now)
+			}
+		}
+	}
+}
+
+// TestUninstallIsExact: whatever happened since, a file that nobody else changed ends up as
+// it was, and pf keeps nothing.
+func TestUninstallIsExact(t *testing.T) {
+	for _, before := range []string{"none", mine, loose, "", "\n", "{}", "{\n}\n", `{"hooks":{}}`, `{"hooks":{"Stop":[ ]}}`, "{\r\n\t\"a\": 1\r\n}", `{"a": 1e400}`} {
+		files := map[string]string{claudeFile: before}
+		if before == "none" {
+			files = nil
+		}
+		dir := home(t, files)
+		start := tree(t, dir)
+		write(t, state(dir, "hooks/session.json"), "{}")
+		claude := config.Config{Harnesses: config.Names{"claude"}}
+		hooks[4].timeout = 500
+		apply(t, dir, claude, "")
+		hooks[4].timeout = 600
+		apply(t, dir, claude, "") // a newer pf
+		apply(t, dir, claude, "") // nothing to do
+		if j, _ := Remove(dir); before == "none" != strings.Contains(j.Text, "deletes it") {
+			t.Errorf("%q: got\n%s", before, j.Text)
+		}
+		uninstall(t, dir)
+		same(t, fmt.Sprintf("%q", before), tree(t, dir), start)
+		if _, err := os.Stat(state(dir, "")); err == nil {
+			t.Errorf("%q: pf's folder stayed", before)
+		}
+		if j := uninstall(t, dir); j.Text != "" || j.Changes != 0 {
+			t.Errorf("a second uninstall:\n%s", j.Text)
+		}
+	}
+}
+
+// TestUninstallAfterSaves: an app saves the file between and after the applies.
+func TestUninstallAfterSaves(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: "{\n  \"hooks\": {}\n}\n"})
+	save := func(key string) {
+		old := text(dir + "/" + claudeFile)
+		write(t, dir+"/"+claudeFile, strings.Replace(old, "{\n", "{\n  \""+key+"\": 1,\n", 1))
+	}
+	apply(t, dir, config.Default(), "")
+	save("a")
+	hooks[4].timeout = 700
+	apply(t, dir, config.Default(), "")
+	hooks[4].timeout = 600
+	saved := text(dir + "/" + claudeFile)
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); now != "{\n  \"a\": 1,\n  \"hooks\": {}\n}\n" {
+		t.Errorf("got\n%s\nfrom\n%s", now, saved)
+	}
+	apply(t, dir, config.Default(), "")
+	save("b")
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); now != "{\n  \"b\": 1,\n  \"a\": 1,\n  \"hooks\": {}\n}\n" {
+		t.Errorf("got\n%s", now)
+	}
+}
+
+// TestUninstallChangedHook: a hook that the user changed stays, unless pf wrote over it.
+func TestUninstallChangedHook(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, config.Default(), "")
+	changed := strings.Replace(text(dir+"/"+claudeFile), `"timeout": 600`, `"timeout": 601`, 1)
+	write(t, dir+"/"+claudeFile, changed)
+	apply(t, dir, config.Default(), "")
+	j, _ := Remove(dir)
+	if j.has(t, "stop        "+string(Changed)); j.Changes != 4 || !j.Kept {
+		t.Errorf("got\n%s", j.Text)
+	}
+	apply(t, dir, config.Default(), "claude/stop")
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); now != mine {
+		t.Errorf("got\n%s", now)
+	}
+	apply(t, dir, config.Default(), "")
+	write(t, dir+"/"+claudeFile, changed)
+	uninstall(t, dir)
+	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !strings.Contains(now, "601") {
+		t.Errorf("got\n%s", now)
+	}
+}
+
+// TestUninstallMovedFile: the user moved the file to their dotfiles and linked it.
+func TestUninstallMovedFile(t *testing.T) {
+	for before, want := range map[string]string{mine: mine, "": "{}\n"} { // "" is no file
+		dir := home(t, map[string]string{claudeFile: before, "dotfiles/x": ""})
+		if before == "" {
+			os.RemoveAll(dir + "/.claude")
+		}
+		apply(t, dir, config.Config{Harnesses: config.Names{"claude"}}, "")
+		os.Rename(dir+"/"+claudeFile, dir+"/dotfiles/s.json")
+		os.Symlink("../dotfiles/s.json", dir+"/"+claudeFile)
+		uninstall(t, dir).has(t, "the real file is ~/dotfiles/s.json")
+		if now := text(dir + "/" + claudeFile); now != want {
+			t.Errorf("got %q, not %q", now, want)
+		}
+	}
+}
+
+// TestSkippedUninstall: the other files go, and the next uninstall gets the last one.
+func TestSkippedUninstall(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, both, "")
+	ours := text(dir + "/" + claudeFile)
+	write(t, dir+"/"+claudeFile, "{")
+	uninstall(t, dir).has(t, "skipped")
+	uninstall(t, dir).has(t, "skipped") // nothing else to do
+	apply(t, dir, both, "")
+	write(t, dir+"/"+codexFile, "{")
+	if uninstall(t, dir); text(state(dir, lastFile)) == "" {
+		t.Error("an uninstall that did nothing removed the record of the last run")
+	}
+	os.RemoveAll(dir + "/.codex")
+	uninstall(t, dir)
+	if _, err := os.Stat(dir + "/.codex"); err == nil {
+		t.Error("Codex's folder stayed")
+	}
+	write(t, dir+"/"+claudeFile, ours)
+	apply(t, dir, both, "")
+	write(t, dir+"/"+claudeFile, "{")
+	cut(t, 2, func() (*Job, error) { return Remove(dir) })
+	write(t, dir+"/"+claudeFile, ours)
+	if j := resume(t, dir); !j.More || strings.Contains(j.Text, "Claude") {
+		t.Errorf("the rest of a cut-off uninstall: more %v\n%s", j.More, j.Text)
+	}
+	if j := uninstall(t, dir); j.More || text(dir+"/"+claudeFile) != mine {
+		t.Errorf("got\n%s", text(dir+"/"+claudeFile))
+	}
+}
+
+// TestHarnessLeavesSettings: its hooks go with the next apply, and a rollback brings them back.
+func TestHarnessLeavesSettings(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine, codexFile: loose})
+	apply(t, dir, both, "")
+	after := tree(t, dir)
+	only := config.Config{Harnesses: config.Names{"claude"}}
+	j := apply(t, dir, only, "")
+	if j.has(t, "hooks.json (not in your settings any more)"); j.Changes != 5 || text(dir+"/"+codexFile) != loose {
+		t.Errorf("got\n%s", j.Text)
+	}
+	undo(t, dir)
+	same(t, "undone", tree(t, dir), after)
+	apply(t, dir, only, "")
+	if j := apply(t, dir, only, ""); j.Changes != 0 || strings.Contains(j.Text, "Codex") {
+		t.Errorf("again:\n%s", j.Text)
+	}
+	if j := apply(t, dir, config.Config{}, "claude/stop"); j.Changes != 0 {
+		t.Errorf("--overwrite did something else:\n%s", j.Text)
+	}
+	if j := apply(t, dir, both, ""); j.Changes != 5 {
+		t.Errorf("back in the settings:\n%s", j.Text)
+	}
+	if j := apply(t, dir, config.Config{}, ""); j.Changes != 10 || j.Calls || text(dir+"/"+claudeFile) != mine {
+		t.Errorf("no harness:\n%s", j.Text)
+	}
+	// With auto, a harness that pf does not find now is not one that the user took out.
+	apply(t, dir, both, "")
+	t.Setenv("CODEX_HOME", dir+"/elsewhere")
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || !strings.Contains(text(dir+"/"+codexFile), "pf hook") {
+		t.Errorf("auto:\n%s", j.Text)
 	}
 }
 
@@ -578,7 +769,7 @@ func TestNewerPf(t *testing.T) {
 		t.Errorf("undone:\n%s", text(dir+"/"+claudeFile))
 	}
 	// The same with a file that came from another machine, so this one has no note of it.
-	os.Remove(state(dir, installedFile))
+	os.Remove(state(dir, notesFile))
 	hooks[4].timeout = 500
 	apply(t, dir, config.Default(), "")
 	hooks[4].timeout = 600
@@ -667,8 +858,8 @@ func TestLinksAndBrokenFiles(t *testing.T) {
 	os.Remove(dir + "/" + codexFile)
 	os.Symlink("../new.json", dir+"/"+codexFile)
 	undo(t, dir).has(t, "now leads to")
-	if text(dir+"/new.json") != "{}" || Unfinished(dir) {
-		t.Error("the rollback did not end, or changed another file")
+	if text(dir+"/new.json") != "{}" || open(t, dir) != Rollback {
+		t.Error("the rollback ended, or changed another file")
 	}
 	os.Remove(dir + "/" + codexFile)
 	os.Symlink("../dotfiles/hooks.json", dir+"/"+codexFile)
@@ -708,7 +899,8 @@ func TestBrokenRecord(t *testing.T) {
 	apply(t, dir, config.Default(), "")
 	write(t, dir+"/"+claudeFile, "{ broken")
 	undo(t, dir).has(t, "skipped: it is not valid JSON")
-	for file, content := range map[string]string{lastFile: `{"version": 2}`, installedFile: "{"} {
+	os.Remove(state(dir, runFile))
+	for file, content := range map[string]string{lastFile: `{"version": 2}`, notesFile: "{"} {
 		write(t, state(dir, file), content)
 	}
 	if _, err := Undo(dir); err == nil || !strings.Contains(err.Error(), "another version") {

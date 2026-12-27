@@ -3,8 +3,8 @@
 One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
 other harnesses, in one program called `pf`.
 
-**Not ready to install.** There is no release and no uninstall yet. So far `pf` adds its hooks to
-Claude Code and Codex, takes them back, runs them, and changes its own settings.
+**Not ready to install.** There is no release yet. So far `pf` adds its hooks to Claude Code and
+Codex, takes them out again, runs them, and changes its own settings.
 
 ## Add the hooks
 
@@ -12,26 +12,30 @@ Claude Code and Codex, takes them back, runs them, and changes its own settings.
 pf apply --dry-run    # show the plan
 pf apply              # show it, ask, and do it
 pf rollback           # undo the last apply
+pf uninstall          # take out every hook that pf added
 ```
 
-Both commands need `--yes` when there is no terminal to ask in.
+Each of them needs `--yes` when there is no terminal to ask in.
 
 - Your own hooks and settings stay as they are, and yours come first.
 - If you changed or removed a hook of `pf`'s, it stays the way you made it.
   `pf apply --overwrite claude/stop` puts that one back.
-- `pf rollback` leaves your later changes to the file alone. If there are none, the file is the same
-  as before, byte for byte.
-- If a run is cut off, the next command says so. `pf apply` puts its changes in, and `pf rollback`
-  takes them back.
-- `pf` keeps a copy of each file it changed in `~/.local/state/pathfinder`, for the rollback. Only you
+- `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the
+  file is the same as before, byte for byte.
+- `pf uninstall` also removes what `pf` keeps in `~/.local/state/pathfinder`, so there is no rollback
+  of it. Your settings and the program stay. A hook of `pf`'s that you changed stays too, and still
+  calls the program.
+- If you take a harness out of the settings, the next `pf apply` takes its hooks out.
+- If a run is cut off, the next command says so. The same command finishes it. `pf rollback` can also
+  undo an apply or an uninstall that was cut off.
+- `pf` keeps a copy of each file it changed in `~/.local/state/pathfinder`, to put it back. Only you
   can read it. It can hold keys, if your settings do.
 - Harnesses can stay open. If an app saves one of these files in the same instant as `pf`, that save
   can be lost.
-- If you take a harness out of the settings, its hooks stay in place for now.
 - A link stays a link. The plan names the real file behind it.
-- A file that is not valid JSON is skipped, and the plan says why. So is a link that moved since the
-  last run, in a rollback. Fix that and run the command again: the rollback keeps its record until
-  then, or until a new apply changes that same file.
+- A file that is not valid JSON is skipped, and the plan says why. A rollback also skips a link that
+  moved since the last run. It then stays open: fix the file and run `pf rollback` again, or
+  give up on that file with `pf rollback --forget`.
 - The hooks call `~/.local/bin/pf`. `pf apply` stops if that is a different program, because
   that could block every command of your agents.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses.

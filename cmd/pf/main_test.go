@@ -105,8 +105,8 @@ func TestApply(t *testing.T) {
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
 	ours := file()
 	os.WriteFile(home+"/.claude/settings.json", []byte("{"), 0o600)
-	tryAll(t, home, []try{{"rollback --yes", "", "keeps the record", "cannot change every file"},
-		{"apply --yes", "", "nothing to do", "cannot change every file"}})
+	tryAll(t, home, []try{{"apply --yes", "", "nothing to do", "cannot change every file"},
+		{"rollback --yes", "", "keeps the record", "cannot change every file"}})
 	os.WriteFile(home+"/.claude/settings.json", []byte(ours), 0o600)
 	tryAll(t, home, []try{{"rollback --yes", "", "Done.", ""}})
 	unchanged("after the second rollback")
@@ -158,7 +158,7 @@ func TestChangeWhileAsking(t *testing.T) {
 	// Another pf starts a run in the meantime, and is cut off.
 	other := reader(func() {
 		os.MkdirAll(home+"/.local/state/pathfinder", 0o700)
-		os.WriteFile(home+"/.local/state/pathfinder/run.json", []byte(`{"version": 1}`), 0o600)
+		os.WriteFile(home+"/.local/state/pathfinder/run.json", []byte(`{"version": 1, "kind": "apply"}`), 0o600)
 	})
 	err = cli{home, other, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply", "--overwrite", "claude/guard"})
 	if err == nil || !strings.Contains(err.Error(), "another pf ran") {
@@ -166,25 +166,77 @@ func TestChangeWhileAsking(t *testing.T) {
 	}
 }
 
-// TestCutOff: the next command says that a run was cut off, and what to do.
+// TestCutOff: the next command says that a run is not finished, and what to do.
 func TestCutOff(t *testing.T) {
 	home := newHome(t, true)
 	state := home + "/.local/state/pathfinder/"
+	settings := home + "/.claude/settings.json"
+	// The last step of an apply is the rename to last.json.
+	reopen := func() { os.Rename(state+"last.json", state+"run.json") }
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
-	os.Rename(state+"last.json", state+"run.json") // as if the last step never came
+	reopen()
 	tryAll(t, home, []try{
-		{"config get hooks.check", "", "`pf apply` puts its changes in", ""},
-		{"apply --overwrite claude/stop", "", "", "cut off"},
-		{"apply", "", "This puts its changes in", "needs --yes"},
-		{"rollback --dry-run", "", "The last run was cut off. This takes its changes back", ""},
+		{"config get hooks.check", "", "`pf apply` finishes it, and `pf rollback` undoes it", ""},
+		{"apply --overwrite claude/stop", "", "", "not finished"},
+		{"uninstall --yes", "", "", "the last apply is not finished"},
+		{"apply", "", "This finishes it", "needs --yes"},
+		{"rollback --dry-run", "", "The last apply is not finished. This undoes it", ""},
 		{"apply --yes", "", "Done.", ""},
 		{"apply", "", "nothing to do", ""},
-		{"rollback --yes", "", "This undoes the last run", ""},
-		{"apply --yes", "", "Done.", ""},
 	})
-	os.Rename(state+"last.json", state+"run.json")
+	ours, _ := os.ReadFile(settings)
+	os.WriteFile(settings, []byte("{"), 0o600)
+	tryAll(t, home, []try{
+		{"rollback --yes", "", "pf keeps the record", "cannot change every file"},
+		{"apply --yes", "", "", "`pf rollback --forget`"},
+		{"rollback --yes", "", "This finishes it", "cannot change every file"},
+		{"rollback --yes --forget", "", "Done, except", "cannot change every file"},
+		{"rollback --yes", "", "no run to undo", ""},
+	})
+	os.WriteFile(settings, ours, 0o600)
+	tryAll(t, home, []try{{"apply --yes", "", "already there", ""}, {"apply --forget", "", "", "do not know those options"}})
+	// Another program takes pf's place before the run is finished.
+	os.WriteFile(settings, []byte("{}"), 0o600)
+	tryAll(t, home, []try{{"uninstall --yes", "", "out already", ""}, {"apply --yes", "", "Done.", ""}})
+	reopen()
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
-	tryAll(t, home, []try{{"apply --yes", "", "puts its changes in", "another program"}})
+	tryAll(t, home, []try{{"apply --yes", "", "This finishes it", "another program"}, {"rollback --yes", "", "Done.", ""}})
+}
+
+func TestUninstall(t *testing.T) {
+	home := newHome(t, true)
+	tryAll(t, home, []try{
+		{"uninstall --yes", "", "nothing to do", ""},
+		{"apply --yes", "", "Done.", ""},
+		{"uninstall --dry-run", "", "take out", ""},
+		{"uninstall", "", "take out", "needs --yes"},
+		{"uninstall", "y\n", "Done.\nYour settings are still in", ""},
+		{"rollback --yes", "", "no run to undo", ""},
+	})
+	if data, _ := os.ReadFile(home + "/.claude/settings.json"); string(data) != "{}\n" {
+		t.Errorf("got %s", data)
+	}
+	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
+		t.Error("pf's folder stayed")
+	}
+	// The user changed a hook, and another program took pf's place. The rest still goes.
+	program, _ := os.ReadFile(home + "/.local/bin/pf")
+	os.WriteFile(home+"/.local/bin/pf.old", program, 0o755)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	data, _ := os.ReadFile(home + "/.claude/settings.json")
+	os.WriteFile(home+"/.claude/settings.json", bytes.Replace(data, []byte("600"), []byte("601"), 1), 0o600)
+	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
+	tryAll(t, home, []try{{"uninstall --yes", "", "The hooks that you changed still call pf", ""}})
+	// A rollback that brings hooks back needs pf in its place.
+	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
+	ours, _ := os.ReadFile(home + "/.local/bin/pf.old")
+	os.WriteFile(home+"/.local/bin/pf", ours, 0o755)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}, {"config set harnesses ,", "", "", ""},
+		{"apply --yes", "", "not in your settings any more", ""}})
+	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
+	tryAll(t, home, []try{{"rollback --yes", "", "put back as it was", "another program"}})
+	// Without a harness, an apply takes the hooks out, and also needs no pf.
+	tryAll(t, home, []try{{"config set harnesses ,", "", "", ""}, {"apply", "", "No harness", ""}})
 }
 
 // TestLockHeld: a second pf waits for the first, and does nothing when that takes too long.
@@ -202,7 +254,17 @@ func TestLockHeld(t *testing.T) {
 	if unlock, err = edit.Lock(home, time.Second); err != nil {
 		t.Error(err)
 	} else {
+		// An uninstall removes the file while others wait. Of those, still one at a time goes on.
+		held := make(chan func())
+		go func() { second, _ := edit.Lock(home, 5*time.Second); held <- second }()
+		time.Sleep(50 * time.Millisecond)
+		os.Remove(home + "/.local/state/pathfinder/lock")
 		unlock()
+		second := <-held
+		if _, err := edit.Lock(home, 50*time.Millisecond); err == nil {
+			t.Error("two locks at one time after an uninstall")
+		}
+		second()
 	}
 }
 
