@@ -2,6 +2,9 @@ package setup
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +15,31 @@ import (
 	"github.com/jzetterman/pathfinder/internal/hook"
 )
 
+const (
+	claudeFile = ".claude/settings.json"
+	codexFile  = ".codex/hooks.json"
+)
+
+// mine is a user's settings file with a hook of their own.
+const mine = `{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "say done && true"}]}
+    ]
+  },
+  "theme": "dark"
+}
+`
+
+// loose has empty places with spaces in them, which a rollback must give back too.
+const loose = "{ \"theme\": \"light\",\n    \"hooks\": { \"Stop\": [ ], \"PreToolUse\": [\n\n ] } }"
+
+var both = config.Config{Harnesses: config.Names{"claude", "codex"}}
+
 // home is a new home folder with these files, and no harness on PATH.
 func home(t *testing.T, files map[string]string) string {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -22,135 +48,439 @@ func home(t *testing.T, files map[string]string) string {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
 	for name, text := range files {
-		os.MkdirAll(filepath.Dir(dir+"/"+name), 0o755)
-		if err := os.WriteFile(dir+"/"+name, []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		write(t, dir+"/"+name, text)
 	}
 	return dir
 }
 
-func states(f File) (out string) {
-	for _, p := range f.Parts {
-		out += p.Name + ": " + string(p.State) + "; "
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func text(path string) string {
+	data, _ := os.ReadFile(path)
+	return string(data)
+}
+
+// tree gives every file and folder outside pf's own folder.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		name := strings.TrimPrefix(path, dir)
+		if name == "/.local" {
+			return fs.SkipDir
+		}
+		if out[name] = "folder"; d.Type().IsRegular() {
+			out[name] = text(path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
 
-const all = "guard: add; post-edit: add; post-merge: add; turn-start: add; stop: add; "
-
-func TestPlan(t *testing.T) {
-	mine := "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      {\"hooks\": [{\"type\": \"command\", \"command\": \"say done\"}]}\n    ]\n  },\n  \"theme\": \"dark\"\n}\n"
-	dir := home(t, map[string]string{".claude/settings.json": mine, "bin/codex": "#!/bin/sh\n"})
-	files := Plan(dir, config.Default())
-	if len(files) != 2 || files[0].New || !files[1].New || files[1].Next == "" {
-		t.Fatalf("got %+v", files)
-	}
-	for _, f := range files {
-		if states(f) != all || f.Err != nil || !f.Changes() {
-			t.Errorf("%s: %s %v", f.Title, states(f), f.Err)
+func same(t *testing.T, what string, got, want map[string]string) {
+	t.Helper()
+	for _, name := range append(keys(got), keys(want)...) {
+		if got[name] != want[name] {
+			t.Errorf("%s: %s is\n%q\nnot\n%q", what, name, got[name], want[name])
+			return
 		}
-	}
-	// The user's hook stays first, and each line of the file is still there, in order.
-	rest := files[0].After
-	for line := range strings.SplitSeq(strings.TrimSpace(mine), "\n") {
-		_, after, ok := strings.Cut(rest, strings.TrimSuffix(line, ","))
-		if !ok {
-			t.Fatalf("lost %q in\n%s", line, files[0].After)
-		}
-		rest = after
-	}
-	// A second run finds all of it.
-	os.WriteFile(dir+"/.claude/settings.json", []byte(files[0].After), 0o600)
-	again := Plan(dir, config.Default())[0]
-	if again.Changes() || again.Next != "" || states(again) != strings.ReplaceAll(all, "add", "already there") {
-		t.Errorf("again: %+v", again.Parts)
-	}
-	if _, err := os.Stat(dir + "/.codex"); err == nil {
-		t.Error("the plan made a folder")
 	}
 }
 
-func TestPlanLeavesYourChange(t *testing.T) {
-	first := Plan(home(t, map[string]string{".claude/x": ""}), config.Default())[0].After
+func keys(m map[string]string) (out []string) {
+	for k := range maps.Keys(m) {
+		out = append(out, k)
+	}
+	return out
+}
+
+// do works out a job and carries it out.
+func do(t *testing.T, build func() (*Job, error)) *Job {
+	t.Helper()
+	j, err := build()
+	if err != nil || j == nil {
+		t.Fatal(j, err)
+	}
+	if err := j.Do(); err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func apply(t *testing.T, dir string, cfg config.Config, only string) *Job {
+	t.Helper()
+	return do(t, func() (*Job, error) { return Plan(dir, cfg, only) })
+}
+
+func undo(t *testing.T, dir string) *Job {
+	t.Helper()
+	return do(t, func() (*Job, error) { return Undo(dir) })
+}
+
+func (j *Job) has(t *testing.T, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(j.Text, want) {
+			t.Errorf("no %q in\n%s", want, j.Text)
+		}
+	}
+}
+
+func TestApplyAndUndo(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine, "bin/codex": "#!/bin/sh\n"})
+	before := tree(t, dir)
+	j := apply(t, dir, config.Default(), "")
+	if j.Changes != 10 || strings.Count(j.Text, " add\n") != 10 {
+		t.Errorf("%d changes\n%s", j.Changes, j.Text)
+	}
+	j.has(t, "~/.codex/hooks.json (new file)", "/hooks")
+	// The user's hook stays first, and each line of the file is still there, in order.
+	rest := text(dir + "/" + claudeFile)
+	for line := range strings.SplitSeq(strings.TrimSpace(mine), "\n") {
+		_, after, ok := strings.Cut(rest, strings.TrimSuffix(line, ","))
+		if !ok {
+			t.Fatalf("lost %q in\n%s", line, text(dir+"/"+claudeFile))
+		}
+		rest = after
+	}
+	// A second run has nothing to do, and keeps the first one for a rollback.
+	after := tree(t, dir)
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != 10 {
+		t.Errorf("again: %d changes\n%s", j.Changes, j.Text)
+	}
+	same(t, "again", tree(t, dir), after)
+	for _, name := range []string{lastFile, installedFile} {
+		if info, err := os.Stat(state(dir, name)); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", name, info, err)
+		}
+	}
+	undo(t, dir)
+	same(t, "undone", tree(t, dir), before)
+	if j, err := Undo(dir); j != nil || err != nil {
+		t.Errorf("a second undo: %v %v", j, err)
+	}
+}
+
+func TestUndoIsExact(t *testing.T) {
+	for _, before := range []string{loose, "", "\n", "{}", "{\n}\n", `{"hooks":{"Stop":[ ]}}`, "{\r\n\t\"a\": 1\r\n}"} {
+		dir := home(t, map[string]string{claudeFile: before})
+		apply(t, dir, config.Default(), "")
+		if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 5 || !json.Valid([]byte(now)) {
+			t.Errorf("%q became %q", before, now)
+		}
+		undo(t, dir)
+		if now := text(dir + "/" + claudeFile); now != before {
+			t.Errorf("%q came back as %q", before, now)
+		}
+		if _, err := os.Stat(dir + "/" + claudeFile); err != nil {
+			t.Errorf("%q: %v", before, err)
+		}
+	}
+}
+
+// TestStopAnywhere stops a run after each change on the disk, and then finishes or undoes it.
+// The rollback of a finished run is stopped the same way.
+func TestStopAnywhere(t *testing.T) {
+	start := func() string { return home(t, map[string]string{claudeFile: mine, ".codex/x": ""}) }
+	dir := start()
+	before := tree(t, dir)
+	apply(t, dir, both, "")
+	after := tree(t, dir)
+
+	// cut runs the job and stops it at step n. It reports whether the job got that far.
+	cut := func(n int, build func() (*Job, error)) (stopped bool) {
+		j, err := build()
+		if err != nil || j == nil {
+			t.Fatal(j, err)
+		}
+		count := 0
+		step = func() {
+			if count++; count == n {
+				panic("stop")
+			}
+		}
+		defer func() { step = func() {}; stopped = recover() != nil }()
+		if err := j.Do(); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	}
+	for _, way := range []string{"apply", "rollback"} {
+		steps := 0
+		for n := 1; ; n++ {
+			run := func() (string, bool) {
+				dir := start()
+				if way == "apply" {
+					return dir, cut(n, func() (*Job, error) { return Plan(dir, both, "") })
+				}
+				apply(t, dir, both, "")
+				return dir, cut(n, func() (*Job, error) { return Undo(dir) })
+			}
+			dir, stopped := run()
+			if !stopped {
+				break
+			}
+			steps++
+			name := fmt.Sprintf("%s stopped at %d", way, n)
+			if !Unfinished(dir) { // the last step
+				same(t, name, tree(t, dir), map[string]map[string]string{"apply": after, "rollback": before}[way])
+				continue
+			}
+			do(t, func() (*Job, error) { return Resume(dir) })
+			same(t, name+", finished", tree(t, dir), after)
+			if j := apply(t, dir, both, ""); j.Changes != 0 {
+				t.Errorf("%s, finished: left\n%s", name, j.Text)
+			}
+			undo(t, dir)
+			same(t, name+", finished and undone", tree(t, dir), before)
+
+			dir, _ = run()
+			write(t, dir+"/.claude/.pf-write-1", "a write that was killed")
+			undo(t, dir)
+			same(t, name+", undone", tree(t, dir), before)
+
+			// An app saves its settings its own way before the next command.
+			dir, _ = run()
+			var settings map[string]any
+			json.Unmarshal([]byte(text(dir+"/"+claudeFile)), &settings)
+			settings["theme"] = "light"
+			data, _ := json.Marshal(settings)
+			write(t, dir+"/"+claudeFile, string(data))
+			undo(t, dir)
+			var got, want map[string]any
+			json.Unmarshal([]byte(text(dir+"/"+claudeFile)), &got)
+			json.Unmarshal([]byte(strings.Replace(mine, "dark", "light", 1)), &want)
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("%s, app saved, undone:\n%v\n%v", name, got, want)
+			}
+		}
+		if steps < 5 {
+			t.Errorf("%s has only %d steps", way, steps)
+		}
+	}
+}
+
+// TestAppSavesDuringRun: the app writes between the plan and pf's own write.
+func TestAppSavesDuringRun(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	saves := func(content string) {
+		count := 0
+		step = func() {
+			if count++; count == 1 { // the record is on the disk, the file is not
+				write(t, dir+"/"+claudeFile, content)
+			}
+		}
+		t.Cleanup(func() { step = func() {} })
+	}
+	claude := config.Config{Harnesses: config.Names{"claude"}}
+	saves(loose)
+	apply(t, dir, claude, "")
+	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "light") || strings.Count(now, "pf hook") != 5 {
+		t.Errorf("got\n%s", now)
+	}
+	undo(t, dir)
+	if now := text(dir + "/" + claudeFile); now != loose {
+		t.Errorf("undone:\n%s", now)
+	}
+	// Now the save has a hook of ours that the plan did not show.
+	saves(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "pf hook stop --mine"}]}]}}`)
+	j, err := Plan(dir, claude, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "stop is not what the plan showed") {
+		t.Errorf("got %v", err)
+	}
+	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !Unfinished(dir) {
+		t.Errorf("got\n%s", now)
+	}
+	undo(t, dir)
+	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "--mine") || Unfinished(dir) {
+		t.Errorf("undone:\n%s", now)
+	}
+}
+
+func TestYourChangeStays(t *testing.T) {
 	for name, c := range map[string]struct{ old, new, hook string }{
 		"a longer limit":  {`"timeout": 600`, `"timeout": 900`, "stop"},
 		"another matcher": {`"matcher": "Bash"`, `"matcher": "Bash|Zsh"`, "post-merge"},
 		"another path":    {`~/.local/bin/pf hook guard`, `\"/opt/my tools/pf\" hook guard`, "guard"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			text := strings.Replace(first, c.old, c.new, 1)
-			f := Plan(home(t, map[string]string{".claude/settings.json": text}), config.Default())[0]
-			if f.Changes() {
-				t.Error("the file would change")
+			dir := home(t, map[string]string{claudeFile: mine})
+			apply(t, dir, config.Default(), "")
+			changed := strings.Replace(text(dir+"/"+claudeFile), c.old, c.new, 1)
+			write(t, dir+"/"+claudeFile, changed)
+			j := apply(t, dir, config.Default(), "")
+			j.has(t, fmt.Sprintf("%-10s  %s", c.hook, Changed), "--overwrite claude/"+c.hook)
+			if text(dir+"/"+claudeFile) != changed {
+				t.Error("pf changed the file")
 			}
-			for _, p := range f.Parts {
-				if want := map[bool]State{true: Changed, false: Present}[p.Name == c.hook]; p.State != want {
-					t.Errorf("%s: %s", p.Name, p.State)
-				}
+			// Overwrite puts ours back, and a rollback of that gives the change back.
+			if j := apply(t, dir, config.Default(), "claude/"+c.hook); j.Changes != 1 {
+				t.Errorf("overwrite:\n%s", j.Text)
+			}
+			if j := apply(t, dir, config.Default(), ""); strings.Count(j.Text, "already there") != 5 {
+				t.Errorf("after overwrite:\n%s", j.Text)
+			}
+			undo(t, dir)
+			if text(dir+"/"+claudeFile) != changed {
+				t.Errorf("undone:\n%s", text(dir+"/"+claudeFile))
 			}
 		})
 	}
-	// Another tool that puts its own hook in our group does not count as your change.
-	var file map[string]map[string][]map[string]any
-	json.Unmarshal([]byte(first), &file)
-	g := file["hooks"]["Stop"][0]
-	g["hooks"] = append([]any{map[string]any{"type": "command", "command": "other"}}, g["hooks"].([]any)...)
-	text, _ := json.Marshal(file)
-	if f := Plan(home(t, map[string]string{".claude/settings.json": string(text)}), config.Default())[0]; f.Changes() || f.Parts[4].State != Present {
-		t.Errorf("a shared group: %+v", f.Parts)
+}
+
+func TestRollbackKeepsYourChange(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, config.Default(), "")
+	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), `"timeout": 10,`, `"timeout": 11,`, 1))
+	undo(t, dir).has(t, fmt.Sprintf("%-10s  %s", "guard", Changed), "stop        take out")
+	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !strings.Contains(now, `"timeout": 11`) {
+		t.Errorf("got\n%s", now)
+	}
+}
+
+func TestTakenOutStaysOut(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, config.Default(), "")
+	write(t, dir+"/"+claudeFile, mine)
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, string(Gone)) != 5 {
+		t.Errorf("got\n%s", j.Text)
+	}
+	apply(t, dir, config.Default(), "claude/stop")
+	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 {
+		t.Errorf("got\n%s", now)
+	}
+	// Without the file, it is a new setup.
+	os.RemoveAll(dir + "/.claude")
+	if j := apply(t, dir, both, ""); j.Changes != 10 {
+		t.Errorf("got\n%s", j.Text)
+	}
+}
+
+// TestNewerPf: a hook from an older pf that the user left alone gets the new version.
+func TestNewerPf(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	hooks[4].timeout = 500
+	defer func() { hooks[4].timeout = 600 }()
+	apply(t, dir, config.Default(), "")
+	old := text(dir + "/" + claudeFile)
+	hooks[4].timeout = 600
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 1 {
+		t.Errorf("got\n%s", j.Text)
+	}
+	if now := text(dir + "/" + claudeFile); now != strings.Replace(old, "500", "600", 1) {
+		t.Errorf("got\n%s", now)
+	}
+	undo(t, dir).has(t, "stop        "+string(PutBack))
+	if text(dir+"/"+claudeFile) != old {
+		t.Errorf("undone:\n%s", text(dir+"/"+claudeFile))
+	}
+	// The same with a file that came from another machine, so this one has no note of it.
+	os.Remove(state(dir, installedFile))
+	hooks[4].timeout = 500
+	apply(t, dir, config.Default(), "")
+	hooks[4].timeout = 600
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 1 {
+		t.Errorf("from another machine:\n%s", j.Text)
+	}
+}
+
+// TestSharedGroup: another tool put its hook in our group.
+func TestSharedGroup(t *testing.T) {
+	dir := home(t, map[string]string{".claude/x": ""})
+	apply(t, dir, config.Default(), "")
+	const other = `{"type": "command", "command": "other"}, `
+	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), `"hooks": [`, `"hooks": [`+other, 1))
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != 5 {
+		t.Errorf("got\n%s", j.Text)
+	}
+	undo(t, dir)
+	var file any
+	json.Unmarshal([]byte(text(dir+"/"+claudeFile)), &file)
+	if got := fmt.Sprint(file); got != "map[hooks:map[PreToolUse:[map[hooks:[map[command:other type:command]]]]]]" {
+		t.Errorf("got %s", got)
 	}
 }
 
 func TestPlanChoosesHarnesses(t *testing.T) {
 	dir := home(t, map[string]string{".claude/x": "", "elsewhere/x": ""})
-	titles := func(cfg config.Config) (out string) {
-		for _, f := range Plan(dir, cfg) {
-			out += f.Title + " "
-		}
-		return out
-	}
-	for want, names := range map[string][]string{"Claude Code ": {"auto"}, "": {}, "Codex ": {"codex"}, "Claude Code Codex ": {"auto", "codex"}} {
-		if got := titles(config.Config{Harnesses: names}); got != want {
-			t.Errorf("%v: got %q", names, got)
+	for want, names := range map[string]config.Names{"claude": {"auto"}, "": {}, "codex": {"codex"}, "claude codex": {"auto", "codex"}} {
+		j, err := Plan(dir, config.Config{Harnesses: names}, "")
+		if err != nil || strings.Contains(j.Text, "Claude") != strings.Contains(want, "claude") ||
+			strings.Contains(j.Text, "Codex:") != strings.Contains(want, "codex") {
+			t.Errorf("%v: %v\n%s", names, err, j.Text)
 		}
 	}
 	t.Setenv("CODEX_HOME", dir+"/elsewhere")
-	if files := Plan(dir, config.Default()); len(files) != 2 || files[1].Path != dir+"/elsewhere/hooks.json" {
-		t.Errorf("got %+v", files)
+	j, _ := Plan(dir, config.Default(), "")
+	j.has(t, "Codex: ~/elsewhere/hooks.json")
+	if same := tree(t, dir); len(same) != 5 {
+		t.Errorf("the plan wrote something: %v", same)
 	}
 }
 
-func TestPlanSkips(t *testing.T) {
-	dir := home(t, map[string]string{".claude/settings.json": "{ // mine\n}", "dotfiles/hooks.json": "{}\n", ".codex/x": ""})
-	os.Symlink("../dotfiles/hooks.json", dir+"/.codex/hooks.json")
-	files := Plan(dir, config.Default())
-	if files[0].Err == nil || files[0].Changes() || files[1].Target != dir+"/dotfiles/hooks.json" {
-		t.Errorf("got %+v", files)
+func TestLinksAndBrokenFiles(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: "{ // mine\n}", "dotfiles/hooks.json": "{}\n", ".codex/x": ""})
+	os.Symlink("../dotfiles/hooks.json", dir+"/"+codexFile)
+	j := apply(t, dir, config.Default(), "")
+	j.has(t, "skipped: it is not valid JSON", "~/.codex/hooks.json (the real file is ~/dotfiles/hooks.json)")
+	link, _ := os.Readlink(dir + "/" + codexFile)
+	if !j.Skipped || link != "../dotfiles/hooks.json" || !strings.Contains(text(dir+"/dotfiles/hooks.json"), "pf hook") ||
+		text(dir+"/"+claudeFile) != "{ // mine\n}" {
+		t.Errorf("link %q\n%s", link, text(dir+"/dotfiles/hooks.json"))
 	}
-	for _, want := range []string{"skipped: it is not valid JSON", "~/.codex/hooks.json (the real file is ~/dotfiles/hooks.json)", "/hooks"} {
-		if text := Text(dir, files); !strings.Contains(text, want) {
-			t.Errorf("no %q in\n%s", want, text)
-		}
+	// The link moves. pf leaves the file it leads to now alone, and the rollback still ends.
+	write(t, dir+"/new.json", "{}")
+	os.Remove(dir + "/" + codexFile)
+	os.Symlink("../new.json", dir+"/"+codexFile)
+	undo(t, dir).has(t, "now leads to")
+	if text(dir+"/new.json") != "{}" || Unfinished(dir) {
+		t.Error("the rollback did not end, or changed another file")
 	}
-	os.Remove(dir + "/dotfiles/hooks.json")
-	if f := Plan(dir, config.Default())[1]; f.Err == nil {
-		t.Error("a broken link has a plan")
-	}
+	os.Remove(dir + "/new.json")
+	j, _ = Plan(dir, config.Default(), "")
+	j.has(t, "links to a file that is not there")
+
 	os.RemoveAll(dir + "/.codex")
 	os.Symlink("dotfiles", dir+"/.codex") // a new file behind a linked folder
-	files = Plan(dir, config.Default())
-	if want := "~/.codex/hooks.json (new file) (the real file is ~/dotfiles/hooks.json)"; !strings.Contains(Text(dir, files), want) {
-		t.Errorf("no %q in\n%s", want, Text(dir, files))
-	}
+	os.Remove(dir + "/dotfiles/hooks.json")
+	j, _ = Plan(dir, config.Default(), "")
+	j.has(t, "~/.codex/hooks.json (new file) (the real file is ~/dotfiles/hooks.json)")
 }
 
 // TestLinkedHome: a home folder behind a link is no news, as macOS has for temporary folders.
 func TestLinkedHome(t *testing.T) {
-	dir := home(t, map[string]string{"real/.claude/settings.json": "{}\n"})
+	dir := home(t, map[string]string{"real/" + claudeFile: "{}\n"})
 	os.Symlink("real", dir+"/link")
-	if text := Text(dir+"/link", Plan(dir+"/link", config.Default())); !strings.HasPrefix(text, "Claude Code: ~/.claude/settings.json\n") {
-		t.Errorf("got\n%s", text)
+	j, _ := Plan(dir+"/link", config.Default(), "")
+	j.has(t, "Claude Code: ~/.claude/settings.json\n")
+}
+
+// TestBrokenRecord: pf must not guess when its own files are damaged or too new.
+func TestBrokenRecord(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine})
+	apply(t, dir, config.Default(), "")
+	write(t, dir+"/"+claudeFile, "{ broken")
+	undo(t, dir).has(t, "skipped: it is not valid JSON")
+	for file, content := range map[string]string{lastFile: `{"version": 2}`, installedFile: "{"} {
+		write(t, state(dir, file), content)
+	}
+	if _, err := Undo(dir); err == nil || !strings.Contains(err.Error(), "another version") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := Plan(dir, config.Default(), ""); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Errorf("got %v", err)
 	}
 }
 
@@ -198,10 +528,11 @@ func TestReady(t *testing.T) {
 // TestNewFiles compares a first setup with testdata. A mistake there is silent: a harness
 // ignores an event it does not know, and pf allows a call for a hook it does not know.
 func TestNewFiles(t *testing.T) {
-	for _, f := range Plan(home(t, nil), config.Config{Harnesses: []string{"claude", "codex"}}) {
-		want, err := os.ReadFile("testdata/" + filepath.Base(f.Path))
-		if err != nil || f.After != string(want) {
-			t.Errorf("%s: %v\n%s", f.Path, err, f.After)
+	dir := home(t, nil)
+	apply(t, dir, both, "")
+	for _, path := range []string{claudeFile, codexFile} {
+		if want := text("testdata/" + filepath.Base(path)); want == "" || text(dir+"/"+path) != want {
+			t.Errorf("%s:\n%s", path, text(dir+"/"+path))
 		}
 	}
 	for _, h := range hooks {

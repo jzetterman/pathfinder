@@ -52,7 +52,7 @@ func Write(path, text string) error {
 	} else if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(target), ".pf-*")
+	temp, err := os.CreateTemp(filepath.Dir(target), tempName)
 	if err != nil {
 		return err
 	}
@@ -61,5 +61,50 @@ func Write(path, text string) error {
 	if err = errors.Join(err, temp.Chmod(mode), temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), target)
+	if err := os.Rename(temp.Name(), target); err != nil {
+		return err
+	}
+	return syncFolder(target)
+}
+
+const tempName = ".pf-write-*"
+
+// Sweep removes what a Write that was killed left next to path. The caller holds the lock,
+// so no other Write is busy there.
+func Sweep(path string) {
+	old, _ := filepath.Glob(filepath.Join(filepath.Dir(missing(path)), tempName))
+	for _, name := range old {
+		_ = os.Remove(name)
+	}
+}
+
+// syncFolder puts a rename or a removal on the disk, so a power cut cannot undo an earlier
+// step and keep a later one.
+func syncFolder(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+// Move renames a file of pf's own, over one that is there.
+func Move(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	return syncFolder(to)
+}
+
+// Remove deletes the file behind any links. One that is gone already is fine.
+func Remove(path string) error {
+	_, target, exists, err := Read(path)
+	if err != nil || !exists {
+		return err
+	}
+	if err := os.Remove(target); err != nil {
+		return err
+	}
+	return syncFolder(target)
 }

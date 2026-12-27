@@ -15,6 +15,7 @@ type node struct {
 	start, end int
 	kind       byte // '{', '[' or 0 for a value without kids
 	keys       []string
+	from       []int // where each kid starts, with its key
 	kids       []*node
 }
 
@@ -39,8 +40,7 @@ func parseJSON(text string) (*node, error) {
 
 // readNode reads the next value. The text is valid, so an error is a bug.
 func readNode(d *json.Decoder, text string) (*node, error) {
-	at := int(d.InputOffset())
-	n := &node{start: at + len(text[at:]) - len(strings.TrimLeft(text[at:], " \t\r\n,:"))}
+	n := &node{start: next(d, text)}
 	token, err := d.Token()
 	if err != nil {
 		return nil, err
@@ -48,6 +48,7 @@ func readNode(d *json.Decoder, text string) (*node, error) {
 	if open, ok := token.(json.Delim); ok {
 		n.kind = byte(open)
 		for d.More() {
+			n.from = append(n.from, next(d, text))
 			if n.kind == '{' {
 				key, err := d.Token()
 				if err != nil {
@@ -67,6 +68,81 @@ func readNode(d *json.Decoder, text string) (*node, error) {
 	}
 	n.end = int(d.InputOffset())
 	return n, nil
+}
+
+// next is where the next token starts.
+func next(d *json.Decoder, text string) int {
+	at := int(d.InputOffset())
+	return at + len(text[at:]) - len(strings.TrimLeft(text[at:], " \t\r\n,:"))
+}
+
+// walk gives the node at path, whose steps are keys and indexes, and those above it. It
+// gives nil when there is none.
+func walk(text string, path []any) (nodes []*node) {
+	at, err := parseJSON(text)
+	if err != nil {
+		return nil
+	}
+	nodes = []*node{at}
+	for _, step := range path {
+		switch step := step.(type) {
+		case string:
+			at = at.member(step)
+		case int:
+			if at.kind != '[' || step >= len(at.kids) {
+				return nil
+			}
+			at = at.kids[step]
+		}
+		if at == nil {
+			return nil
+		}
+		nodes = append(nodes, at)
+	}
+	return nodes
+}
+
+// GetJSON gives the text of the value at path, or "" when there is none.
+func GetJSON(text string, path ...any) string {
+	nodes := walk(text, path)
+	if nodes == nil {
+		return ""
+	}
+	n := nodes[len(nodes)-1]
+	return text[n.start:n.end]
+}
+
+// ReplaceJSON puts value over the value at path, which must be there.
+func ReplaceJSON(text string, value any, path ...any) (string, error) {
+	nodes := walk(text, path)
+	if nodes == nil {
+		return "", fmt.Errorf("there is no %v", path)
+	}
+	n := nodes[len(nodes)-1]
+	unit, line := style(text)
+	begin := text[strings.LastIndex(text[:n.start], "\n")+1 : n.start]
+	item, err := format(value, begin[:len(begin)-len(strings.TrimLeft(begin, " \t"))], unit, line)
+	if err != nil {
+		return "", err
+	}
+	return text[:n.start] + item + text[n.end:], nil
+}
+
+// RemoveJSON takes out the value at path, which must be there, with its key and one comma.
+func RemoveJSON(text string, path ...any) (string, error) {
+	nodes := walk(text, path)
+	if len(nodes) < 2 {
+		return "", fmt.Errorf("there is no %v", path)
+	}
+	n, parent := nodes[len(nodes)-1], nodes[len(nodes)-2]
+	i := slices.Index(parent.kids, n)
+	switch {
+	case len(parent.kids) == 1:
+		return text[:parent.start+1] + text[parent.end-1:], nil
+	case i == 0:
+		return text[:parent.from[0]] + text[parent.from[1]:], nil
+	}
+	return text[:parent.kids[i-1].end] + text[n.end:], nil
 }
 
 // AppendJSON adds value to the end of the list at path, and makes the list and the objects
@@ -117,21 +193,14 @@ func insert(text string, parent *node, depth int, key string, value any) (string
 			inner = lead
 		}
 	}
-	var b bytes.Buffer
-	e := json.NewEncoder(&b)
-	e.SetEscapeHTML(false)
-	if line != "" {
-		e.SetIndent(inner, unit)
-	}
-	if err := e.Encode(value); err != nil {
+	item, err := format(value, inner, unit, line)
+	if err != nil {
 		return "", err
 	}
-	item := strings.TrimSpace(b.String())
 	if key != "" {
 		name, _ := json.Marshal(key)
 		item = string(name) + ": " + item
 	}
-	item = strings.ReplaceAll(item, "\n", line)
 	if len(parent.kids) == 0 {
 		return text[:parent.start+1] + line + inner + item + line + outer + text[parent.end-1:], nil
 	}
@@ -140,6 +209,20 @@ func insert(text string, parent *node, depth int, key string, value any) (string
 		return text[:last] + ", " + item + text[last:], nil
 	}
 	return text[:last] + "," + line + inner + item + text[last:], nil
+}
+
+// format writes a value whose first line stands at indent.
+func format(value any, indent, unit, line string) (string, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if line != "" {
+		e.SetIndent(indent, unit)
+	}
+	if err := e.Encode(value); err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(strings.TrimSpace(b.String()), "\n", line), nil
 }
 
 // style is the indent and the line end that a JSON text uses. Both are empty when an
