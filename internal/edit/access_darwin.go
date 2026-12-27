@@ -6,13 +6,18 @@ import (
 	"os/exec"
 )
 
-// keepAccess gives the new file the access list (ACL) of the old one. Go cannot reach those
-// on macOS, and cp -p copies them, together with the text. chmod -N first takes away the one
-// that the new file got from its folder.
-func keepAccess(old string, new *os.File) error {
+// dropAccess takes away the access list (ACL) that a new file got from its folder. Go cannot
+// reach those on macOS.
+func dropAccess(new *os.File) error {
 	if out, err := exec.Command("/bin/chmod", "-N", new.Name()).CombinedOutput(); err != nil {
 		return fmt.Errorf("chmod -N: %w: %s", err, out)
 	}
+	return nil
+}
+
+// keepAccess gives the new file the access list of the old one. cp -p copies it, together
+// with the text.
+func keepAccess(old string, new *os.File) error {
 	if out, err := exec.Command("/bin/cp", "-p", old, new.Name()).CombinedOutput(); err != nil {
 		return fmt.Errorf("cp -p: %w: %s", err, out)
 	}

@@ -137,12 +137,12 @@ func TestReplaceAndRemove(t *testing.T) {
 // TestSweep removes only what Write leaves behind.
 func TestSweep(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{".pf-write-123", ".pf-write-settings.json", ".pf-write-42949672960", "x"} {
+	for _, name := range []string{".pf-write-123", ".pf-write-settings.json", ".pf-write-42949672960", ".pf-write-0123", "x"} {
 		os.WriteFile(dir+"/"+name, nil, 0o600)
 	}
 	Sweep(dir + "/x")
 	left, _ := os.ReadDir(dir)
-	if len(left) != 3 {
+	if len(left) != 4 {
 		t.Errorf("left: %v", left)
 	}
 }

@@ -25,17 +25,19 @@ func TestWriteKeepsAccessList(t *testing.T) {
 	if err != nil || string(got[:n]) != list {
 		t.Errorf("%v: %q", err, got[:max(n, 0)])
 	}
-	// A folder can give each new file a list. An old file without one must not get it.
+	// A folder can give each new file a list. Neither an old file without one nor a file of pf's may get it.
 	dir := t.TempDir()
 	os.WriteFile(dir+"/f", []byte("old"), 0o640)
 	if err := syscall.Setxattr(dir, "system.posix_acl_default", []byte(strings.Replace(list, "\x02\x00\x00\x00\x39", "\x02\x00\x04\x00\x39", 1)), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(dir+"/f", "new"); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := syscall.Getxattr(dir+"/f", accessList, got); err == nil {
-		t.Errorf("the folder's list came along: %q", got[:n])
+	for _, name := range []string{"/f", "/new"} {
+		if err := Write(dir+name, "new"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := syscall.Getxattr(dir+name, accessList, got); err == nil {
+			t.Errorf("%s: the folder's list came along: %q", name, got[:n])
+		}
 	}
 	if text, _, _, _ := Read(path); text != "new" {
 		t.Errorf("got %q", text)

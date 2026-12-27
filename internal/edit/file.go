@@ -65,7 +65,7 @@ func Write(target, text string) error {
 		return err
 	}
 	defer os.Remove(temp.Name())
-	if exists {
+	if err = dropAccess(temp); err == nil && exists {
 		err = keepAccess(target, temp)
 	}
 	if err == nil {
@@ -88,7 +88,7 @@ func Sweep(target string) {
 	files, _ := os.ReadDir(filepath.Dir(target))
 	for _, f := range files {
 		number, ok := strings.CutPrefix(f.Name(), tempName)
-		if _, err := strconv.ParseUint(number, 10, 32); ok && err == nil {
+		if n, err := strconv.ParseUint(number, 10, 32); ok && err == nil && strconv.FormatUint(n, 10) == number {
 			_ = os.Remove(filepath.Join(filepath.Dir(target), f.Name()))
 		}
 	}
