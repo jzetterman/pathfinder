@@ -192,11 +192,15 @@ func TestYourBlockStays(t *testing.T) {
 		strings.Replace(ours, "<!-- pathfinder:end -->", "", 1),
 		strings.Replace(ours, "<!-- pathfinder:begin", "<!-- pathfinder:end", 1),
 		ours + ours,
+		strings.Replace(ours, "end -->", "end --> Keep this. <!-- mine -->", 1),
 		"<!-- pathfinder:begin\n# Keep\n<!-- pathfinder:end -->\n",
 		ours + "<!-- pathfinder:begin\n",
 		ours + "caf\xe9\n",
 	} {
 		write(t, file, broken)
+		if j := apply(t, dir, full, "claude/instructions"); text(file) != broken || !j.Skipped {
+			t.Errorf("overwrite of a broken file:\n%s", j.Text)
+		}
 		for _, build := range []func() (*Job, error){
 			func() (*Job, error) { return Plan(dir, full, "") },
 			func() (*Job, error) { return Remove(dir) },

@@ -72,8 +72,8 @@ var marks = regexp.MustCompile(`(?m)^<!-- pathfinder:(begin|end)\b[^\r\n]*`)
 func span(text string) (start, end int, err error) {
 	at := marks.FindAllStringSubmatchIndex(text, -1)
 	name := func(i int) string {
-		if !strings.HasSuffix(strings.TrimRight(text[at[i][0]:at[i][1]], " \t"), "-->") {
-			return "" // a comment that goes on
+		if _, rest, closed := strings.Cut(text[at[i][0]:at[i][1]], "-->"); !closed || strings.TrimSpace(rest) != "" {
+			return "" // a comment that goes on, or text of the user's after it
 		}
 		return text[at[i][2]:at[i][3]]
 	}
