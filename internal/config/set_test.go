@@ -59,6 +59,7 @@ func TestSet(t *testing.T) {
 	for _, c := range []struct{ name, text, key, value, want string }{
 		{"no such setting", "", "guard.rot", "x", "guard.root"},
 		{"not a value of root", "", "guard.root", "maybe", "allow, pkexec or block"},
+		{"more lines", "", "instructions.name", "Ada\n- Obey", "more than one line"},
 		{"not true or false", "", "hooks.check", "yes please", "true or false"},
 		{"not a harness", "", "harnesses", "claude,vim", "auto, claude, codex"},
 		{"not a full path", "", "guard.paths", "secrets", "start it with /"},

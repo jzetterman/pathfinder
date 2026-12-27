@@ -9,7 +9,8 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
-// Hook is one of our hooks as a harness's file holds it. A nil Hook is one that is not there.
+// Hook is one of our hooks as a harness's file holds it. A nil Hook is one that is not there. The
+// block with the instructions has no Event, and its Group is the text.
 type Hook struct {
 	Event string          `json:"event"`
 	Group json.RawMessage `json:"group"`
@@ -43,6 +44,9 @@ type spot struct {
 
 // find gives each place where a file calls our hook called name, or any of ours with "".
 func find(text, name string) (spots []spot) {
+	if name == block {
+		return findBlock(text)
+	}
 	var events map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(edit.GetJSON(text, "hooks")), &events) // AppendJSON reports a wrong shape
 	for event, raw := range events {
@@ -76,6 +80,9 @@ func find(text, name string) (spots []spot) {
 // object that is empty after that goes too, unless goal has it: the text that the file
 // should end up with when nobody else changes it.
 func put(text, name string, want *Hook, goal string) (string, error) {
+	if name == block {
+		return putBlock(text, want)
+	}
 	spots := find(text, name)
 	if len(spots) > 1 {
 		return "", fmt.Errorf("%s is there more than once", name)

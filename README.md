@@ -3,29 +3,29 @@
 One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
 other harnesses, in one program called `pf`.
 
-**Not ready to install.** There is no release yet. So far `pf` adds its hooks to Claude Code and
-Codex, takes them out again, runs them, picks the models for delegated work, and changes its own settings.
+**Not ready to install.** There is no release yet. So far `pf` adds its hooks and instructions to Claude Code
+and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own settings.
 
-## Add the hooks
+## Add the hooks and instructions
 
 ```sh
 pf apply --dry-run    # show the plan
 pf apply              # show it, ask, and do it
 pf rollback           # undo the last apply
-pf uninstall          # take out every hook that pf added
+pf uninstall          # take out all that pf added
 ```
 
 Each of them needs `--yes` when there is no terminal to ask in.
 
 - Your own hooks and settings stay as they are, and yours come first.
-- If you changed or removed a hook of `pf`'s, it stays the way you made it.
+- If you changed or removed a hook of `pf`'s, or its instructions, that stays the way you made it.
   `pf apply --overwrite claude/stop` puts that one back.
 - `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the
   file is the same as before, byte for byte. A file that `pf` made goes, unless you moved it since.
 - `pf uninstall` also removes what `pf` keeps in `~/.local/state/pathfinder`, so there is no rollback
   of it. It keeps its notes on a file that it had to skip. Your settings and the program stay. A hook
   of `pf`'s that you changed stays too, and still calls the program.
-- If you take a harness out of the settings, the next `pf apply` takes its hooks out.
+- If you take a harness out of the settings, the next `pf apply` takes `pf`'s parts out of it.
 - If a run is cut off, the next command says so. The same command finishes it. `pf rollback` can also
   undo an apply or an uninstall that was cut off.
 - `pf` keeps a copy of each file it changed in `~/.local/state/pathfinder`, to put it back. Only you
@@ -36,7 +36,7 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - A file that is not valid JSON is skipped, and the plan says why. A rollback also skips a link that
   moved since the last run. It then stays open: fix the file and run `pf rollback` again, or
   give up on that file with `pf rollback --forget`.
-- If you point a link at another file, `pf uninstall` takes the hooks out of both.
+- If you point a link at another file, `pf uninstall` cleans up both.
 - The hooks call `~/.local/bin/pf`. `pf apply` stops if that is a different program, because
   that could block every command of your agents.
 - Codex runs a hook only after you approve it. When you say yes to the plan, `pf` approves its own hooks
@@ -45,6 +45,31 @@ Each of them needs `--yes` when there is no terminal to ask in.
   Codex stays off. If Codex does not answer, `pf` says so, and you approve them in `/hooks`.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses. If your `codex` command is
   a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
+
+## Instructions
+
+`pf` adds a short text to the file that a harness reads in every session: `CLAUDE.md` for Claude Code and
+`AGENTS.md` for Codex. It tells agents how to work with you: lead with the answer, check before they say that something
+works, ask before a merge or a deploy, keep secrets out of sight.
+
+```sh
+pf instructions                               # show the text
+pf config set instructions.name Ada           # agents know your name
+pf config set instructions.timezone "Europe/Paris"
+pf config set instructions.style "Write in British English."
+pf config set instructions.enabled off        # do without the text
+pf apply                                      # put a change in place
+```
+
+- The text is one block between two marked lines. Your own text around it stays as it is, and the block tells
+  agents to follow yours when the two disagree.
+- Put rules for every harness in `~/.config/pathfinder/AGENTS.md`. `pf apply` adds them at the end of the block.
+- The text follows your [settings](#settings). With `guard.root = "pkexec"`, it tells agents to use `pkexec`. With
+  `guard.force-push` off, it does not mention a force-push. When a setting changes the text, `pf` tells you to
+  run `pf apply`.
+- If two harnesses read one file through links, it gets one block. If your `CLAUDE.md` imports Codex's file
+  with `@`, Claude Code reads the block twice. Then link one file to the other.
+- Codex ignores `AGENTS.md` when it finds an `AGENTS.override.md` next to it. The plan says so.
 
 ## Models for delegated work
 
@@ -114,6 +139,12 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 
 ```toml
 harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex"
+
+[instructions]
+enabled = true         # add the text that agents read
+name = ""              # yours; an empty line is left out
+timezone = ""
+style = ""             # how agents should write, in one line
 
 [guard]
 force-push = true      # block pushes that replace commits on the server

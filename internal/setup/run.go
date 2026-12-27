@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -50,6 +51,7 @@ type record struct {
 // change is what a run does to one file. A nil text is a file that is not there.
 type change struct {
 	Harness    string       `json:"harness"`
+	Block      bool         `json:"block,omitempty"` // the file has the instructions, not the hooks
 	Path       string       `json:"path"`
 	Target     string       `json:"target"`
 	NewFolder  bool         `json:"newFolder,omitempty"` // pf made the file's folder
@@ -81,7 +83,7 @@ func (c change) turned() change {
 // leaves. A part that is neither as it was nor as it will be is the user's by now.
 func (c change) on(text *string) (parts []Part, result *string, err error) {
 	now, goal := deref(text), deref(c.After)
-	if err := valid(now); err != nil {
+	if err := valid(now, c.Block); err != nil {
 		return nil, nil, err
 	}
 	for _, p := range c.Parts {
@@ -122,14 +124,21 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 	case equal(text, c.Before): // nobody else changed the file, so it ends up exact
 		return parts, c.After, nil
 	case text == nil && now == "",
-		c.After == nil && now != deref(text) && strings.Join(strings.Fields(now), "") == "{}": // only our hooks were in it
+		c.After == nil && now != deref(text) && blank(now, c.Block): // only our parts were in it
 		return parts, nil, nil
 	}
 	return parts, &now, nil
 }
 
 // valid reports a file that pf cannot read. An empty one is fine.
-func valid(text string) error {
+func valid(text string, block bool) error {
+	if !utf8.ValidString(text) { // pf's records cannot hold it
+		return errors.New("it is not UTF-8 text")
+	}
+	if block {
+		_, _, err := span(text)
+		return err
+	}
 	if strings.TrimSpace(text) != "" && !json.Valid([]byte(text)) {
 		return errors.New("it is not valid JSON")
 	}
@@ -239,11 +248,12 @@ func Parts() (names []string) {
 		for _, hook := range hooks {
 			names = append(names, h.name+"/"+hook.name)
 		}
+		names = append(names, h.name+"/"+block)
 	}
 	return names
 }
 
-// Plan works out a run that gives each harness in the settings our hooks, and takes them out
+// Plan works out a run that gives each harness in the settings our parts, and takes them out
 // of a harness that the settings no longer name. only names one part to put back over the
 // user's change; the run then does nothing else.
 func Plan(home string, cfg config.Config, only string) (*Job, error) {
@@ -256,27 +266,45 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	auto := slices.Contains(cfg.Harnesses, config.Auto)
 	var files []File
 	calls := false
-	for _, h := range harnesses {
-		if only != "" && !strings.HasPrefix(only, h.name+"/") {
+	text, textErr := Instructions(home, cfg)
+	owned := map[string]error{} // each real file with instructions that a chosen harness reads, and why pf skips it
+	var out []doc
+	for _, h := range docs() {
+		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != strings.HasSuffix(only, "/"+block)) {
 			continue
 		}
-		if h.chosen(home, cfg) {
-			f, c := h.plan(home, only, notes)
-			files = append(files, f)
-			calls = true
-			if len(c.Parts) > 0 {
-				r.Files = append(r.Files, c)
-			} else if f.Err == nil && c.NoteAfter != nil { // the hooks can be there without a note, as from another machine
-				notes[f.Path] = c.NoteAfter
+		if !h.chosen(home, cfg) {
+			out = append(out, h)
+			continue
+		}
+		f, c := h.plan(home, only, h.wants(text), notes)
+		if h.block && f.Target != "" {
+			if textErr != nil {
+				f.New, f.Parts, f.Err, c = false, nil, textErr, change{}
 			}
-			continue
+			if err, shared := owned[f.Target]; shared {
+				f.New, f.Parts, f.Err, c = false, []Part{{block, Shared}}, err, change{}
+			}
+			owned[f.Target] = f.Err
 		}
-		if auto || only != "" { // auto that does not find a harness is no choice of the user
+		files = append(files, f)
+		calls = calls || !h.block
+		if len(c.Parts) > 0 {
+			r.Files = append(r.Files, c)
+		} else if f.Err == nil && c.NoteAfter != nil { // the parts can be there without a note, as from another machine
+			notes[f.Path] = c.NoteAfter
+		}
+	}
+	for _, h := range out {
+		if only != "" || auto && (!h.block || cfg.Instructions.Enabled) { // auto that does not find a harness is no choice of the user
 			continue
 		}
 		notes.settle(h)
 		for _, path := range notes.of(h) {
-			f, c := h.takeOut(path, notes[path])
+			if _, needed := owned[notes[path].Target]; needed || notes[path].Harness != h.name {
+				continue
+			}
+			f, c := h.takeOut(path, h.wants(text), notes[path])
 			f.Out = true
 			switch {
 			case f.Err != nil:
@@ -306,21 +334,27 @@ func Remove(home string) (*Job, error) {
 		return nil, err
 	}
 	r := record{Version: fileVersion, Kind: Uninstall, Notes: notes}
+	cfg, _ := config.Load(home) // the defaults if it is broken
+	text, _ := Instructions(home, cfg)
 	var files []File
-	for _, h := range harnesses {
+	seen := map[string]bool{} // by path, and by real file
+	for _, h := range docs() {
 		notes.settle(h)
-		seen := map[string]bool{}
 		for _, path := range notes.of(h) {
-			f, c := h.takeOut(path, notes[path])
+			if seen[path] {
+				continue
+			}
+			f, c := h.of(notes[path]).takeOut(path, h.wants(text), notes[path])
 			files = append(files, f)
-			seen[f.Target] = true
+			seen[path], seen[f.Target] = true, true
 			if f.Err == nil {
 				r.Files = append(r.Files, c)
 			}
 		}
 		// The file can have our hooks without a note, as from another machine.
-		if f, c := h.takeOut(h.path(home), nil); len(c.Parts) > 0 && !seen[f.Target] {
+		if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 && !seen[f.Target] {
 			files = append(files, f)
+			seen[f.Target] = true
 			r.Files = append(r.Files, c)
 		}
 	}
@@ -402,7 +436,7 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		}
 		for i, p := range f.Parts {
 			wants := c.Parts[i].After != nil
-			calls = calls || p.State == Add || wants && r.Kind == Apply && !undo
+			calls = calls || !c.Block && (p.State == Add || wants && r.Kind == Apply && !undo)
 			f.Parts[i].State = r.label(p.State, undo)
 		}
 		files = append(files, f)

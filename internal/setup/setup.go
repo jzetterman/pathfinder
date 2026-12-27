@@ -1,4 +1,4 @@
-// Package setup adds pf's hooks to each harness, and takes them back.
+// Package setup adds pf's hooks and instructions to each harness, and takes them back.
 //
 // Plan, Remove, Resume and Undo each give a Job, which shows what it would do and then does it.
 package setup
@@ -20,18 +20,20 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
-// harness is a coding agent and the JSON file that holds its hooks.
+// harness is a coding agent and the files that pf adds to.
 type harness struct {
 	name, title string
 	program     string
 	folder      string // under the home folder
 	folderVar   string // the variable with which the harness finds its folder elsewhere
-	file        string
+	hooks       string // the JSON file that holds its hooks
+	rules       string // the Markdown file that it reads in every session
+	instead     string // a file that it reads in place of rules, when that one is there
 }
 
 var harnesses = []harness{
-	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json"},
-	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json"},
+	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", "CLAUDE.md", ""},
+	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "AGENTS.md", "AGENTS.override.md"},
 }
 
 func (h harness) root(home string) string {
@@ -53,6 +55,42 @@ func (h harness) found(home string) bool {
 // chosen reports whether the settings name the harness, or leave it to pf and it is here.
 func (h harness) chosen(home string, cfg config.Config) bool {
 	return slices.Contains(cfg.Harnesses, h.name) || slices.Contains(cfg.Harnesses, config.Auto) && h.found(home)
+}
+
+// doc is one file of a harness: the one with its hooks, or the one with its instructions.
+type doc struct {
+	harness
+	block bool
+}
+
+// docs lists the files of every harness.
+func docs() (all []doc) {
+	for _, h := range harnesses {
+		all = append(all, doc{h, false}, doc{h, true})
+	}
+	return all
+}
+
+func (d doc) path(home string) string {
+	if d.block {
+		return filepath.Join(d.root(home), d.rules)
+	}
+	return d.harness.path(home)
+}
+
+// chosen reports whether pf adds to the file.
+func (d doc) chosen(home string, cfg config.Config) bool {
+	return d.harness.chosen(home, cfg) && (cfg.Instructions.Enabled || !d.block)
+}
+
+// of gives the file of the same kind that belongs to the note's harness.
+func (d doc) of(note *Note) doc {
+	for _, h := range harnesses {
+		if h.name == note.Harness {
+			d.harness = h
+		}
+	}
+	return d
 }
 
 // Place is where a harness lives on this machine.
@@ -138,9 +176,10 @@ const (
 	Changed  State = "you changed it, so pf leaves it"
 	Gone     State = "you took it out, so pf leaves it"
 	Multiple State = "there more than once, so pf leaves it"
+	Shared   State = "there already, since another harness reads the same file"
 )
 
-// Part is one hook in a file.
+// Part is one hook in a file, or the block with the instructions.
 type Part struct {
 	Name  string
 	State State
@@ -155,11 +194,41 @@ type File struct {
 	Remove         bool // pf made the file, so it goes when the hooks go
 	Out            bool // the settings no longer name the harness
 	Parts          []Part
-	Err            error // why pf leaves the file alone
+	Hint           string // what else the user should know
+	Err            error  // why pf leaves the file alone
 }
 
-// empty is what stays of a file that held only our hooks, and that pf did not make.
-var empty = "{}\n"
+// empty is what stays of a file that held only parts of ours, and that pf did not make.
+func empty(block bool) *string {
+	text := "{}\n"
+	if block {
+		text = ""
+	}
+	return &text
+}
+
+// blank reports whether a file has nothing in it but what every such file has.
+func blank(text string, block bool) bool {
+	text = strings.Join(strings.Fields(text), "")
+	return text == "" || !block && text == "{}"
+}
+
+// want is a part as this pf writes it.
+type want struct {
+	name string
+	hook *Hook
+}
+
+// wants gives the parts that belong in the file. text is the block with the instructions.
+func (d doc) wants(text string) (all []want) {
+	if d.block {
+		return []want{{block, blockHook(text)}}
+	}
+	for i, hook := range hooks {
+		all = append(all, want{hook.name, d.want(i)})
+	}
+	return all
+}
 
 func hookCommand(hook, harness string) string {
 	return Program + " hook " + hook + " --agent " + harness
@@ -173,32 +242,36 @@ func (h harness) want(i int) *Hook {
 	return &Hook{hook.event, group}
 }
 
-func (h harness) path(home string) string { return filepath.Join(h.root(home), h.file) }
+// path is the file with the hooks.
+func (h harness) path(home string) string { return filepath.Join(h.root(home), h.hooks) }
 
-// plan works out the changes that give one harness our hooks. only is the one part to put
+// plan works out the changes that give one file our parts. only is the one part to put
 // back, or "". notes are those from the last run.
-func (h harness) plan(home, only string, notes Notes) (f File, c change) {
+func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c change) {
 	f = File{Harness: h.name, Title: h.title, Path: h.path(home)}
 	before, target, exists, err := edit.Read(f.Path)
 	if err == nil {
-		err = valid(before)
+		err = valid(before, h.block)
 	}
 	f.Target, f.New, f.Err = target, !exists && err == nil, err
 	if err != nil {
 		return f, c
 	}
+	if text, _, _, _ := edit.Read(filepath.Join(h.root(home), h.instead)); h.block && h.instead != "" && strings.TrimSpace(text) != "" {
+		f.Hint = fmt.Sprintf("%s reads %s in place of this file, for as long as you have it", h.title, h.instead)
+	}
 	old := notes.at(h, f.Path, target)
 	if old == nil {
-		if old = (&Note{}); exists { // pf did not make this file, so it stays when the hooks go
-			old.Without = &empty
+		if old = (&Note{Block: h.block}); exists { // pf did not make this file, so it stays when the hooks go
+			old.Without = empty(h.block)
 		}
 	}
 	after := before
-	note := &Note{Harness: h.name, Target: target, With: &after, Hooks: map[string]*Hook{}}
+	note := &Note{Harness: h.name, Block: h.block, Target: target, With: &after, Hooks: map[string]*Hook{}}
 	maps.Copy(note.Hooks, old.Hooks)
 	var theirs []string // hooks that the user changed, and that --overwrite replaces
-	for i, hook := range hooks {
-		want := h.want(i)
+	for _, hook := range wants {
+		want := hook.hook
 		var now *Hook
 		spots := find(before, hook.name)
 		if len(spots) > 0 {
@@ -238,11 +311,11 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
-	c.Harness, c.Path, c.Target, c.After = h.name, f.Path, target, &after
+	c.Harness, c.Block, c.Path, c.Target, c.After = h.name, h.block, f.Path, target, &after
 	if exists {
 		c.Before = &before
 	}
-	now, err := old.now(h, c.Before)
+	now, err := old.now(wants, c.Before)
 	if err == nil {
 		note.Without = now.Without
 		err = note.drop(theirs, old.Without)
@@ -254,7 +327,7 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 	if _, err := os.Stat(filepath.Dir(target)); errors.Is(err, fs.ErrNotExist) {
 		c.NewFolder = true
 	}
-	note.NewFolder = c.NewFolder || old.NewFolder
+	note.NewFolder = c.NewFolder || old.NewFolder || notes.made(filepath.Dir(target))
 	if old.Hooks != nil {
 		c.NoteBefore = old
 	}
@@ -264,23 +337,23 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 	return f, c
 }
 
-// takeOut works out the change that takes our hooks out of a file. note is nil when pf has
+// takeOut works out the change that takes our parts out of a file. note is nil when pf has
 // none for it. Then pf cannot know whether it made the file, so the file stays.
-func (h harness) takeOut(path string, note *Note) (f File, c change) {
+func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 	f = File{Harness: h.name, Title: h.title, Path: path}
 	before, target, exists, err := edit.Read(path)
 	f.Target, f.Err = target, err
 	if err != nil {
 		return f, c
 	}
-	c = change{Harness: h.name, Path: path, Target: target, NoteBefore: note}
+	c = change{Harness: h.name, Block: h.block, Path: path, Target: target, NoteBefore: note}
 	if exists {
 		c.Before = &before
 	}
 	if note == nil {
-		note = &Note{Without: &empty}
+		note = &Note{Block: h.block, Without: empty(h.block)}
 	}
-	now, err := note.now(h, c.Before)
+	now, err := note.now(wants, c.Before)
 	if err != nil {
 		f.Err = err
 		return f, change{}
@@ -339,10 +412,13 @@ func show(home string, files []File, hint bool) string {
 			continue
 		}
 		for _, p := range f.Parts {
-			fmt.Fprintf(&b, "  %-10s  %s\n", p.Name, p.State)
+			fmt.Fprintf(&b, "  %-13s  %s\n", p.Name, p.State)
 			if hint && (p.State == Changed || p.State == Gone) {
-				fmt.Fprintf(&b, "  %-10s  (pf apply --overwrite %s/%s puts pf's back)\n", "", f.Harness, p.Name)
+				fmt.Fprintf(&b, "  %-13s  (pf apply --overwrite %s/%s puts pf's back)\n", "", f.Harness, p.Name)
 			}
+		}
+		if f.Hint != "" {
+			fmt.Fprintf(&b, "  note: %s\n", f.Hint)
 		}
 		b.WriteString("\n")
 	}

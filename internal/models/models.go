@@ -55,9 +55,6 @@ type memory struct {
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
 
-// File is what the skills read. pf can make it again at any time, so it is no part of a run.
-const File = "~/.local/state/pathfinder/models.md"
-
 // Picked reports whether pf picked the models before.
 func Picked(home string) bool {
 	_, err := os.Stat(state(home, "models.json"))
@@ -348,7 +345,7 @@ func (r *Report) String() string {
 	return b.String()
 }
 
-// markdown is the text of File.
+// markdown is the text of setup.ModelsFile. pf can make it again at any time, so it is no part of a run.
 func (r *Report) markdown() string {
 	var b strings.Builder
 	b.WriteString("# Models for work that you hand to another agent\n\n" +

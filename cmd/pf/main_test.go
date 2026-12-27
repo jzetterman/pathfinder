@@ -75,6 +75,49 @@ func TestConfig(t *testing.T) {
 	tryAll(t, home, []try{{"config get guard.root", "", "block\n", "no setting new"}, {"apply --yes", "", "", "no setting new"}})
 }
 
+// TestInstructions: a setting that changes the text says so, once there is a text to change.
+func TestInstructions(t *testing.T) {
+	home := newHome(t, true)
+	const hint = "Run `pf apply` to update it"
+	read := func() string { data, _ := os.ReadFile(home + "/.claude/CLAUDE.md"); return string(data) }
+	if out, err := pf(home, "config set guard.root block", ""); err != nil || out != "" {
+		t.Errorf("before the first apply: %q %v", out, err)
+	}
+	tryAll(t, home, []try{{"instructions", "", "Never run anything as root", ""}, {"apply --yes", "", "Done.", ""}})
+	if out, _ := pf(home, "instructions", ""); out != read() || out == "" {
+		t.Errorf("pf shows\n%s\nand writes\n%s", out, read())
+	}
+	tryAll(t, home, []try{{"config set instructions.name Ada", "", hint, ""}, {"apply --yes", "", "instructions   update", ""}})
+	if !strings.Contains(read(), "- My name is Ada.\n") {
+		t.Error(read())
+	}
+	if out, err := pf(home, "config set guard.signing on", ""); err != nil || out != "" {
+		t.Errorf("a setting that the text does not have: %q %v", out, err)
+	}
+	tryAll(t, home, []try{{"config set instructions.enabled off", "", hint, ""}, {"instructions", "", "turned off", ""},
+		{"apply --yes", "", "take out", ""}, {"apply --yes", "", "nothing to do", ""}})
+	if _, err := os.Stat(home + "/.claude/CLAUDE.md"); err == nil {
+		t.Error("the file that pf made stayed")
+	}
+	// The text calls no program, so it needs no pf in its place.
+	tryAll(t, home, []try{{"config set instructions.enabled on", "", hint, ""}, {"apply --yes", "", "Done.", ""}})
+	program, _ := os.ReadFile(home + "/.local/bin/pf")
+	os.Remove(home + "/.local/bin/pf")
+	os.WriteFile(home+"/.claude/CLAUDE.md", []byte(strings.Replace(read(), "Ada", "Bob", 1)), 0o600)
+	tryAll(t, home, []try{{"apply --yes", "", "you changed it", "not there yet"}, {"apply --yes --overwrite claude/instructions", "", "Done.", ""},
+		{"rollback --yes", "", "put back", ""}, {"rollback --yes", "", "no run to undo", ""}})
+	os.WriteFile(home+"/.local/bin/pf", program, 0o755)
+	tryAll(t, home, []try{{"apply --yes --overwrite claude/instructions", "", "Done.", ""},
+		{"config set instructions.enabled off", "", hint, ""}, {"apply --yes", "", "take out", ""}})
+	os.Remove(home + "/.local/bin/pf")
+	tryAll(t, home, []try{{"rollback --yes", "", "put back", ""}})
+	os.WriteFile(home+"/.local/bin/pf", program, 0o755)
+
+	os.WriteFile(home+"/.config/pathfinder/AGENTS.md", []byte("<!-- pathfinder:end -->\n"), 0o600)
+	tryAll(t, home, []try{{"instructions", "", "", "marks pf's own block"}, {"config set instructions.enabled on", "", "", ""},
+		{"apply --yes", "", "skipped: pf cannot use your rules", "cannot change every file"}})
+}
+
 func TestApply(t *testing.T) {
 	home := newHome(t, true)
 	file := func() string { data, _ := os.ReadFile(home + "/.claude/settings.json"); return string(data) }
@@ -98,7 +141,7 @@ func TestApply(t *testing.T) {
 		t.Error("a preview made pf's folder")
 	}
 	tryAll(t, home, []try{{"apply", "y\n", "Go on? [y/N] Done.", ""}, {"apply", "", "nothing to do", ""}})
-	if strings.Count(file(), "pf hook") != len(setup.Parts())/2 {
+	if strings.Count(file(), "pf hook") != len(setup.Parts())/2-1 {
 		t.Errorf("got %s", file())
 	}
 	tryAll(t, home, []try{{"rollback --dry-run", "", "take out", ""}, {"rollback --yes", "", "Done.", ""}})
@@ -233,6 +276,8 @@ func TestUninstall(t *testing.T) {
 	ours, _ := os.ReadFile(home + "/.claude/settings.json")
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
 	os.WriteFile(home+"/.codex/hooks.json", []byte("{"), 0o600)
+	os.Remove(home + "/.claude/CLAUDE.md")
+	os.Remove(home + "/.codex/AGENTS.md")
 	tryAll(t, home, []try{{"uninstall", "", "nothing to do", "cannot change every file"}})
 	if _, err := os.Stat(home + "/.local/state/pathfinder/last.json"); err != nil {
 		t.Error(err)
@@ -392,7 +437,7 @@ func TestModels(t *testing.T) {
 // TestHookNames: pf allows a call for a hook that it does not know, so a wrong name is silent.
 func TestHookNames(t *testing.T) {
 	for _, part := range setup.Parts() {
-		if _, name, _ := strings.Cut(part, "/"); !hook.Known(name) {
+		if _, name, _ := strings.Cut(part, "/"); name != "instructions" && !hook.Known(name) {
 			t.Errorf("pf has no hook %s", name)
 		}
 	}

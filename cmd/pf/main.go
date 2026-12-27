@@ -1,4 +1,4 @@
-// Command pf sets up coding agents. So far it adds its hooks, takes them back, runs them,
+// Command pf sets up coding agents. So far it adds its hooks and instructions, takes them back, runs the hooks,
 // picks the models for delegated work, and changes the settings.
 package main
 
@@ -24,12 +24,13 @@ import (
 
 const usage = `usage: pf COMMAND
 
-  apply                  add pf's hooks to each harness
-      --overwrite PART   only put back a hook that you changed, such as claude/stop
+  apply                  add pf's hooks and instructions to each harness
+      --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply
       --forget           give up on a file that it cannot change
-  uninstall              take out every hook that pf added
+  uninstall              take out all that pf added
   models                 pick the newest models again, and show them
+  instructions           show the text that pf adds to what your agents read
   config get [KEY]       show one setting, or all of them
   config set KEY VALUE   change one setting; a list takes commas
   hook NAME              what the harnesses call; not for people
@@ -94,6 +95,17 @@ func (c cli) run(args []string) error {
 		}
 		fmt.Fprint(c.out, report)
 		return nil
+	case command == "instructions" && len(args) == 1:
+		cfg, broken := config.Load(c.home)
+		text, err := setup.Instructions(c.home, cfg)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, text)
+		if !cfg.Instructions.Enabled {
+			fmt.Fprintln(c.log, "pf: this text is turned off. To add it: pf config set instructions.enabled on, and then pf apply.")
+		}
+		return broken
 	case command == "config" && len(args) > 1 && args[1] == "get" && len(args) < 4:
 		cfg, broken := config.Load(c.home) // still the settings that the hooks use
 		if len(args) == 2 {
@@ -119,11 +131,15 @@ func (c cli) set(key, value string) error {
 	if err != nil {
 		return err
 	}
+	before := c.instructions()
 	if text, err = config.Set(text, key, value); err != nil {
 		return err
 	}
 	if err := edit.Write(target, text); err != nil {
 		return err
+	}
+	if c.instructions() != before && setup.Applied(c.home) {
+		fmt.Fprintln(c.out, "The text that your agents read changes with this. Run `pf apply` to update it.")
 	}
 	mine := strings.HasPrefix(key, "models.")
 	if mine || (key == "guard.banned-models" || key == "harnesses") && models.Picked(c.home) {
@@ -136,6 +152,16 @@ func (c cli) set(key, value string) error {
 		}
 	}
 	return nil
+}
+
+// instructions gives the text that agents should read by the settings, or "" for none.
+func (c cli) instructions() string {
+	cfg, _ := config.Load(c.home)
+	text, err := setup.Instructions(c.home, cfg)
+	if err != nil || !cfg.Instructions.Enabled {
+		return ""
+	}
+	return text
 }
 
 // models picks the models. The caller holds the lock. Half the settings could move a job to
