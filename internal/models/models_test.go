@@ -62,7 +62,9 @@ func entries(list []string, build func(id string, efforts []string, extra map[st
 
 func (m *machine) claude(list ...string) {
 	full := entries(list, func(id string, efforts []string, extra map[string]any) map[string]any {
-		extra["id"], extra["runtime"] = id, map[string]any{"effort_levels": efforts}
+		if extra["id"] = id; extra["bare"] == nil {
+			extra["runtime"] = map[string]any{"effort_levels": efforts}
+		}
 		return extra
 	})
 	names := entries(list, func(id string, _ []string, _ map[string]any) map[string]any { return map[string]any{"id": id} })
@@ -173,6 +175,17 @@ func TestNewer(t *testing.T) {
 		m.expect("hard", c[1], "")
 	}
 
+	// A version that pf cannot read is no reason to go back, nor is a list without the efforts.
+	m.write("bin/claude", "#!/bin/sh\necho v3.10.0-beta.2\n")
+	m.expect("hard", "claude-opus-6", "")
+	m.write("bin/claude", "#!/bin/sh\nexit 1\n")
+	m.expect("hard", "claude-opus-6", "")
+	m.cfg.Models.Hard = "claude/opus high"
+	m.claude("claude-opus-5-6", "claude-opus-6 -")
+	m.expect("hard", "claude-opus-6 high", "")
+	m.claude("claude-opus-5-6", "claude-opus-6 bare=true disabled=true")
+	m.expect("hard", "claude-opus-5-6 high", "")
+
 	m.claude("claude-sol-9")
 	m.cfg.Models.Review = "claude/sol"
 	m.expect("review", "claude-sol-9", "")
@@ -200,10 +213,20 @@ func TestNeverBack(t *testing.T) {
 	m.expect("review", "gpt-6.2-sol high", "")
 
 	m.codex("gpt-6.1-sol", "gpt-6.2-sol retires=2020-01-01T00:00:00Z")
-	m.expect("review", "gpt-6.1-sol high", "") // only the harness itself can take it away
+	if r := m.expect("review", "gpt-6.1-sol high", ""); !strings.Contains(r.Lines(), "was gpt-6.2-sol") { // only the harness itself can take it away
+		t.Errorf("the change does not show: %s", r)
+	}
 	m.cfg.Guard.BannedModels = config.Names{"gpt-6.1"}
 	m.cfg.Models.Review = "codex/sol high"
 	m.expect("review", "", "bans sol")
+}
+
+// TestEmptyList: the newest list counts, also when it is empty, as for an account without models.
+func TestEmptyList(t *testing.T) {
+	m := newMachine(t)
+	m.expect("hard", "claude-opus-5-6 high", "")
+	m.claude()
+	m.expect("hard", "claude-opus-5-6 high", "the list is empty")
 }
 
 func TestPin(t *testing.T) {
@@ -220,7 +243,10 @@ func TestPin(t *testing.T) {
 		m.cfg.Models.Review = setting
 		m.expect("review", want[0], want[1])
 	}
+	m.write("bin/codex", "#!/bin/sh\necho codex-cli 1.2.3\n")
+	m.codex("gpt-6.2-sol minimal_client_version=1.3.0")
 	m.cfg.Models.Review = "codex/gpt-6.2-sol"
+	m.expect("review", "", "Codex is too old for gpt-6.2-sol")
 	m.cfg.Guard.BannedModels = config.Names{"sol"}
 	m.expect("review", "", "bans gpt-6.2-sol")
 }

@@ -327,7 +327,7 @@ func Remove(home string) (*Job, error) {
 	j := newJob(home, r, files)
 	j.Text = show(home, files, false)
 	j.show(files)
-	for _, name := range []string{notesFile, lastFile} { // a skipped file keeps the notes, but not the last run
+	for _, name := range []string{notesFile, lastFile, "models.json"} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
 		j.Clears = j.Clears || err == nil && (!j.Skipped || name == lastFile && j.Changes > 0)
 	}

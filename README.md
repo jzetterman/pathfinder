@@ -64,7 +64,8 @@ pf config set models.quick none                # no model: agents do that work t
   stays in that family and that harness. `pf models` lists the families you have.
 - The harness decides which account pays. A new version can cost more than the old one. `pf models` shows what a job
   used before, so you can go back to it.
-- `pf` never goes back to an older version by itself, unless the harness retires the new one or can no longer run it.
+- `pf` never goes back to an older version by itself, unless the harness retires the
+  new one or cannot run it, or you ban it or ask for an effort that it does not have.
 - It never changes the model of your own session, and it never picks one in `guard.banned-models`.
 - `pf` reads the lists that Claude Code and Codex keep on your disk, and does not use the network. These
   files are not a public format. If one changes, the jobs keep the models that they have.

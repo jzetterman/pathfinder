@@ -24,7 +24,7 @@ type Pick struct {
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"` // "" when the job has none; Note tells why
 	Effort  string `json:"effort,omitempty"`
-	Was     string `json:"was,omitempty"` // the model before a newer one of the family came
+	Was     string `json:"was,omitempty"` // the model before this one
 	Note    string `json:"note,omitempty"`
 }
 
@@ -66,7 +66,11 @@ func Update(home string, cfg config.Config) (*Report, error) {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
 	for _, job := range cfg.Models.Jobs() {
-		pick := r.job(job, old[job.Name], cfg.Guard)
+		last := old[job.Name]
+		pick := r.job(job, last, cfg.Guard)
+		if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
+			pick.Was = last.Model
+		}
 		r.jobs, r.picks[job.Name] = append(r.jobs, job.Name), pick
 		r.Changed = r.Changed || pick.Model != old[job.Name].Model
 	}
@@ -143,10 +147,8 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 		case l.err != nil: // nothing to check it against
 		case m == nil:
 			pick.Note = l.place.Title + " does not list it"
-		case m.gone:
-			return none("%s does not offer %s any more", l.place.Title, c.Pin)
-		case !m.offers(c.Effort):
-			return none("%s has no effort %s. It has: %s", c.Pin, c.Effort, strings.Join(m.efforts, ", "))
+		case l.bars(*m, c.Effort) != "":
+			return none("%s", l.bars(*m, c.Effort))
 		}
 		return pick
 	}
@@ -162,7 +164,7 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 		func(m model) bool { return m.family == c.Family && len(m.version) > 0 })
 	keep(fmt.Sprintf("%s offers no %s any more", l.place.Title, c.Family), func(m model) bool { return !m.hidden && !m.gone })
 	keep("your setting guard.banned-models bans "+c.Family, func(m model) bool { return !guard.Banned(m.id) })
-	keep(l.place.Title+" is too old for it", l.runs)
+	keep(l.place.Title+" is too old for it", func(m model) bool { return len(m.needs) == 0 || slices.Compare(l.version(), m.needs) >= 0 })
 	newest := func() (best model) { // the first of the list, if two have one version
 		for _, m := range left {
 			if slices.Compare(m.version, best.version) > 0 {
@@ -172,7 +174,7 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 		return best
 	}
 	latest := newest()
-	keep("no "+c.Family+" has the effort "+c.Effort, func(m model) bool { return m.offers(c.Effort) })
+	keep(fmt.Sprintf("%s lists no %s with the effort %s", l.place.Title, c.Family, c.Effort), func(m model) bool { return m.offers(c.Effort) })
 	best := newest()
 	if l.err != nil {
 		if why = l.err.Error(); l.err == errNoList {
@@ -183,14 +185,12 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 	pick := Pick{Harness: c.Harness, Effort: c.Effort}
 	family, version := split(old.Model)
 	same := old.Harness == c.Harness && family == c.Family && old.Model != ""
-	usable := same && !guard.Banned(old.Model)
-	if m := entry(old.Model); usable && m != nil {
-		usable = !m.gone && l.runs(*m) && m.offers(c.Effort)
-	}
+	listed := entry(old.Model)
+	usable := same && !guard.Banned(old.Model) && (listed == nil || l.bars(*listed, c.Effort) == "")
 	switch {
 	case usable && (slices.Compare(version, best.version) > 0):
-		pick.Model, pick.Was = old.Model, old.Was
-		if entry(old.Model) == nil {
+		pick.Model = old.Model
+		if listed == nil {
 			pick.Note = l.place.Title + " does not list it now, so pf keeps it"
 			if l.err != nil {
 				pick.Note = "pf keeps it: " + why
@@ -200,22 +200,11 @@ func (l *list) pick(c config.Choice, old Pick, guard config.Guard) Pick {
 		return none("%s", why)
 	default:
 		pick.Model = best.id
-		switch {
-		case same && best.id != old.Model:
-			pick.Was = old.Model
-		case same:
-			pick.Was = old.Was
-		}
 	}
-	if best.id != "" && latest.id != best.id {
+	if pick.Model == best.id && latest.id != best.id {
 		pick.Note = fmt.Sprintf("%s has no effort %s", latest.id, c.Effort)
 	}
 	return pick
-}
-
-// runs reports whether the harness is new enough for a model.
-func (l *list) runs(m model) bool {
-	return len(m.needs) == 0 || slices.Compare(l.version(), m.needs) >= 0
 }
 
 // families names each family that the harness offers, with its newest version.

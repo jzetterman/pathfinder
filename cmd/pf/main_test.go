@@ -355,6 +355,7 @@ func TestModels(t *testing.T) {
 		{"apply --yes", "", "claude-opus-5-6  high  was claude-opus-5-5", ""},
 		{"models", "", "claude: opus 5.6 (list of", ""},
 		{"config set models.review claude/claude-opus-5-5", "", "review  claude  claude-opus-5-5  default", ""},
+		{"config set models.review claude//opus", "", "", `such as "codex/sol high"`},
 		{"config set models.review opus", "", "", `such as "codex/sol high"`},
 		{"config get models.review", "", "claude/claude-opus-5-5", ""},
 		{"config set hooks.check off", "", "", ""},
@@ -375,7 +376,8 @@ func TestModels(t *testing.T) {
 	}
 	os.WriteFile(settings, good, 0o600)
 
-	tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}})
+	tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}, {"models", "", "claude-opus-5-6", ""},
+		{"uninstall", "", "pf's own records go too", "needs --yes"}, {"uninstall --yes", "", "Done.", ""}})
 	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
 		t.Error("the uninstall left something")
 	}

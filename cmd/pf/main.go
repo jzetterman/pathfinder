@@ -125,9 +125,8 @@ func (c cli) set(key, value string) error {
 	if err := edit.Write(target, text); err != nil {
 		return err
 	}
-	// Other settings decide about the models too, such as the banned ones.
 	mine := strings.HasPrefix(key, "models.")
-	if mine || models.Picked(c.home) {
+	if mine || (key == "guard.banned-models" || key == "harnesses") && models.Picked(c.home) {
 		report, err := c.models()
 		if err != nil {
 			return fmt.Errorf("the setting is saved, but pf did not pick the models: %w", err)

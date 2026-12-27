@@ -51,7 +51,7 @@ func (m Model) Choice() (c Choice, err error) {
 		return c, bad
 	}
 	harness, model, _ := strings.Cut(words[0], "/")
-	if harness == Auto || !slices.Contains(Harnesses, harness) || model == "" {
+	if harness == Auto || !slices.Contains(Harnesses, harness) || model == "" || strings.Contains(model, "/") {
 		return c, bad
 	}
 	c.Harness = harness

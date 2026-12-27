@@ -21,13 +21,27 @@ import (
 type model struct {
 	id, family string
 	version    []int
-	efforts    []string
-	hidden     bool  // the harness does not offer it to people
-	gone       bool  // the harness marks it retired or disabled
-	needs      []int // the oldest version of the harness that can run it
+	efforts    []string // nil when the list does not tell
+	hidden     bool     // the harness does not offer it to people
+	gone       bool     // the harness marks it retired or disabled
+	needs      []int    // the oldest version of the harness that can run it
 }
 
 func (m model) offers(effort string) bool { return effort == "" || slices.Contains(m.efforts, effort) }
+
+// bars tells why the harness cannot run a model, or "". What pf does not know bars nothing: a
+// job must not lose its model because a list changed its form.
+func (l *list) bars(m model, effort string) string {
+	switch {
+	case m.gone:
+		return fmt.Sprintf("%s does not offer %s any more", l.place.Title, m.id)
+	case len(m.needs) > 0 && l.version() != nil && slices.Compare(l.version(), m.needs) < 0:
+		return fmt.Sprintf("%s is too old for %s", l.place.Title, m.id)
+	case m.efforts != nil && !m.offers(effort):
+		return fmt.Sprintf("%s has no effort %s. It has: %s", m.id, effort, strings.Join(m.efforts, ", "))
+	}
+	return ""
+}
 
 // list is what one harness offers.
 type list struct {
@@ -95,16 +109,17 @@ func readClaude(folder string) (models []model, saved time.Time, err error) {
 		if f.Catalog.Surface != "cc" || !at.After(saved) {
 			continue
 		}
-		var found []model
+		found, full := []model{}, len(f.Catalog.Config.Models) == 0
 		for _, m := range f.Catalog.Config.Models {
-			if m.Runtime == nil {
-				continue
+			var efforts []string
+			if m.Runtime != nil {
+				efforts, full = m.Runtime.Efforts, true
 			}
 			family, version := split(m.ID)
 			gone := m.Disabled != nil && m.Disabled != false || m.Section == "deprecated"
-			found = append(found, model{m.ID, family, version, m.Runtime.Efforts, false, gone, numbers(m.Needs)})
+			found = append(found, model{m.ID, family, version, efforts, false, gone, numbers(m.Needs)})
 		}
-		if len(found) > 0 {
+		if full {
 			models, saved, err = found, at, nil
 		}
 	}
@@ -160,6 +175,7 @@ func unreadable(path string, err error) error {
 var (
 	number  = regexp.MustCompile(`\d+`)
 	version = regexp.MustCompile(`^\d+(\.\d+)*$`)
+	program = regexp.MustCompile(`\d+(\.\d+)+`) // 3.10.0, also in v3.10.0-beta
 )
 
 // numbers gives the numbers in a version, without zeros at the end: 5.0 is 5.
@@ -197,17 +213,12 @@ func split(id string) (family string, parts []int) {
 }
 
 // programVersion asks a harness for its version. It gives nil when there is no answer.
-func programVersion(home, program string) []int {
+func programVersion(home, name string) []int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "--version")
+	cmd := exec.CommandContext(ctx, name, "--version")
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	cmd.WaitDelay = time.Second // the program can be a script whose child keeps the pipe open
 	out, _ := cmd.Output()
-	for word := range strings.FieldsSeq(string(out)) {
-		if strings.Contains(word, ".") && version.MatchString(word) {
-			return numbers(word)
-		}
-	}
-	return nil
+	return numbers(program.FindString(string(out)))
 }
