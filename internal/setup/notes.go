@@ -79,56 +79,164 @@ func (n *Note) without(text *string) (parts []Part, result *string, err error) {
 	return c.on(text)
 }
 
+// now gives a note for what is ours in a file at this moment: the hooks in n that are still
+// there, and each one that is equal to what this pf writes. The file can have those from
+// another machine, or from a pf that the user had before.
+func (n *Note) now(h harness, text *string) (*Note, error) {
+	in := *n
+	in.Hooks = map[string]*Hook{}
+	var theirs []string // to pf they were the user's until now
+	names := n.names()
+	for _, hook := range hooks {
+		names = append(names, hook.name)
+	}
+	for _, name := range names {
+		spots := find(deref(text), name)
+		if len(spots) != 1 {
+			continue
+		}
+		at := spots[0].hook
+		if at.same(n.Hooks[name]) {
+			in.Hooks[name] = at
+		} else if i := place(name); i < len(hooks) && at.same(h.want(i)) {
+			in.Hooks[name] = at
+			theirs = append(theirs, name)
+		}
+	}
+	_, without, err := in.without(text)
+	if err != nil {
+		return nil, err
+	}
+	in.With, in.Without = text, without
+	return &in, in.drop(theirs, n.Without)
+}
+
+// drop takes hooks out of the text that the note keeps for an uninstall, which must not
+// bring back a hook that calls pf. goal is that text as it was before this run.
+func (n *Note) drop(names []string, goal *string) error {
+	for _, name := range names {
+		if n.Without == nil {
+			return nil
+		}
+		text, err := put(*n.Without, name, nil, deref(goal))
+		if err != nil {
+			return err
+		}
+		n.Without = &text
+	}
+	return nil
+}
+
 // names gives the hooks in the note: first those that this pf knows, in their order, and
 // then those of a newer pf.
 func (n *Note) names() []string {
-	place := func(name string) int {
-		for i, hook := range hooks {
-			if hook.name == name {
-				return i
-			}
-		}
-		return len(hooks)
-	}
 	return slices.SortedFunc(maps.Keys(n.Hooks), func(a, b string) int {
 		return cmp.Or(cmp.Compare(place(a), place(b)), cmp.Compare(a, b))
 	})
 }
 
-// at gives the note for the file at path, which leads to target now. When the user has
+// place gives a hook's place in hooks, or the end for one that this pf does not know.
+func place(name string) int {
+	for i, hook := range hooks {
+		if hook.name == name {
+			return i
+		}
+	}
+	return len(hooks)
+}
+
+// at gives the note for h's file at path, which leads to target now. When the user has
 // pointed a link at another file, the note of the first one stays, under its real path.
-func (n Notes) at(path, target string) *Note {
+func (n Notes) at(h harness, path, target string) *Note {
 	old := n[path]
-	if old == nil || old.Target == target {
+	if old != nil && old.Target == target {
 		return old
 	}
-	if _, real, exists, err := edit.Read(old.Target); err != nil || !exists || real != old.Target {
-		return old // the same file, in another place
+	text, _, _, _ := edit.Read(path)
+	var other *Note // of another link to the same file, or from before a link moved
+	for _, path := range n.of(h) {
+		if note := n[path]; note.Target == target {
+			if other == nil {
+				other = note
+			} else {
+				other = best(text, other, note)
+			}
+		}
 	}
-	n[old.Target] = old
-	other := n[target]
-	delete(n, path)
-	delete(n, target)
+	if old == nil {
+		return other
+	}
+	first, real, exists, err := edit.Read(old.Target)
+	if err == nil && (!exists || real == target) {
+		return old.moved(target)
+	}
+	if err != nil || real == old.Target {
+		n[old.Target] = best(first, old, n[old.Target])
+	} else { // the first file has moved too, and a link to it is in its old place
+		n[real] = best(first, old.moved(real), n[real])
+	}
+	if other == nil && old.fits(text) > 0 { // a copy of the first file
+		other = old.moved(target)
+	}
+	if other == nil {
+		delete(n, path)
+	}
 	return other
+}
+
+// moved gives the note for the same file in another place, which the user chose. So the
+// file and its folder are theirs, even if pf made the first ones.
+func (n *Note) moved(target string) *Note {
+	to := *n
+	to.Target, to.NewFolder = target, false
+	if to.Without == nil {
+		to.Without = &empty
+	}
+	return &to
 }
 
 // settle follows the links of a harness's files, and leaves one note for each real file.
 func (n Notes) settle(h harness) {
-	seen := map[string]bool{}
-	for _, again := range []bool{false, true} {
-		for _, path := range n.of(h) {
-			_, target, _, err := edit.Read(path)
-			if err != nil {
-				continue
+	for _, path := range n.of(h) {
+		if _, target, _, err := edit.Read(path); err == nil {
+			if note := n.at(h, path, target); note != nil {
+				n[path] = note
 			}
-			if !again {
-				if note := n.at(path, target); note != nil {
-					n[path] = note
-				}
-			} else if seen[target] {
-				delete(n, path)
-			}
-			seen[target] = again
 		}
 	}
+	first := map[string]string{}
+	for _, path := range n.of(h) {
+		text, target, _, err := edit.Read(path)
+		if err != nil {
+			continue
+		}
+		if kept, ok := first[target]; ok {
+			n[kept] = best(text, n[kept], n[path])
+			delete(n, path)
+		} else {
+			first[target] = path
+		}
+	}
+}
+
+// fits counts the hooks in the note that a file with this text has. The exact text that pf
+// left counts for more than any number of hooks.
+func (n *Note) fits(text string) (count int) {
+	if equal(&text, n.With) {
+		return len(n.Hooks) + len(hooks) + 1
+	}
+	for name, hook := range n.Hooks {
+		if spots := find(text, name); len(spots) == 1 && spots[0].hook.same(hook) {
+			count++
+		}
+	}
+	return count
+}
+
+// best gives the one of two notes that fits a file's text better. The second can be nil.
+func best(text string, a, b *Note) *Note {
+	if b != nil && b.fits(text) > a.fits(text) {
+		return b
+	}
+	return a
 }

@@ -21,7 +21,7 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - If you changed or removed a hook of `pf`'s, it stays the way you made it.
   `pf apply --overwrite claude/stop` puts that one back.
 - `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the
-  file is the same as before, byte for byte.
+  file is the same as before, byte for byte. A file that `pf` made goes, unless you moved it since.
 - `pf uninstall` also removes what `pf` keeps in `~/.local/state/pathfinder`, so there is no rollback
   of it. Your settings and the program stay. A hook of `pf`'s that you changed stays too, and still
   calls the program.

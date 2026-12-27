@@ -140,6 +140,14 @@ type File struct {
 // empty is what stays of a file that held only our hooks, and that pf did not make.
 var empty = "{}\n"
 
+// want is a hook as this pf writes it: the one at place i in hooks.
+func (h harness) want(i int) *Hook {
+	hook := hooks[i]
+	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
+		Program + " hook " + hook.name + " --agent " + h.name, hook.timeout, "pathfinder: " + hook.status}}})
+	return &Hook{hook.event, group}
+}
+
 func (h harness) path(home string) string { return filepath.Join(h.root(home), h.file) }
 
 // plan works out the changes that give one harness our hooks. only is the one part to put
@@ -154,21 +162,18 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 	if err != nil {
 		return f, c
 	}
-	old := notes.at(f.Path, target)
+	old := notes.at(h, f.Path, target)
 	if old == nil {
 		if old = (&Note{}); exists { // pf did not make this file, so it stays when the hooks go
 			old.Without = &empty
 		}
 	}
 	after := before
-	in := Note{With: old.With, Without: old.Without, Hooks: map[string]*Hook{}} // what is ours in the file now
 	note := &Note{Harness: h.name, Target: target, With: &after, Hooks: map[string]*Hook{}}
 	maps.Copy(note.Hooks, old.Hooks)
-	var theirs []string // hooks that were the user's, and are ours after this run
-	for _, hook := range hooks {
-		group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
-			Program + " hook " + hook.name + " --agent " + h.name, hook.timeout, "pathfinder: " + hook.status}}})
-		want := &Hook{hook.event, group}
+	var theirs []string // hooks that the user changed, and that --overwrite replaces
+	for i, hook := range hooks {
+		want := h.want(i)
 		var now *Hook
 		spots := find(before, hook.name)
 		if len(spots) > 0 {
@@ -182,10 +187,6 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 		case want.same(now):
 			state = Present
 			note.Hooks[hook.name] = now
-			in.Hooks[hook.name] = now
-			if !now.same(wrote) { // it was the user's until now, as with a file from a machine with a newer pf
-				theirs = append(theirs, hook.name)
-			}
 		case only == h.name+"/"+hook.name && now != nil:
 			state = Update
 		case only == h.name+"/"+hook.name:
@@ -213,32 +214,23 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
-	for _, name := range old.names() { // the hooks of a newer pf
-		if spots := find(before, name); len(spots) == 1 && spots[0].hook.same(old.Hooks[name]) {
-			in.Hooks[name] = spots[0].hook
-		}
-	}
 	c.Harness, c.Path, c.Target, c.After = h.name, f.Path, target, &after
 	if exists {
 		c.Before = &before
 	}
-	if _, note.Without, f.Err = in.without(c.Before); f.Err != nil {
-		return f, change{}
+	now, err := old.now(h, c.Before)
+	if err == nil {
+		note.Without = now.Without
+		err = note.drop(theirs, old.Without)
 	}
-	for _, name := range theirs { // an uninstall must not bring back a hook that calls pf
-		if note.Without != nil {
-			text, err := put(*note.Without, name, nil, deref(old.Without))
-			if err != nil {
-				f.Err = err
-				return f, change{}
-			}
-			note.Without = &text
-		}
+	if err != nil {
+		f.Err = err
+		return f, change{}
 	}
 	if _, err := os.Stat(filepath.Dir(target)); errors.Is(err, fs.ErrNotExist) {
 		c.NewFolder = true
 	}
-	note.NewFolder = c.NewFolder || old.NewFolder && old.Target == target
+	note.NewFolder = c.NewFolder || old.NewFolder
 	if old.Hooks != nil {
 		c.NoteBefore = old
 	}
@@ -248,7 +240,8 @@ func (h harness) plan(home, only string, notes Notes) (f File, c change) {
 	return f, c
 }
 
-// takeOut works out the change that takes our hooks out of a file.
+// takeOut works out the change that takes our hooks out of a file. note is nil when pf has
+// none for it. Then pf cannot know whether it made the file, so the file stays.
 func (h harness) takeOut(path string, note *Note) (f File, c change) {
 	f = File{Harness: h.name, Title: h.title, Path: path}
 	before, target, exists, err := edit.Read(path)
@@ -260,17 +253,27 @@ func (h harness) takeOut(path string, note *Note) (f File, c change) {
 	if exists {
 		c.Before = &before
 	}
-	if f.Parts, c.After, f.Err = note.without(c.Before); f.Err != nil {
+	if note == nil {
+		note = &Note{Without: &empty}
+	}
+	now, err := note.now(h, c.Before)
+	if err != nil {
+		f.Err = err
 		return f, change{}
 	}
-	c.NewFolder = note.NewFolder && target == note.Target
-	if link, err := os.Lstat(path); err == nil && link.Mode()&fs.ModeSymlink != 0 && c.After == nil {
-		c.After = &empty // pf made no link, so the user moved the file and keeps it
+	for name, hook := range note.Hooks { // those that the user changed or took out, for the plan
+		if now.Hooks[name] == nil {
+			now.Hooks[name] = hook
+		}
 	}
+	if f.Parts, c.After, f.Err = now.without(c.Before); f.Err != nil {
+		return f, change{}
+	}
+	c.NewFolder = note.NewFolder
 	f.Remove = exists && c.After == nil
 	for _, p := range f.Parts {
 		if p.State == TakeOut {
-			c.Parts = append(c.Parts, partChange{p.Name, note.Hooks[p.Name], nil})
+			c.Parts = append(c.Parts, partChange{p.Name, now.Hooks[p.Name], nil})
 		}
 	}
 	return f, c

@@ -224,6 +224,20 @@ func TestUninstall(t *testing.T) {
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
 	tryAll(t, home, []try{{"uninstall", "", "there is no rollback", "needs --yes"}, {"uninstall --yes", "", "Done.", ""},
 		{"uninstall", "", "nothing to do", ""}})
+	// One file has no hook left, and pf cannot read the other one. Then the last run stays.
+	os.Mkdir(home+"/.codex", 0o755)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	ours, _ := os.ReadFile(home + "/.claude/settings.json")
+	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
+	os.WriteFile(home+"/.codex/hooks.json", []byte("{"), 0o600)
+	tryAll(t, home, []try{{"uninstall", "", "nothing to do", "cannot change every file"}})
+	if _, err := os.Stat(home + "/.local/state/pathfinder/last.json"); err != nil {
+		t.Error(err)
+	}
+	os.WriteFile(home+"/.claude/settings.json", ours, 0o600)
+	tryAll(t, home, []try{{"uninstall", "", "The record of the last run goes too", "needs --yes"}})
+	os.RemoveAll(home + "/.codex")
+	tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}})
 	// A rollback gives up on a file in a folder that is read-only by now, and says so.
 	if os.Getuid() != 0 {
 		tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
@@ -255,7 +269,7 @@ func TestUninstall(t *testing.T) {
 		{"uninstall --yes", "", "Some hooks still call pf", ""}})
 	// A rollback that brings hooks back needs pf in its place.
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
-	ours, _ := os.ReadFile(home + "/.local/bin/pf.old")
+	ours, _ = os.ReadFile(home + "/.local/bin/pf.old")
 	os.WriteFile(home+"/.local/bin/pf", ours, 0o755)
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}, {"config set harnesses ,", "", "", ""},
 		{"apply --yes", "", "not in your settings any more", ""}})

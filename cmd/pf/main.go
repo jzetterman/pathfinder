@@ -172,7 +172,10 @@ func (c cli) change(command string, args []string) error {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
-	if job.Clears {
+	switch {
+	case job.Clears && job.Skipped:
+		fmt.Fprint(c.out, "The record of the last run goes too. After that, there is no rollback.\n\n")
+	case job.Clears:
 		fmt.Fprint(c.out, "pf's own records go too, with their copies of your files. After that, there is no rollback.\n\n")
 	}
 	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears
@@ -243,7 +246,7 @@ func (c cli) change(command string, args []string) error {
 	}
 	if command == setup.Uninstall && !job.Skipped {
 		if left := now.Left(); len(left) > 0 {
-			fmt.Fprintf(c.out, "Some hooks still call pf, since you changed them. Take them out before you delete the program:\n  %s\n",
+			fmt.Fprintf(c.out, "Some hooks still call pf, and they are not as pf wrote them. Take them out before you delete the program:\n  %s\n",
 				strings.Join(left, "\n  "))
 		}
 		fmt.Fprintf(c.out, "Your settings are still in %s, and the program in %s.\n", "~/.config/pathfinder", setup.Program)

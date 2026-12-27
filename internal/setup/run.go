@@ -317,20 +317,17 @@ func Remove(home string) (*Job, error) {
 			}
 		}
 		// The file can have our hooks without a note, as from another machine.
-		if _, c := h.plan(home, "", Notes{}); c.NoteAfter != nil && !seen[c.Target] {
-			f, c := h.takeOut(c.Path, c.NoteAfter)
-			if c.NoteBefore = nil; len(c.Parts) > 0 {
-				files = append(files, f)
-				r.Files = append(r.Files, c)
-			}
+		if f, c := h.takeOut(h.path(home), nil); len(c.Parts) > 0 && !seen[f.Target] {
+			files = append(files, f)
+			r.Files = append(r.Files, c)
 		}
 	}
 	j := newJob(home, r, files)
 	j.Text = show(home, files, false)
 	j.show(files)
-	for _, name := range []string{notesFile, lastFile} {
+	for _, name := range []string{notesFile, lastFile} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
-		j.Clears = j.Clears || err == nil && !j.Skipped
+		j.Clears = j.Clears || err == nil && (!j.Skipped || name == lastFile && j.Changes > 0)
 	}
 	return j, nil
 }
@@ -462,7 +459,7 @@ func (j *Job) Do() error {
 			}
 			return do(r.Notes.save(j.home))
 		}
-		if len(r.Files) == 0 && j.Skipped {
+		if r.Kind == Uninstall && j.Skipped && j.Changes == 0 { // the last run can hold a hook that is nowhere else
 			return nil
 		}
 		if err := do(save(path(runFile), r)); err != nil {
@@ -612,9 +609,12 @@ func (j *Job) file(stored *change, do func(error) error) error {
 		if !equal(text, c.Before) && !(saved && equal(text, last)) {
 			// Save the new texts first, so an undo keeps the app's change. The run can have been
 			// here before, and what it did then is not a part of the text from before the run.
-			_, back, err := c.turned().on(text)
-			if err != nil {
-				return fmt.Errorf("%s: %w", c.Path, err)
+			// It writes a file in one go, so a hook that it still has to change tells that it was not.
+			back := text
+			if !slices.ContainsFunc(parts, func(p Part) bool { return p.State == TakeOut || p.State == Update }) {
+				if _, back, err = c.turned().on(text); err != nil { // as with "Stop": null, where pf cannot add a hook
+					back = text
+				}
 			}
 			saved, last, c.Before, c.After = true, text, back, result
 			*stored = c
