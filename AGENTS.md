@@ -9,7 +9,7 @@ paths and accounts of real people and companies out of it.
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
-| `internal/setup` | What `pf` adds to each harness, and the plan for it |
+| `internal/setup` | What `pf` adds to each harness. `run.go` records, finishes and undoes a run |
 | `internal/edit` | Changes one part of a user's file |
 
 Rules:
@@ -20,6 +20,8 @@ Rules:
   panic. Go through `hook.Run`, and never add a goroutine to a hook without its own recover.
 - **A user's file is theirs.** Add to it, and leave every other byte alone. Never read a file into
   a map and write that back.
+- **A run can stop after any write.** Save what it takes to finish or undo it first, make each step
+  safe to repeat, and call `step` after each one, so `TestStopAnywhere` stops there.
 - **`~/.local/bin/pf` can be another program.** Check it with `setup.Ready` before anything makes a
   harness call it.
 - A guard rule returns the reason to block, or "". The reason tells the agent what to do instead.

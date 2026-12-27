@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // Read gives a file's text and the real file behind any links. A missing file has no text,
@@ -16,7 +18,8 @@ func Read(path string) (text, target string, exists bool, err error) {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return "", "", false, fmt.Errorf("%s links to a file that is not there", path)
 		}
-		return "", missing(path), false, nil
+		target, err = missing(path)
+		return "", target, false, err
 	}
 	if err != nil {
 		return "", "", false, err
@@ -26,40 +29,112 @@ func Read(path string) (text, target string, exists bool, err error) {
 }
 
 // missing is the real path of a file that is not there: the folders above it can be links.
-func missing(path string) string {
+func missing(path string) (string, error) {
 	dir := filepath.Dir(path)
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil && dir != path {
-		real = missing(dir)
+		if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s links to a folder that is not there", dir)
+		}
+		if real, err = missing(dir); err != nil {
+			return "", err
+		}
 	}
-	return filepath.Join(real, filepath.Base(path))
+	return filepath.Join(real, filepath.Base(path)), nil
 }
 
-// Write replaces a file in one step, so no program reads half of it. A link stays a link:
-// the file behind it changes. The mode stays; a new file is the user's alone.
-func Write(path, text string) error {
-	_, target, exists, err := Read(path)
-	if err != nil {
-		return err
-	}
+// Write replaces a file in one step, so no program reads half of it. target is the real file
+// that Read gave, so a link stays a link, and one that moved since then changes nothing. The
+// mode and any access list stay; a new file is the user's alone.
+func Write(target, text string) error {
 	mode := fs.FileMode(0o600)
+	info, err := os.Lstat(target)
+	exists := err == nil
+	if exists && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a file any more", target)
+	}
 	if exists {
-		info, err := os.Stat(target)
-		if err != nil {
-			return err
-		}
 		mode = info.Mode().Perm()
-	} else if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	} else if err := makeFolder(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(target), ".pf-*")
+	temp, err := os.CreateTemp(filepath.Dir(target), tempName+"*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(temp.Name())
-	_, err = temp.WriteString(text)
+	if err = dropAccess(temp); err == nil && exists {
+		err = keepAccess(target, temp)
+	}
+	if err == nil {
+		_, err = temp.WriteString(text)
+	}
 	if err = errors.Join(err, temp.Chmod(mode), temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), target)
+	if err := os.Rename(temp.Name(), target); err != nil {
+		return err
+	}
+	return syncFolder(target)
+}
+
+const tempName = ".pf-write-"
+
+// Sweep removes what a Write that was killed left next to target, the real file. The caller
+// holds the lock, so no other Write is busy there.
+func Sweep(target string) {
+	files, _ := os.ReadDir(filepath.Dir(target))
+	for _, f := range files {
+		number, ok := strings.CutPrefix(f.Name(), tempName)
+		if n, err := strconv.ParseUint(number, 10, 32); ok && err == nil && strconv.FormatUint(n, 10) == number {
+			_ = os.Remove(filepath.Join(filepath.Dir(target), f.Name()))
+		}
+	}
+}
+
+// makeFolder makes a folder and those above it, and puts each of them on the disk.
+func makeFolder(dir string, mode fs.FileMode) error {
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return nil
+	}
+	if err := makeFolder(filepath.Dir(dir), mode); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return syncFolder(dir)
+}
+
+// syncFolder puts a rename or a removal on the disk, so a power cut cannot undo an earlier
+// step and keep a later one.
+func syncFolder(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+// Move renames a file of pf's own, over one that is there.
+func Move(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	return syncFolder(to)
+}
+
+// Remove deletes the real file that Read gave, or an empty folder. One that is gone already
+// is fine.
+func Remove(target string) error {
+	if err := os.Remove(target); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return syncFolder(target)
 }

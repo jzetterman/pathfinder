@@ -72,7 +72,8 @@ func TestWriteKeepsLinkAndMode(t *testing.T) {
 	os.WriteFile(real, []byte("a"), 0o640)
 	os.Chmod(real, 0o640)
 	os.Symlink("real", link)
-	if err := Write(link, "b"); err != nil {
+	_, target, _, _ := Read(link)
+	if err := Write(target, "b"); err != nil {
 		t.Fatal(err)
 	}
 	info, _ := os.Stat(real)
@@ -81,10 +82,67 @@ func TestWriteKeepsLinkAndMode(t *testing.T) {
 		t.Errorf("%q %q %v", data, at, info.Mode())
 	}
 	os.Remove(real)
+	if _, _, _, err := Read(link); err == nil {
+		t.Error("read a broken link")
+	}
+	// The file became a link after Read. Its new target is not pf's to change.
 	if err := Write(link, "c"); err == nil {
-		t.Error("wrote through a broken link")
+		t.Error("wrote through a link")
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// TestRemoveUndoesAppend: taking out what was added gives the same bytes back, unless the
+// list or the object was empty and held spaces.
+func TestRemoveUndoesAppend(t *testing.T) {
+	for _, text := range []string{
+		"{\n  \"hooks\": {\n    \"Stop\": [\n      0\n    ]\n  }\n}\n", `{"hooks":{"Stop":[0]},"x":1}`,
+		"{\r\n\t\"hooks\": {\"Stop\": [\r\n\t\t0,\r\n\t\t{}\r\n]}}", "{\n  \"hooks\": {\n    \"Stop\": []\n  }\n}",
+	} {
+		more, err := AppendJSON(text, []string{"hooks", "Stop"}, map[string]any{"a": []int{1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := strings.Count(GetJSON(text, "hooks", "Stop"), "0") + strings.Count(GetJSON(text, "hooks", "Stop"), "{}")
+		if got, err := RemoveJSON(more, "hooks", "Stop", last); err != nil || got != text {
+			t.Errorf("err %v, %q became %q", err, text, got)
+		}
+	}
+}
+
+func TestReplaceAndRemove(t *testing.T) {
+	text := "{\n  \"a\": 1,\n  \"b\": [\n    {\"x\": 1},\n    2\n  ],\n  \"c\": 3\n}\n"
+	for name, c := range map[string]struct {
+		got  func() (string, error)
+		want string
+	}{
+		"first member": {func() (string, error) { return RemoveJSON(text, "a") }, strings.Replace(text, "\"a\": 1,\n  ", "", 1)},
+		"last member":  {func() (string, error) { return RemoveJSON(text, "c") }, strings.Replace(text, ",\n  \"c\": 3", "", 1)},
+		"first item":   {func() (string, error) { return RemoveJSON(text, "b", 0) }, strings.Replace(text, "{\"x\": 1},\n    ", "", 1)},
+		"only member":  {func() (string, error) { return RemoveJSON(text, "b", 0, "x") }, strings.Replace(text, "{\"x\": 1}", "{}", 1)},
+		"replace": {func() (string, error) { return ReplaceJSON(text, json.RawMessage(`{"z":[1],"y":2}`), "b", 0) },
+			strings.Replace(text, "{\"x\": 1}", "{\n      \"z\": [\n        1\n      ],\n      \"y\": 2\n    }", 1)},
+	} {
+		if got, err := c.got(); err != nil || got != c.want {
+			t.Errorf("%s: %v\n%s", name, err, got)
+		}
+	}
+	if _, err := RemoveJSON(text, "b", 5); err == nil {
+		t.Error("removed what is not there")
+	}
+}
+
+// TestSweep removes only what Write leaves behind.
+func TestSweep(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".pf-write-123", ".pf-write-settings.json", ".pf-write-42949672960", ".pf-write-0123", "x"} {
+		os.WriteFile(dir+"/"+name, nil, 0o600)
+	}
+	Sweep(dir + "/x")
+	left, _ := os.ReadDir(dir)
+	if len(left) != 4 {
+		t.Errorf("left: %v", left)
 	}
 }

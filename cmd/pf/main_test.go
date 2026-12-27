@@ -1,70 +1,227 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
-// TestCommands runs the commands one after another, as a user would.
-func TestCommands(t *testing.T) {
+// newHome is a home folder with Claude Code in it. ready puts the real pf in ~/.local/bin.
+func newHome(t *testing.T, ready bool) string {
 	home := t.TempDir()
+	if ready { // before HOME changes, since Go keeps its modules there
+		if out, err := exec.Command("go", "build", "-o", home+"/.local/bin/pf", ".").CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
+	t.Setenv("PATH", "")
 	os.Mkdir(home+"/.claude", 0o755)
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
-	for _, c := range []struct{ args, out, err string }{
-		{"help", "usage: pf", ""},
-		{"nonsense", "", "usage: pf"},
-		{"config get guard.root", "allow\n", ""},
-		{"config set guard.root block", "", ""},
-		{"config get guard.root", "block\n", ""},
-		{"config set guard.root maybe", "", "allow, pkexec or block"},
-		{"config set harnesses claude", "", ""},
-		{"config get", "harnesses = [\"claude\"]\n", ""},
-		{"apply", "", "--dry-run"},
-		{"apply --dry-run", "Claude Code: ~/.claude/settings.json\n  guard       add\n", "not there yet"},
-		{"config set harnesses ,", "", ""},
-		{"apply --dry-run", "No harness", ""},
-	} {
-		out, err := run(strings.Fields(c.args))
-		if !strings.HasPrefix(out, c.out) || c.out == "" && out != "" {
+	return home
+}
+
+// pf runs one command. answer is what a person types; with "" there is no terminal.
+func pf(home, args, answer string) (out string, err error) {
+	var b, log bytes.Buffer
+	err = cli{home, strings.NewReader(answer), &b, &log, answer != ""}.run(strings.Fields(args))
+	return log.String() + b.String(), err
+}
+
+type try struct{ args, answer, out, err string }
+
+func tryAll(t *testing.T, home string, tries []try) {
+	t.Helper()
+	for _, c := range tries {
+		out, err := pf(home, c.args, c.answer)
+		if !strings.Contains(out, c.out) || c.out == "" && out != "" {
 			t.Errorf("%s: printed %q", c.args, out)
 		}
 		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%s: %v", c.args, err)
 		}
 	}
-	if data, _ := os.ReadFile(home + "/.claude/settings.json"); string(data) != "{}\n" {
-		t.Errorf("the preview wrote %s", data)
-	}
+}
+
+func TestConfig(t *testing.T) {
+	home := newHome(t, false)
+	tryAll(t, home, []try{
+		{"help", "", "usage: pf", ""},
+		{"nonsense", "", "", "usage: pf"},
+		{"", "", "", "usage: pf"},
+		{"config get guard.root", "", "allow\n", ""},
+		{"config set guard.root block", "", "", ""},
+		{"config get guard.root", "", "block\n", ""},
+		{"config set guard.root maybe", "", "", "allow, pkexec or block"},
+		{"config set harnesses ,", "", "", ""},
+		{"apply --dry-run", "", "No harness", ""},
+		{"config set harnesses claude", "", "", ""},
+		{"config get", "", "harnesses = [\"claude\"]\n", ""},
+	})
 	// A file from a newer pf still gives the settings that the hooks use.
 	os.WriteFile(home+"/.config/pathfinder/config.toml", []byte("new = 1\n[guard]\nroot = \"block\"\n"), 0o600)
-	if out, err := run([]string{"config", "get", "guard.root"}); out != "block\n" || err == nil {
-		t.Errorf("got %q, %v", out, err)
+	tryAll(t, home, []try{{"config get guard.root", "", "block\n", "no setting new"}, {"apply --yes", "", "", "no setting new"}})
+}
+
+func TestApply(t *testing.T) {
+	home := newHome(t, true)
+	file := func() string { data, _ := os.ReadFile(home + "/.claude/settings.json"); return string(data) }
+	unchanged := func(when string) {
+		t.Helper()
+		if file() != "{}\n" {
+			t.Fatalf("%s: got %s", when, file())
+		}
+	}
+	tryAll(t, home, []try{
+		{"rollback --yes", "", "no run to undo", ""},
+		{"apply --dry-run", "", "add\n\nThis was a preview", ""},
+		{"apply", "", "add\n", "needs --yes"},
+		{"apply", "n\n", "Nothing changed", ""},
+		{"apply", "\n", "Nothing changed", ""},
+		{"apply --overwrite claude/nope", "", "", "claude/stop"},
+		{"apply now", "", "", "usage: pf"},
+	})
+	unchanged("before the yes")
+	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
+		t.Error("a preview made pf's folder")
+	}
+	tryAll(t, home, []try{{"apply", "y\n", "Go on? [y/N] Done.", ""}, {"apply", "", "nothing to do", ""}})
+	if strings.Count(file(), "pf hook") != 5 {
+		t.Errorf("got %s", file())
+	}
+	tryAll(t, home, []try{{"rollback --dry-run", "", "take out", ""}, {"rollback --yes", "", "Done.", ""}})
+	unchanged("after the rollback")
+
+	// A file that pf cannot change makes the command fail, and the rollback can go on later.
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	ours := file()
+	os.WriteFile(home+"/.claude/settings.json", []byte("{"), 0o600)
+	tryAll(t, home, []try{{"rollback --yes", "", "keeps the record", "cannot change every file"},
+		{"apply --yes", "", "nothing to do", "cannot change every file"}})
+	os.WriteFile(home+"/.claude/settings.json", []byte(ours), 0o600)
+	tryAll(t, home, []try{{"rollback --yes", "", "Done.", ""}})
+	unchanged("after the second rollback")
+
+	// Any other program in pf's place stops an apply, and not a rollback.
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
+	tryAll(t, home, []try{{"apply --yes", "", "already there", "another program"},
+		{"apply --dry-run", "", "already there", "another program"}, {"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
+		{"apply --dry-run", "", "preview", "another program"}})
+	unchanged("with another program")
+}
+
+// reader is a person who takes time to answer, while something else happens.
+type reader func()
+
+func (r reader) Read(p []byte) (int, error) { r(); return copy(p, "y\n"), nil }
+
+// TestChangeWhileAsking: the yes is for the plan that the user saw.
+func TestChangeWhileAsking(t *testing.T) {
+	home := newHome(t, true)
+	for content, want := range map[string]string{
+		`{"theme": "dark"}`: "",
+		`{"hooks": {"Stop": [{"hooks": [{"command": "pf hook stop"}]}]}}`: "changed since the plan",
+	} {
+		path := home + "/.claude/settings.json"
+		os.WriteFile(path, []byte("{}\n"), 0o600)
+		save := reader(func() { os.WriteFile(path, []byte(content), 0o600) })
+		err := cli{home, save, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply"})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v", content, err)
+		}
+		if data, _ := os.ReadFile(path); want != "" && string(data) != content || !strings.HasPrefix(string(data), content[:10]) {
+			t.Errorf("got %s", data)
+		}
+		if _, err := pf(home, "rollback --yes", ""); err != nil {
+			t.Error(err)
+		}
+	}
+	// Another program takes pf's place in the meantime.
+	program, _ := os.ReadFile(home + "/.local/bin/pf")
+	swap := reader(func() { os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755) })
+	err := cli{home, swap, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply"})
+	if err == nil || !strings.Contains(err.Error(), "another program") {
+		t.Errorf("another program: %v", err)
+	}
+	os.WriteFile(home+"/.local/bin/pf", program, 0o755)
+
+	// Another pf starts a run in the meantime, and is cut off.
+	other := reader(func() {
+		os.MkdirAll(home+"/.local/state/pathfinder", 0o700)
+		os.WriteFile(home+"/.local/state/pathfinder/run.json", []byte(`{"version": 1}`), 0o600)
+	})
+	err = cli{home, other, &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"apply", "--overwrite", "claude/guard"})
+	if err == nil || !strings.Contains(err.Error(), "another pf ran") {
+		t.Errorf("another run: %v", err)
+	}
+}
+
+// TestCutOff: the next command says that a run was cut off, and what to do.
+func TestCutOff(t *testing.T) {
+	home := newHome(t, true)
+	state := home + "/.local/state/pathfinder/"
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	os.Rename(state+"last.json", state+"run.json") // as if the last step never came
+	tryAll(t, home, []try{
+		{"config get hooks.check", "", "`pf apply` puts its changes in", ""},
+		{"apply --overwrite claude/stop", "", "", "cut off"},
+		{"apply", "", "This puts its changes in", "needs --yes"},
+		{"rollback --dry-run", "", "The last run was cut off. This takes its changes back", ""},
+		{"apply --yes", "", "Done.", ""},
+		{"apply", "", "nothing to do", ""},
+		{"rollback --yes", "", "This undoes the last run", ""},
+		{"apply --yes", "", "Done.", ""},
+	})
+	os.Rename(state+"last.json", state+"run.json")
+	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
+	tryAll(t, home, []try{{"apply --yes", "", "puts its changes in", "another program"}})
+}
+
+// TestLockHeld: a second pf waits for the first, and does nothing when that takes too long.
+func TestLockHeld(t *testing.T) {
+	home := newHome(t, true)
+	unlock, err := edit.Lock(home, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(old time.Duration) { lockLimit = old }(lockLimit)
+	lockLimit = 50 * time.Millisecond
+	tryAll(t, home, []try{{"apply --yes", "", "add", "another pf is changing files"},
+		{"config set guard.root block", "", "", "another pf is changing files"}})
+	unlock()
+	if unlock, err = edit.Lock(home, time.Second); err != nil {
+		t.Error(err)
+	} else {
+		unlock()
 	}
 }
 
 // TestSetTogether: two commands at one time must not lose a change.
 func TestSetTogether(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := newHome(t, false)
 	os.MkdirAll(home+"/.config/pathfinder", 0o755)
 	os.WriteFile(home+"/.config/pathfinder/config.toml", []byte(strings.Repeat("# a long file\n", 20000)), 0o600)
 	keys := []string{"guard.signing", "guard.checkouts", "guard.commit-text", "hooks.sync-main"}
 	var wait sync.WaitGroup
 	for _, key := range keys {
 		wait.Go(func() {
-			if _, err := run([]string{"config", "set", key, "on"}); err != nil {
+			if _, err := pf(home, "config set "+key+" on", ""); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	wait.Wait()
-	out, _ := run([]string{"config", "get"})
+	out, _ := pf(home, "config get", "")
 	for _, key := range keys {
 		if want := fmt.Sprintf("%s = true\n", key); !strings.Contains(out, want) {
 			t.Errorf("lost %q", want)
