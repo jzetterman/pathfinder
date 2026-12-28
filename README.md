@@ -81,10 +81,13 @@ the work calls for it.
 
 | Skill | What it does | At first |
 |---|---|---|
+| `babysit-pr` | Follows a GitHub pull request through its checks and reviews, and fixes what is really wrong. Asked only to watch, it changes nothing. Needs `gh` | On |
 | `blast-radius` | Finds what a change could break somewhere else, and proves the fact that makes it safe | On |
 | `catch-up` | Picks an old thread up again, or proposes to drop it | On |
 | `correct` | Turns mistakes that agents repeat into checks | On |
 | `create-verification-skill` | Writes a skill for your project that drives the real app | On |
+| `full-stop` | Takes a change to a pull request that is ready to merge, without asking on the way, and stops there. It pushes, opens the pull request and gets one review. Only when you say "full stop" | On |
+| `peer-review` | Gets a review from an agent that did not write the work, with the model for [`review`](#models-for-delegated-work) | On |
 | `unslop` | Takes the habits of AI writing out of text | On |
 | `context7` | Looks up current docs with [Context7](https://context7.com). Sends the question to that service, and needs `npx` | Off |
 | `rails-patterns` | Rails 8 defaults and idioms | Off |
@@ -104,6 +107,8 @@ pf apply                                # add them, or take them out
 - A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
   `pf`'s back, and `pf rollback` undoes that. If you changed `pf`'s version by then, the
   rollback waits: move that one away, and run it again to get your older one.
+- A review uses the quota of the account that runs it. Agents offer one, and start it only when you say yes, or when
+  you ask for `full-stop`.
 - Several are adapted from the work of others. Each of those has its license in its folder.
 
 ## Models for delegated work
@@ -183,10 +188,13 @@ style = ""             # how agents should write, in one line
 
 [skills]
 enabled = true         # off means none of them
+babysit-pr = true
 blast-radius = true
 catch-up = true
 correct = true
 create-verification-skill = true
+full-stop = true
+peer-review = true
 unslop = true
 context7 = false       # sends questions to a service
 rails-patterns = false

@@ -76,10 +76,13 @@ type Instructions struct {
 // as Default says.
 type Skills struct {
 	Enabled                 bool `toml:"enabled"` // off means none of them
+	BabysitPR               bool `toml:"babysit-pr"`
 	BlastRadius             bool `toml:"blast-radius"`
 	CatchUp                 bool `toml:"catch-up"`
 	Correct                 bool `toml:"correct"`
 	CreateVerificationSkill bool `toml:"create-verification-skill"`
+	FullStop                bool `toml:"full-stop"`
+	PeerReview              bool `toml:"peer-review"`
 	Unslop                  bool `toml:"unslop"`
 	Context7                bool `toml:"context7"` // sends questions to a service
 	RailsPatterns           bool `toml:"rails-patterns"`
@@ -139,8 +142,8 @@ func Default() Config {
 		Instructions: Instructions{Enabled: true},
 		Guard:        Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
 		Hooks:        Hooks{Check: true, Models: true},
-		Skills: Skills{Enabled: true, BlastRadius: true, CatchUp: true, Correct: true,
-			CreateVerificationSkill: true, Unslop: true},
+		Skills: Skills{Enabled: true, BabysitPR: true, BlastRadius: true, CatchUp: true, Correct: true,
+			CreateVerificationSkill: true, FullStop: true, PeerReview: true, Unslop: true},
 		Models: Models{Auto, Auto, Auto},
 	}
 }
