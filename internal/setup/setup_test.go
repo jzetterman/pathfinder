@@ -255,8 +255,11 @@ func TestUndoIsExact(t *testing.T) {
 }
 
 // TestStopAnywhere stops each kind of run after each change on the disk, and then finishes it
-// and undoes it.
+// and undoes it. Two skills will do, one of them with folders: the time grows with the square of the
+// number of files, and on a Mac each write starts another program.
 func TestStopAnywhere(t *testing.T) {
+	full := full
+	full.Skills = config.Skills{Enabled: true, CreateVerificationSkill: true, Unslop: true}
 	start := func() string { return home(t, map[string]string{claudeFile: mine, claudeRules: "# Mine\n"}) } // pf makes ~/.codex
 	dir := start()
 	before := tree(t, dir)
