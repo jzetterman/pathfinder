@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"charm.land/huh/v2"
 	"mvdan.cc/sh/v3/shell"
 
 	"github.com/jzetterman/pathfinder/internal/config"
@@ -230,6 +232,29 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 	tryAll(t, home, []try{{"install --guard root=block --guard root=allow,signing=on --yes", "", "Done.", ""}})
 	if text := settingsOf(home); text != "[guard]\nsigning = true\n" {
 		t.Errorf("it saved %q", text)
+	}
+}
+
+// TestWizardLeavesNextKey: an older Bubble Tea left a reader behind now and then, and that took the next key.
+func TestWizardLeavesNextKey(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 500 {
+		w.WriteString("\r")
+		if err := (cli{in: r, out: io.Discard}).show(huh.NewGroup(huh.NewSelect[int]().Options(huh.NewOption("one", 1)))); err != nil {
+			t.Fatal(err)
+		}
+		w.WriteString("y")
+		time.Sleep(2 * time.Millisecond) // the time that such a reader needs
+		key := make(chan bool)
+		go func() { r.Read(make([]byte, 1)); close(key) }()
+		select {
+		case <-key:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the next key is gone")
+		}
 	}
 }
 
