@@ -50,9 +50,12 @@ var full = func() config.Config {
 // hooksOnly is what a machine gets when it has no settings but this one.
 var hooksOnly = func() config.Config {
 	cfg := config.Default()
-	cfg.Instructions.Enabled = false
+	cfg.Instructions.Enabled, cfg.Skills.Enabled = false, false
 	return cfg
 }()
+
+// parts counts what pf adds to both harnesses.
+func parts(cfg config.Config) int { return 2 * (len(hooks) + 1 + len(cfg.Skills.On())) }
 
 // home is a new home folder with these files, and no harness on PATH.
 func home(t *testing.T, files map[string]string) string {
@@ -203,7 +206,7 @@ func TestApplyAndUndo(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine, "bin/codex": "#!/bin/sh\n"})
 	before := tree(t, dir)
 	j := apply(t, dir, config.Default(), "")
-	if j.Changes != len(Parts()) || strings.Count(j.Text, " add\n") != len(Parts()) {
+	if j.Changes != parts(full) || strings.Count(j.Text, " add\n") != parts(full) {
 		t.Errorf("%d changes\n%s", j.Changes, j.Text)
 	}
 	j.has(t, "~/.codex/hooks.json (new file)")
@@ -218,7 +221,7 @@ func TestApplyAndUndo(t *testing.T) {
 	}
 	// A second run has nothing to do, and keeps the first one for a rollback.
 	after := tree(t, dir)
-	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != len(Parts()) {
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != parts(full) {
 		t.Errorf("again: %d changes\n%s", j.Changes, j.Text)
 	}
 	same(t, "again", tree(t, dir), after)
@@ -297,7 +300,7 @@ func TestStopAnywhere(t *testing.T) {
 			}
 			resume(t, dir)
 			same(t, name+", finished", tree(t, dir), done)
-			if j, err := Plan(dir, full, ""); err != nil || j.Changes != map[string]int{Apply: 0, Rollback: len(Parts()), Uninstall: len(Parts())}[way] {
+			if j, err := Plan(dir, full, ""); err != nil || j.Changes != map[string]int{Apply: 0, Rollback: parts(full), Uninstall: parts(full)}[way] {
 				t.Errorf("%s, finished: %v\n%s", name, err, j.Text)
 			}
 			if way == Apply {
@@ -408,7 +411,7 @@ func TestYourChangeStays(t *testing.T) {
 			if j := apply(t, dir, config.Default(), "claude/"+c.hook); j.Changes != 1 {
 				t.Errorf("overwrite:\n%s", j.Text)
 			}
-			if j := apply(t, dir, config.Default(), ""); strings.Count(j.Text, "already there") != len(Parts())/2 {
+			if j := apply(t, dir, config.Default(), ""); strings.Count(j.Text, "already there") != parts(full)/2 {
 				t.Errorf("after overwrite:\n%s", j.Text)
 			}
 			undo(t, dir)
@@ -998,7 +1001,7 @@ func TestMovedFileKeepsFolder(t *testing.T) {
 	os.Rename(dir+"/"+claudeFile, dir+"/dots/s.json")
 	os.Symlink("../dots/s.json", dir+"/"+claudeFile)
 	apply(t, dir, claude, "")
-	note, err := loadNotes(dir)
+	note, _, err := loadNotes(dir)
 	if err != nil || note[dir+"/"+claudeFile].NewFolder {
 		t.Errorf("pf takes the user's folder for its own: %v", err)
 	}

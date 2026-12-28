@@ -1,0 +1,416 @@
+package setup
+
+import (
+	"cmp"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/edit"
+)
+
+// A skill is a folder of text files. Unlike a file with hooks, all of it is pf's or none of it is:
+// pf adds, updates and takes out a skill only when each file is as pf wrote it. So there is
+// nothing to merge, and one change holds the whole skill as it was and as it will be.
+
+//go:embed skills
+var embedded embed.FS
+
+var skillFiles fs.FS = embedded // a test puts other versions here
+
+const skillFile = "SKILL.md"
+
+// content is a skill: the text of each file, by its path in the skill's folder. A nil one is not there.
+type content map[string]string
+
+func (t content) same(other content) bool { return maps.Equal(t, other) }
+
+// between reports whether each file is as in one of the two. That is also what a run that was
+// cut off leaves.
+func (t content) between(a, b content) bool {
+	is := func(other content, name string) bool {
+		text, ok := t[name]
+		want, wanted := other[name]
+		return ok == wanted && text == want
+	}
+	for _, name := range paths(t, a, b) {
+		if !is(a, name) && !is(b, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// paths gives each path that is in one of them.
+func paths(trees ...content) (all []string) {
+	for _, t := range trees {
+		all = append(all, slices.Collect(maps.Keys(t))...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+// shipped gives a skill as this pf writes it.
+func shipped(name string) content {
+	files := content{}
+	root := path.Join("skills", name)
+	_ = fs.WalkDir(skillFiles, root, func(at string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, _ := fs.ReadFile(skillFiles, at)
+			files[strings.TrimPrefix(at, root+"/")] = string(data)
+		}
+		return err
+	})
+	return files
+}
+
+// More than this is not a skill of pf's, and pf does not read on.
+const (
+	maxFiles = 100
+	maxSize  = 1 << 20
+)
+
+// look reads the skill in a folder. The error is for a folder that pf cannot have written, or whose
+// files its records cannot hold.
+func look(dir string) (content, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil && !info.IsDir() {
+		err = errors.New("it is not a folder")
+	}
+	if err != nil {
+		return nil, err
+	}
+	files := content{}
+	err = filepath.WalkDir(dir, func(at string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == ".DS_Store" || edit.Leftover(d.Name()) {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxSize || len(files) == maxFiles {
+			return errors.New("it has something else than a few text files")
+		}
+		data, err := os.ReadFile(at)
+		if err == nil && !utf8.Valid(data) {
+			err = errors.New("it has a file that is not UTF-8 text")
+		}
+		name, _ := filepath.Rel(dir, at)
+		files[filepath.ToSlash(name)] = string(data)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 { // an empty folder is no skill
+		return nil, nil
+	}
+	return files, nil
+}
+
+// skillNote is a skill that pf has put in a folder.
+type skillNote struct {
+	Harness string   `json:"harness"`
+	Name    string   `json:"name"`
+	Files   content  `json:"files"`
+	Folders []string `json:"folders,omitempty"` // those above the skill that pf made, the deepest first
+}
+
+// skillNotes has a note for each skill, by its real folder.
+type skillNotes map[string]*skillNote
+
+// wrote reports whether pf has written this very skill, here or in a folder that the user moved since.
+func (n skillNotes) wrote(name string, files content) bool {
+	for _, note := range n {
+		if note.Name == name && note.Files.same(files) {
+			return true
+		}
+	}
+	return false
+}
+
+// settle follows the folders that the user moved and linked, so each note is under the real one.
+func (n skillNotes) settle() {
+	for _, at := range slices.Sorted(maps.Keys(n)) {
+		real, err := edit.Real(at)
+		if err != nil || real == at {
+			continue
+		}
+		note := *n[at]
+		delete(n, at)
+		if now, _ := look(real); n[real] == nil && now != nil && now.same(note.Files) {
+			note.Folders = nil // the user chose this place
+			n[real] = &note
+		}
+	}
+}
+
+// made gives the folders above dir that pf made, or will make now because they are not there.
+func (n skillNotes) made(dir string, notes Notes) (folders []string) {
+	for at := filepath.Dir(dir); at != filepath.Dir(at); at = filepath.Dir(at) {
+		_, err := os.Lstat(at)
+		ours := errors.Is(err, fs.ErrNotExist) || notes.made(at)
+		for _, note := range n {
+			ours = ours || slices.Contains(note.Folders, at)
+		}
+		if ours {
+			folders = append(folders, at)
+		}
+	}
+	return folders
+}
+
+// skillChange is what a run does to one skill.
+type skillChange struct {
+	Harness    string     `json:"harness"`
+	Name       string     `json:"name"`
+	Target     string     `json:"target"` // its real folder
+	Folders    []string   `json:"folders,omitempty"`
+	Before     content    `json:"before"`
+	After      content    `json:"after"`
+	NoteBefore *skillNote `json:"noteBefore"`
+	NoteAfter  *skillNote `json:"noteAfter"`
+}
+
+// turned is the change that undoes c.
+func (c skillChange) turned() skillChange {
+	c.Before, c.After = c.After, c.Before
+	c.NoteBefore, c.NoteAfter = c.NoteAfter, c.NoteBefore
+	return c
+}
+
+// on works out what c does to the skill as it is now.
+func (c skillChange) on() (now content, state State) {
+	now, err := look(c.Target)
+	switch {
+	case err != nil:
+		return nil, Odd
+	case now.same(c.After) && now == nil:
+		return now, Out
+	case now.same(c.After):
+		return now, Present
+	case !now.between(c.Before, c.After) && now == nil:
+		return now, Gone
+	case !now.between(c.Before, c.After):
+		return now, Changed
+	case c.Before == nil:
+		return now, Add
+	case c.After == nil:
+		return now, TakeOut
+	}
+	return now, Update
+}
+
+// skillDirs gives the folders in which a harness looks for a user's skills. pf writes to the first one.
+func (h harness) skillDirs(home string) []string {
+	own := filepath.Join(h.root(home), "skills")
+	if h.name == "codex" { // its own folder still works, but its documentation names only the shared one
+		return []string{filepath.Join(home, ".agents/skills"), own}
+	}
+	return []string{own}
+}
+
+// planSkills works out the changes that give a harness the skills that are on. only is the one part
+// to put back, or "". done has what the run does with each folder so far.
+func (h harness) planSkills(home, only string, on []string, files Notes, notes skillNotes, done map[string]State) (f File, changes []skillChange) {
+	dirs := h.skillDirs(home)
+	f = File{Harness: h.name, Title: h.title, Path: dirs[0]}
+	target, err := edit.Real(filepath.Join(dirs[0], skillFile))
+	if f.Target, f.Err = filepath.Dir(target), err; err != nil {
+		f.Target = ""
+		return f, nil
+	}
+	_, err = os.Stat(filepath.Dir(f.Target))
+	anew := errors.Is(err, fs.ErrNotExist) // the user deleted all that the harness had
+	for _, name := range on {
+		if only != "" && only != h.name+"/"+name {
+			continue
+		}
+		at := filepath.Join(f.Target, name)
+		if state, shared := done[at]; shared {
+			if state == Add || state == Update || state == Present {
+				state = Shared
+			}
+			f.Parts = append(f.Parts, Part{name, state})
+			continue
+		}
+		note, want := notes[at], shipped(name)
+		now, err := look(at)
+		state := Changed
+		switch {
+		case err != nil && note != nil:
+			state = Odd
+		case err != nil:
+			state = Taken
+		case now == nil && note == nil && taken(dirs[1:], name):
+			state = Taken
+		case now == nil && (note == nil || anew || only != ""):
+			state = Add
+		case now == nil:
+			state = Gone
+		case now.same(want):
+			state = Present
+		case notes.wrote(name, now) || only != "" && note != nil:
+			state = Update
+		case note == nil:
+			state = Taken
+		}
+		done[at] = state
+		f.Parts = append(f.Parts, Part{name, state})
+		after := &skillNote{h.name, name, want, notes.made(at, files)}
+		switch state {
+		case Add, Update:
+			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, note, after})
+		case Present:
+			notes[at] = after
+		}
+	}
+	return f, changes
+}
+
+// taken reports whether one of the folders has something with the skill's name.
+func taken(dirs []string, name string) bool {
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		return err == nil
+	})
+}
+
+// takeOutSkill works out the change that takes a skill out.
+func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
+	c = skillChange{note.Harness, note.Name, at, note.Folders, note.Files, nil, note, nil}
+	_, state = c.on()
+	return c, state
+}
+
+// dropSkills works out how to take out the skills that the settings do not name any more, and adds
+// them to files.
+func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]State, files []File) ([]File, []skillChange) {
+	var changes []skillChange
+	auto := slices.Contains(cfg.Harnesses, config.Auto)
+	on := cfg.Skills.On()
+	for _, at := range slices.Sorted(maps.Keys(n)) {
+		note := n[at]
+		h := called(note.Harness)
+		wanted := slices.Contains(on, note.Name) && (auto || h.chosen(home, cfg))
+		if _, handled := done[at]; handled || wanted {
+			continue
+		}
+		c, state := takeOutSkill(at, note)
+		if state == TakeOut {
+			changes = append(changes, c)
+		} else {
+			delete(n, at)
+		}
+		if state != Out {
+			files = group(files, c, state)
+		}
+	}
+	// A folder stays while another skill has a note for it. Without the folder, one that the user
+	// deleted would come back.
+	for i, c := range changes {
+		for at := range n {
+			_, goes := slices.BinarySearchFunc(changes, at, func(c skillChange, at string) int { return cmp.Compare(c.Target, at) })
+			if !goes && filepath.Dir(at) == filepath.Dir(c.Target) {
+				changes[i].Folders = nil
+			}
+		}
+	}
+	return files, changes
+}
+
+// called gives the harness with this name, or one with only the name.
+func called(name string) harness {
+	for _, h := range harnesses {
+		if h.name == name {
+			return h
+		}
+	}
+	return harness{name: name, title: name}
+}
+
+// group adds a skill to the entry of its folder.
+func group(files []File, c skillChange, state State) []File {
+	dir := filepath.Dir(c.Target)
+	at := slices.IndexFunc(files, func(f File) bool { return f.Harness == c.Harness && f.Target == dir })
+	if at < 0 {
+		at = len(files)
+		files = append(files, File{Harness: c.Harness, Title: called(c.Harness).title, Path: dir, Target: dir})
+	}
+	files[at].Parts = append(files[at].Parts, Part{c.Name, state})
+	return files
+}
+
+// skill carries out one change. Each file is a step, and doing a part of them twice is harmless.
+// SKILL.md comes last on the way in and first on the way out, since a skill without it does not load.
+func (j *Job) skill(c skillChange, do func(error) error) error {
+	if j.undo {
+		c = c.turned()
+	}
+	for _, name := range append(paths(c.Before, c.After), skillFile) {
+		edit.Sweep(filepath.Join(c.Target, name))
+	}
+	now, state := c.on()
+	if j.record.label(state, j.undo) != j.skills[c.Target] {
+		return fmt.Errorf("%s changed while pf ran, and is not what the plan showed", c.Target)
+	}
+	if state == Add || state == Update || state == TakeOut {
+		order := func(name string) int {
+			_, stays := c.After[name]
+			switch {
+			case name == skillFile:
+				return 1
+			case stays:
+				return 0
+			}
+			return 2
+		}
+		names := slices.SortedStableFunc(slices.Values(paths(now, c.After)), func(a, b string) int { return cmp.Compare(order(a), order(b)) })
+		for _, name := range names {
+			text, stays := c.After[name]
+			had, there := now[name]
+			var err error
+			switch file := filepath.Join(c.Target, name); {
+			case stays == there && text == had:
+				continue
+			case stays:
+				err = edit.Write(file, text)
+			default:
+				err = edit.Remove(file)
+			}
+			if err := do(err); err != nil {
+				return err
+			}
+		}
+	}
+	if state == Changed || state == Gone || state == Odd {
+		return nil
+	}
+	var dirs []string // the empty ones go, also those from a run that was cut off
+	_ = filepath.WalkDir(c.Target, func(at string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, at)
+		}
+		return nil
+	})
+	slices.Reverse(dirs) // so what is in a folder comes before the folder
+	for _, dir := range append(dirs, c.Folders...) {
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+			_ = edit.Remove(dir) // fails when something is in it
+		}
+	}
+	return nil
+}

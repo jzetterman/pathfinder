@@ -3,10 +3,11 @@
 One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
 other harnesses, in one program called `pf`.
 
-**Not ready to install.** There is no release yet. So far `pf` adds its hooks and instructions to Claude Code
-and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own settings.
+**Not ready to install.** There is no release yet. So far `pf` adds its hooks, instructions and skills to Claude
+Code and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
+settings.
 
-## Add the hooks and instructions
+## Add the hooks, instructions and skills
 
 ```sh
 pf apply --dry-run    # show the plan
@@ -18,7 +19,7 @@ pf uninstall          # take out all that pf added
 Each of them needs `--yes` when there is no terminal to ask in.
 
 - Your own hooks and settings stay as they are, and yours come first.
-- If you changed or removed a hook of `pf`'s, or its instructions, that stays the way you made it.
+- If you changed or removed a hook of `pf`'s, its instructions or a skill, that stays the way you made it.
   `pf apply --overwrite claude/stop` puts that one back.
 - `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the
   file is the same as before, byte for byte. A file that `pf` made goes, unless you moved it since.
@@ -72,6 +73,37 @@ pf apply                                      # put a change in place
 - If two harnesses read one file through links, it gets one block. If your `CLAUDE.md` imports Codex's file
   with `@`, Claude Code reads the block twice. Then link one file to the other.
 - Codex ignores `AGENTS.md` when it finds an `AGENTS.override.md` next to it. The plan says so.
+
+## Skills
+
+A skill is a folder with instructions for one kind of work. An agent sees the names of its skills, and reads one when
+the work calls for it.
+
+| Skill | What it does | At first |
+|---|---|---|
+| `blast-radius` | Finds what a change could break somewhere else, and proves the fact that makes it safe | On |
+| `catch-up` | Picks an old thread up again, or proposes to drop it | On |
+| `correct` | Turns mistakes that agents repeat into checks | On |
+| `create-verification-skill` | Writes a skill for your project that drives the real app | On |
+| `unslop` | Takes the habits of AI writing out of text | On |
+| `context7` | Looks up current docs with [Context7](https://context7.com). Sends the question to that service, and needs `npx` | Off |
+| `rails-patterns` | Rails 8 defaults and idioms | Off |
+| `active-record-patterns` | Models, queries and migrations in Rails | Off |
+| `rspec-tdd` | Specs with RSpec and factory_bot | Off |
+
+```sh
+pf config set skills.rails-patterns on
+pf config set skills.enabled off        # none of them
+pf apply                                # add them, or take them out
+```
+
+- They go to `~/.claude/skills` for Claude Code, and to `~/.agents/skills` for Codex. Other agents read that second
+  folder too.
+- If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
+  older `~/.codex/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
+- A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
+  `pf`'s back, and `pf rollback` undoes that.
+- Several are adapted from the work of others. Each of those has its license in its folder.
 
 ## Models for delegated work
 
@@ -147,6 +179,18 @@ enabled = true         # add the text that agents read
 name = ""              # yours; an empty line is left out
 timezone = ""
 style = ""             # how agents should write, in one line
+
+[skills]
+enabled = true         # off means none of them
+blast-radius = true
+catch-up = true
+correct = true
+create-verification-skill = true
+unslop = true
+context7 = false       # sends questions to a service
+rails-patterns = false
+active-record-patterns = false
+rspec-tdd = false
 
 [guard]
 force-push = true      # block pushes that replace commits on the server

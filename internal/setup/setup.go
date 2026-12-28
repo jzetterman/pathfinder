@@ -1,4 +1,4 @@
-// Package setup adds pf's hooks and instructions to each harness, and takes them back.
+// Package setup adds pf's hooks, instructions and skills to each harness, and takes them back.
 //
 // Plan, Remove, Resume and Undo each give a Job, which shows what it would do and then does it.
 package setup
@@ -177,15 +177,17 @@ const (
 	Gone     State = "you took it out, so pf leaves it"
 	Multiple State = "there more than once, so pf leaves it"
 	Shared   State = "there already, since another harness reads the same file"
+	Taken    State = "you have a skill with this name, so pf leaves it"
+	Odd      State = "it has files that pf cannot keep a copy of, so pf leaves it"
 )
 
-// Part is one hook in a file, or the block with the instructions.
+// Part is one hook in a file, the block with the instructions, or a skill.
 type Part struct {
 	Name  string
 	State State
 }
 
-// File is what a job does with one file.
+// File is what a job does with one file, or with the skills in one folder.
 type File struct {
 	Harness, Title string
 	Path           string
@@ -412,10 +414,14 @@ func show(home string, files []File, hint bool) string {
 			fmt.Fprintf(&b, "  skipped: %v\n\n", f.Err)
 			continue
 		}
+		width := 13
 		for _, p := range f.Parts {
-			fmt.Fprintf(&b, "  %-13s  %s\n", p.Name, p.State)
+			width = max(width, len(p.Name))
+		}
+		for _, p := range f.Parts {
+			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
 			if hint && (p.State == Changed || p.State == Gone) {
-				fmt.Fprintf(&b, "  %-13s  (pf apply --overwrite %s/%s puts pf's back)\n", "", f.Harness, p.Name)
+				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.Harness, p.Name)
 			}
 		}
 		if f.Hint != "" {

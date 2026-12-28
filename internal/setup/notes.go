@@ -30,39 +30,44 @@ type Note struct {
 type Notes map[string]*Note
 
 type notesOnDisk struct {
-	Version int   `json:"version"`
-	Files   Notes `json:"files"`
+	Version int        `json:"version"`
+	Files   Notes      `json:"files"`
+	Skills  skillNotes `json:"skills"`
 }
 
-func loadNotes(home string) (Notes, error) {
+func loadNotes(home string) (Notes, skillNotes, error) {
 	disk := notesOnDisk{Version: fileVersion}
 	path := state(home, notesFile)
 	if _, err := load(path, &disk); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if disk.Version != fileVersion {
-		return nil, fmt.Errorf("%s is from another version of pf. Use that one", path)
+		return nil, nil, fmt.Errorf("%s is from another version of pf. Use that one", path)
 	}
 	if disk.Files == nil {
 		disk.Files = Notes{}
 	}
-	return disk.Files, nil
+	if disk.Skills == nil {
+		disk.Skills = skillNotes{}
+	}
+	return disk.Files, disk.Skills, nil
 }
 
 // Applied reports whether pf has added something to a harness.
 func Applied(home string) bool {
-	notes, _ := loadNotes(home)
-	return len(notes) > 0
+	notes, skills, _ := loadNotes(home)
+	return len(notes)+len(skills) > 0
 }
 
-func (n Notes) save(home string) error {
-	return save(state(home, notesFile), notesOnDisk{fileVersion, n})
+func saveNotes(home string, files Notes, skills skillNotes) error {
+	return save(state(home, notesFile), notesOnDisk{fileVersion, files, skills})
 }
 
-func (n Notes) same(other Notes) bool {
-	a, _ := json.Marshal(n)
-	b, _ := json.Marshal(other)
-	return bytes.Equal(a, b)
+// sameJSON compares two values by what pf would save of them.
+func sameJSON(a, b any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
 }
 
 // of gives the paths of a harness's files of one kind. One harness has more than one when it runs

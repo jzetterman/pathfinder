@@ -9,7 +9,7 @@ paths and accounts of real people and companies out of it.
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
-| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right |
+| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `skills.go` adds the folders in `skills/` |
 | `internal/models` | Picks the model for each job of delegated work. `list.go` reads the list that each harness keeps on disk |
 | `internal/edit` | Changes one part of a user's file |
 
@@ -31,6 +31,9 @@ Rules:
   them; see the top of that file. Behavior that is new in version 2 goes in `hook_test.go`.
 - `instructions.md` goes to every user. Keep it short and general, and let each line about a rule follow its
   setting.
-- A change to a setting or a hook changes `README.md` in the same pull request.
+- A skill goes to every user too: no names, paths or habits of one person, and no command that they may not have
+  without saying so. A new one needs a field in `config.Skills` and a row in `README.md`. One that is adapted from
+  other work keeps its license next to it.
+- A change to a setting, a skill or a hook changes `README.md` in the same pull request.
 
 Run `bin/check` before you finish.

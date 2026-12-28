@@ -42,10 +42,12 @@ const (
 
 // record is one run.
 type record struct {
-	Version int      `json:"version"`
-	Kind    string   `json:"kind"`
-	Notes   Notes    `json:"notes"` // from before the run
-	Files   []change `json:"files"`
+	Version    int           `json:"version"`
+	Kind       string        `json:"kind"`
+	Notes      Notes         `json:"notes"` // from before the run
+	SkillNotes skillNotes    `json:"skillNotes"`
+	Files      []change      `json:"files"`
+	Skills     []skillChange `json:"skills"` // after the files, so an empty folder goes with the last one
 }
 
 // change is what a run does to one file. A nil text is a file that is not there.
@@ -173,13 +175,14 @@ type Job struct {
 	undo   bool // it takes back a run that was cut off
 	noted  bool // the notes changed, even if no file does
 	shown  map[string][]Part
-	skip   map[string]bool // files that the plan said it cannot change
-	remove map[string]bool // files that the plan said it deletes
+	skip   map[string]bool  // files that the plan said it cannot change
+	remove map[string]bool  // files that the plan said it deletes
+	skills map[string]State // what the plan said about each skill
 }
 
 // newJob makes the job for a record from what its files look like now.
 func newJob(home string, r record, files []File) *Job {
-	j := &Job{home: home, files: files, record: r, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}}
+	j := &Job{home: home, files: files, record: r, shown: map[string][]Part{}, skip: map[string]bool{}, remove: map[string]bool{}, skills: map[string]State{}}
 	for _, f := range files {
 		j.skip[f.Path] = f.Err != nil
 		j.remove[f.Path] = f.Remove
@@ -249,6 +252,9 @@ func Parts() (names []string) {
 			names = append(names, h.name+"/"+hook.name)
 		}
 		names = append(names, h.name+"/"+block)
+		for _, skill := range config.SkillNames() {
+			names = append(names, h.name+"/"+skill)
+		}
 	}
 	return names
 }
@@ -257,11 +263,14 @@ func Parts() (names []string) {
 // of a harness that the settings no longer name. only names one part to put back over the
 // user's change; the run then does nothing else.
 func Plan(home string, cfg config.Config, only string) (*Job, error) {
-	old, err := loadNotes(home)
+	old, oldSkills, err := loadNotes(home)
 	if err != nil {
 		return nil, err
 	}
-	notes := maps.Clone(old)
+	notes, skills := maps.Clone(old), maps.Clone(oldSkills)
+	skills.settle()
+	_, part, _ := strings.Cut(only, "/")
+	onlySkill := slices.Contains(config.SkillNames(), part)
 	r := record{Version: fileVersion, Kind: Apply}
 	auto := slices.Contains(cfg.Harnesses, config.Auto)
 	var files []File
@@ -271,7 +280,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	_, own, _, _ := edit.Read(ownRules(home))
 	var out []doc
 	for _, h := range docs() {
-		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != strings.HasSuffix(only, "/"+block)) {
+		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != (part == block) || onlySkill) {
 			continue
 		}
 		if !h.chosen(home, cfg) {
@@ -337,20 +346,38 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			}
 		}
 	}
-	r.Notes = notes
+	states := map[string]State{}
+	for _, h := range harnesses {
+		if !h.chosen(home, cfg) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
+			continue
+		}
+		f, changes := h.planSkills(home, only, cfg.Skills.On(), old, skills, states)
+		r.Skills = append(r.Skills, changes...)
+		if len(f.Parts) > 0 || f.Err != nil && cfg.Skills.Enabled {
+			files = append(files, f)
+		}
+	}
+	if only == "" {
+		var changes []skillChange
+		files, changes = skills.dropSkills(home, cfg, states, files)
+		r.Skills = append(r.Skills, changes...)
+	}
+	r.Notes, r.SkillNotes = notes, skills
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.noted, j.only = show(home, files, true), calls, !notes.same(old), only != ""
+	j.Text, j.Calls, j.only = show(home, files, true), calls, only != ""
+	j.noted = !sameJSON(notes, old) || !sameJSON(skills, oldSkills)
 	j.show(files)
 	return j, nil
 }
 
 // Remove works out a run that takes out all that pf added.
 func Remove(home string) (*Job, error) {
-	notes, err := loadNotes(home)
+	notes, skills, err := loadNotes(home)
 	if err != nil {
 		return nil, err
 	}
-	r := record{Version: fileVersion, Kind: Uninstall, Notes: notes}
+	skills.settle()
+	r := record{Version: fileVersion, Kind: Uninstall, Notes: notes, SkillNotes: skills}
 	cfg, _ := config.Load(home) // the defaults if it is broken
 	text, _ := Instructions(home, cfg)
 	var files []File
@@ -375,6 +402,23 @@ func Remove(home string) (*Job, error) {
 			r.Files = append(r.Files, c)
 		}
 	}
+	all := maps.Clone(skills)
+	for _, h := range harnesses { // a skill can be there without a note too
+		for _, name := range config.SkillNames() {
+			at, err := edit.Real(filepath.Join(h.skillDirs(home)[0], name))
+			if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(shipped(name)) {
+				all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
+			}
+		}
+	}
+	var folders []File
+	for _, at := range slices.Sorted(maps.Keys(all)) {
+		c, state := takeOutSkill(at, all[at])
+		c.NoteBefore = skills[at]
+		folders = group(folders, c, state)
+		r.Skills = append(r.Skills, c)
+	}
+	files = append(files, folders...)
 	j := newJob(home, r, files)
 	j.Text = show(home, files, false)
 	j.show(files)
@@ -387,6 +431,9 @@ func Remove(home string) (*Job, error) {
 
 // show keeps the parts of a new run that it changes, to compare them again before each write.
 func (j *Job) show(files []File) {
+	for _, c := range j.record.Skills {
+		_, j.skills[c.Target] = c.on()
+	}
 	for _, f := range files {
 		j.shown[f.Path] = slices.DeleteFunc(slices.Clone(f.Parts), func(p Part) bool {
 			return p.State != Add && p.State != Update && p.State != TakeOut
@@ -420,11 +467,14 @@ func Undo(home string) (*Job, error) {
 		return nil, err
 	}
 	r.Kind = Rollback
-	if notes, err := loadNotes(home); err == nil { // a rollback also works without them
-		r.Notes = notes
+	if notes, skills, err := loadNotes(home); err == nil { // a rollback also works without them
+		r.Notes, r.SkillNotes = notes, skills
 	}
 	for i, c := range r.Files {
 		r.Files[i] = c.turned()
+	}
+	for i, c := range r.Skills {
+		r.Skills[i] = c.turned()
 	}
 	return r.job(home, false, false)
 }
@@ -458,8 +508,20 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		}
 		files = append(files, f)
 	}
+	var folders []File
+	skills := map[string]State{}
+	for _, c := range r.Skills {
+		if undo {
+			c = c.turned()
+		}
+		_, state := c.on()
+		state = r.label(state, undo)
+		skills[c.Target] = state
+		folders = group(folders, c, state)
+	}
+	files = append(files, folders...)
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.saved, j.undo = show(home, files, false), calls, saved, undo
+	j.Text, j.Calls, j.saved, j.undo, j.skills = show(home, files, false), calls, saved, undo, skills
 	for _, f := range files {
 		j.shown[f.Path] = f.Parts
 	}
@@ -503,11 +565,11 @@ func (j *Job) Do() error {
 	}
 	r := &j.record
 	if !j.saved {
-		if len(r.Files) == 0 && r.Kind == Apply { // keep the last run for a rollback
+		if len(r.Files)+len(r.Skills) == 0 && r.Kind == Apply { // keep the last run for a rollback
 			if !j.noted {
 				return nil
 			}
-			return do(r.Notes.save(j.home))
+			return do(saveNotes(j.home, r.Notes, r.SkillNotes))
 		}
 		if r.Kind == Uninstall && j.Skipped && j.Changes == 0 { // the last run can hold a hook that is nowhere else
 			return nil
@@ -530,9 +592,27 @@ func (j *Job) Do() error {
 		}
 	}
 
-	notes := maps.Clone(r.Notes)
+	notes, skills := maps.Clone(r.Notes), maps.Clone(r.SkillNotes)
 	if notes == nil {
 		notes = Notes{}
+	}
+	if skills == nil {
+		skills = skillNotes{}
+	}
+	for _, c := range r.Skills {
+		note := c.NoteAfter
+		if j.undo {
+			note = c.NoteBefore
+		}
+		if err := j.skill(c, do); err != nil && j.Forget {
+			j.GaveUp = errors.Join(j.GaveUp, err)
+			note = c.NoteBefore
+		} else if err != nil {
+			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+		}
+		if skills[c.Target] = note; note == nil {
+			delete(skills, c.Target)
+		}
 	}
 	var left []change
 	for _, c := range r.Files {
@@ -560,11 +640,11 @@ func (j *Job) Do() error {
 	if j.undo && open {
 		return nil
 	}
-	if r.Kind == Uninstall && !j.undo && len(notes) == 0 {
+	if r.Kind == Uninstall && !j.undo && len(notes)+len(skills) == 0 {
 		return j.clean(do)
 	}
 	j.More = r.Kind == Uninstall && !j.undo
-	if err := do(notes.save(j.home)); err != nil {
+	if err := do(saveNotes(j.home, notes, skills)); err != nil {
 		return err
 	}
 	switch {
@@ -573,7 +653,7 @@ func (j *Job) Do() error {
 		return do(edit.Move(path(runFile), path(lastFile)))
 	default:
 		if r.Kind == Rollback && open {
-			r.Files, r.Notes = left, notes
+			r.Files, r.Notes, r.Skills, r.SkillNotes = left, notes, nil, skills
 			return do(save(path(runFile), r))
 		}
 		if r.Kind == Uninstall { // last.json goes last: until then, an undo keeps it

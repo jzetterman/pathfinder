@@ -18,7 +18,7 @@ func Read(path string) (text, target string, exists bool, err error) {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return "", "", false, fmt.Errorf("%s links to a file that is not there", path)
 		}
-		target, err = missing(path)
+		target, err = Real(path)
 		return "", target, false, err
 	}
 	if err != nil {
@@ -28,15 +28,16 @@ func Read(path string) (text, target string, exists bool, err error) {
 	return string(data), target, err == nil, err
 }
 
-// missing is the real path of a file that is not there: the folders above it can be links.
-func missing(path string) (string, error) {
+// Real gives the real path of a file: the folders above it can be links, and can be missing. It
+// does not follow the file itself.
+func Real(path string) (string, error) {
 	dir := filepath.Dir(path)
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil && dir != path {
 		if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return "", fmt.Errorf("%s links to a folder that is not there", dir)
 		}
-		if real, err = missing(dir); err != nil {
+		if real, err = Real(dir); err != nil {
 			return "", err
 		}
 	}
@@ -87,11 +88,18 @@ const tempName = ".pf-write-"
 func Sweep(target string) {
 	files, _ := os.ReadDir(filepath.Dir(target))
 	for _, f := range files {
-		number, ok := strings.CutPrefix(f.Name(), tempName)
-		if n, err := strconv.ParseUint(number, 10, 32); ok && err == nil && strconv.FormatUint(n, 10) == number {
+		if Leftover(f.Name()) {
 			_ = os.Remove(filepath.Join(filepath.Dir(target), f.Name()))
 		}
 	}
+}
+
+// Leftover reports whether a file has the name of one that a Write makes, and that stays when
+// something kills it.
+func Leftover(name string) bool {
+	number, ok := strings.CutPrefix(name, tempName)
+	n, err := strconv.ParseUint(number, 10, 32)
+	return ok && err == nil && strconv.FormatUint(n, 10) == number
 }
 
 // makeFolder makes a folder and those above it, and puts each of them on the disk.
