@@ -87,16 +87,19 @@ func Preview(home string, cfg config.Config) *Report {
 	return r
 }
 
-// Choices gives a setting for each family that a harness offers here, with high effort if it has that.
+// Choices gives a setting for each family that a harness here can run, with high effort if it has that.
 func (r *Report) Choices() (all []string) {
 	for _, l := range r.lists {
 		for _, item := range l.families(r.guard) {
 			family, _, _ := strings.Cut(item, " ")
-			choice := l.place.Name + "/" + family
-			if l.pick(config.Choice{Harness: l.place.Name, Family: family, Effort: "high"}, Pick{}, r.guard).Model != "" {
-				choice += " high"
+			has := func(effort string) bool {
+				return l.pick(config.Choice{Harness: l.place.Name, Family: family, Effort: effort}, Pick{}, r.guard).Model != ""
 			}
-			all = append(all, choice)
+			if choice := l.place.Name + "/" + family; has("high") {
+				all = append(all, choice+" high")
+			} else if has("") {
+				all = append(all, choice)
+			}
 		}
 	}
 	return all

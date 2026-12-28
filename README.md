@@ -32,7 +32,7 @@ pf install --set instructions.name=Ada                 # any other setting
   no settings file, and you get the defaults of the version that you run.
 - If you leave the harnesses as `pf` found them, it also sets up one that you install later, at the next `pf apply`.
 - After the wizard, `pf` shows the command that makes the same choices on another machine. It leaves out
-  `guard.deny`, which only the file can hold.
+  what only the file can hold: `guard.deny`, and a list with a comma in one of its items.
 - `pf rollback` takes back what it did to the harnesses. Your settings stay.
 - Set `ACCESSIBLE=1` for plain questions that a screen reader can read. There is no way back to an earlier question
   in that mode, other than from the plan.

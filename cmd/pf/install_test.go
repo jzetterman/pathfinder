@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"mvdan.cc/sh/v3/shell"
 
 	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/models"
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -112,21 +115,72 @@ func TestWizard(t *testing.T) {
 	}
 }
 
-// meddler answers yes, after it changed the settings.
-type meddler struct{ path string }
+// meddler answers yes, after it changed something.
+type meddler func()
 
 func (m meddler) Read(p []byte) (int, error) {
-	os.WriteFile(m.path, []byte("[guard]\nroot = \"block\"\n"), 0o600)
+	m()
 	return copy(p, "y\n"), nil
 }
 
-func TestInstallKeepsAnotherChange(t *testing.T) {
+const catalog = `{"fetched_at": "2026-01-02T03:04:05Z", "models": [{"slug": "gpt-6.%d-sol", "visibility": "list",
+	"supported_reasoning_levels": [{"effort": "high"}]}]}`
+
+func TestInstallKeepsToThePlan(t *testing.T) {
 	home := newHome(t, true)
-	os.MkdirAll(home+"/.config/pathfinder", 0o755)
-	var b strings.Builder
-	err := cli{home, meddler{config.Path(home)}, &b, &b, true}.run([]string{"install", "--guard", "signing=on"})
-	if err == nil || !strings.Contains(err.Error(), "settings changed") || setup.Applied(home) || strings.Contains(settingsOf(home), "signing") {
-		t.Errorf("%v\n%s", err, settingsOf(home))
+	write := func(path, text string) {
+		os.MkdirAll(filepath.Dir(home+path), 0o755)
+		os.WriteFile(home+path, []byte(text), 0o600)
+	}
+	const settings, list = "/.config/pathfinder/config.toml", "/.codex/models_cache.json"
+	write(list, fmt.Sprintf(catalog, 1))
+	for _, c := range []struct {
+		args, err string
+		change    func()
+	}{
+		{"--guard signing=on", "settings changed", func() { write(settings, "[guard]\nroot = \"block\"\n") }},
+		{"--harness auto", "settings changed", func() { write(settings, "harnesses = []\n") }},
+		{"--harness auto", "other models", func() { write(list, fmt.Sprintf(catalog, 2)) }},
+	} {
+		os.Remove(home + settings)
+		var b strings.Builder
+		err := cli{home, meddler(c.change), &b, &b, true}.run(append([]string{"install"}, strings.Fields(c.args)...))
+		if err == nil || !strings.Contains(err.Error(), c.err) || setup.Applied(home) || models.Picked(home) || strings.Contains(settingsOf(home), "signing") {
+			t.Errorf("%s: %v\n%s", c.args, err, settingsOf(home))
+		}
+	}
+	write(settings, "harnesses = []\n")
+	tryAll(t, home, []try{{"install", "", "nothing to do", ""}})
+	if models.Picked(home) {
+		t.Error("it saved the picks without a yes")
+	}
+	// A newer model alone is a change to ask about.
+	os.Remove(home + settings)
+	write(list, fmt.Sprintf(catalog, 1))
+	tryAll(t, home, []try{{"install --yes", "", "Done.", ""}, {"install", "", "nothing to do", ""}})
+	write(list, fmt.Sprintf(catalog, 2))
+	tryAll(t, home, []try{{"install", "", "gpt-6.2-sol", "needs --yes"}, {"install", "", "gpt-6.2-sol", "needs --yes"},
+		{"install --harness auto", "y\n", "Done.", ""}, {"install", "", "nothing to do", ""}})
+	// Options that cancel each other leave no trace.
+	os.Remove(home + settings)
+	tryAll(t, home, []try{{"install --guard root=block --guard root=allow,signing=on --yes", "", "Done.", ""}})
+	if text := settingsOf(home); text != "[guard]\nsigning = true\n" {
+		t.Errorf("it saved %q", text)
+	}
+}
+
+func TestWizardEnds(t *testing.T) {
+	home := newHome(t, true)
+	t.Setenv("ACCESSIBLE", "1")
+	if out, err := wizard(home, "9"); err != nil || !strings.HasSuffix(out, "Nothing changed.\n") {
+		t.Errorf("the input ends after a wrong answer: %v\n%s", err, out)
+	}
+	const undo = "again: pf rollback"
+	if out, err := wizard(home, "1 y"); err != nil || !strings.Contains(out, undo) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, err := wizard(home, "2 0 0 0 1 1 1 2 y"); err != nil || !strings.Contains(out, "Done.") || strings.Contains(out, undo) {
+		t.Errorf("only a model changed, so a rollback would undo the run before: %v\n%s", err, out)
 	}
 }
 
@@ -195,5 +249,10 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 	chosen, err := installOptions(words[2:], new(request))
 	if want := config.Diff(config.Default(), odd); err != nil || !slices.Equal(chosen, want) {
 		t.Errorf("%s\ngives %v, %v, not %v", asOptions(odd), chosen, err, want)
+	}
+	odd = config.Default()
+	odd.Guard.Paths = config.Names{"/a,b"} // an option would split it
+	if text := asOptions(odd); text != "pf install --yes" {
+		t.Error(text)
 	}
 }

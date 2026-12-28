@@ -150,6 +150,12 @@ func TestChoices(t *testing.T) {
 	if got := strings.Join(choices, ", "); got != "claude/opus high, claude/haiku, codex/sol high, codex/sol-fast high, codex/luna" {
 		t.Error(got)
 	}
+	m.write("bin/codex", "#!/bin/sh\necho codex-cli 0.9.0\n")
+	m.codex("gpt-6.2-sol minimal_client_version=1.0.0", "gpt-6-luna low")
+	if got := Preview(m.home, m.cfg).Choices(); slices.Contains(got, "codex/sol high") || !slices.Contains(got, "codex/luna") {
+		t.Errorf("with an old Codex it offers %v", got)
+	}
+	m.codex("gpt-6.2-sol", "gpt-6.10-sol-fast", "gpt-6-luna low")
 	if Picked(m.home) {
 		t.Error("a preview saved the picks")
 	}

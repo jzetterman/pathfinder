@@ -10,7 +10,6 @@ import (
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
-	"github.com/jzetterman/pathfinder/internal/models"
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -52,16 +51,17 @@ func (c cli) install(args []string) error {
 			}
 			chosen = config.Diff(before, a.settings(c.home, before))
 		}
-		run.settings = run.file
-		for _, s := range chosen {
-			text, err := config.Set(run.settings, s.Key, s.Value)
-			if err != nil {
-				return err
-			}
-			if was, _ := config.Parse(run.settings); is(text, was) { // it has this value already
-				continue
-			}
-			run.settings = text
+		all, err := setAll(run.file, chosen)
+		if err != nil {
+			return err
+		}
+		after, err := config.Parse(all)
+		if err != nil {
+			return err
+		}
+		// Save only what changes in the end. The plan shows the same list.
+		if run.settings, err = setAll(run.file, config.Diff(before, after)); err != nil {
+			return err
 		}
 		run.back = wizard
 		if err := c.do(run); !errors.Is(err, errBack) {
@@ -70,10 +70,15 @@ func (c cli) install(args []string) error {
 	}
 }
 
-// is reports whether the text of a settings file says the same as cfg.
-func is(text string, cfg config.Config) bool {
-	now, _ := config.Parse(text)
-	return now.String() == cfg.String()
+// setAll gives the text of a settings file with these settings changed, one after the other.
+func setAll(text string, settings []config.Setting) (string, error) {
+	for _, s := range settings {
+		var err error
+		if text, err = config.Set(text, s.Key, s.Value); err != nil {
+			return "", err
+		}
+	}
+	return text, nil
 }
 
 // installOptions reads the options as settings, in the order in which they came. So "--no-skill all
@@ -178,8 +183,8 @@ func quote(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
-// settingsPlan shows what a run saves in the settings file, and the models that follow from it.
-func (c cli) settingsPlan(run request, cfg config.Config) string {
+// settingsPlan shows what a run saves in the settings file.
+func settingsPlan(run request, cfg config.Config) string {
 	var b strings.Builder
 	before, _ := config.Parse(run.file)
 	if changes := config.Diff(before, cfg); len(changes) > 0 {
@@ -193,6 +198,5 @@ func (c cli) settingsPlan(run request, cfg config.Config) string {
 		}
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "Models for work that an agent hands to another agent:\n\n%s\n", models.Preview(c.home, cfg).Lines())
 	return b.String()
 }

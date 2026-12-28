@@ -210,7 +210,12 @@ func (c cli) fit(row string) string {
 func plain() bool { return os.Getenv("ACCESSIBLE") != "" }
 
 // show runs the pages, and puts the answers where their fields point.
-func (c cli) show(pages ...*huh.Group) error {
+func (c cli) show(pages ...*huh.Group) (err error) {
+	defer func() { // huh panics when the plain questions end after a wrong answer
+		if plain() && recover() != nil {
+			err = errQuit
+		}
+	}()
 	keys := huh.NewDefaultKeyMap()
 	back := key.NewBinding(key.WithKeys("esc", "shift+tab"), key.WithHelp("esc", "back"))
 	next := key.NewBinding(key.WithKeys("enter", "tab"), key.WithHelp("enter", "next"))
@@ -219,7 +224,7 @@ func (c cli) show(pages ...*huh.Group) error {
 	keys.Select.Submit, keys.MultiSelect.Submit = next, next
 	keys.Select.Filter = key.NewBinding() // without a key, huh cannot turn it on again
 	keys.MultiSelect.Toggle = key.NewBinding(key.WithKeys("space", "x"), key.WithHelp("space", "choose"))
-	err := huh.NewForm(pages...).WithKeyMap(keys).WithTheme(huh.ThemeFunc(huh.ThemeBase16)).
+	err = huh.NewForm(pages...).WithKeyMap(keys).WithTheme(huh.ThemeFunc(huh.ThemeBase16)).
 		WithInput(c.in).WithOutput(c.out).WithAccessible(plain()).
 		// A page that is too tall for the window makes the normal screen redraw without end.
 		WithViewHook(func(v tea.View) tea.View { v.AltScreen = true; return v }).Run()

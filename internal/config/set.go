@@ -96,7 +96,8 @@ func Diff(a, b Config) (all []Setting) {
 		case reflect.String:
 			all = append(all, Setting{f.key, f.value.String()})
 		case reflect.Slice:
-			if names, ok := f.value.Interface().(Names); ok {
+			names, ok := f.value.Interface().(Names)
+			if ok && !slices.ContainsFunc(names, func(n string) bool { return strings.Contains(n, ",") }) {
 				all = append(all, Setting{f.key, strings.Join(names, ",")})
 			}
 		}

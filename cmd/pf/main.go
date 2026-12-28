@@ -62,7 +62,7 @@ func main() {
 	home, err := os.UserHomeDir()
 	if err == nil {
 		in := os.Stdin
-		if len(args) == 1 && args[0] == "install" && !term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		if len(args) > 0 && args[0] == "install" && !term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
 			if tty, err := os.Open("/dev/tty"); err == nil { // in "curl ... | sh", the script is on standard input
 				in = tty
 			}
@@ -282,9 +282,11 @@ func (c cli) do(run request) error {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
+	var picks *models.Report // for an install
 	if run.saves {
 		cfg, _ := config.Parse(run.settings) // the plan is made of it
-		fmt.Fprint(c.out, c.settingsPlan(run, cfg))
+		picks = models.Preview(c.home, cfg)
+		fmt.Fprintf(c.out, "%sModels for work that an agent hands to another agent:\n\n%s\n", settingsPlan(run, cfg), picks.Lines())
 	}
 	switch {
 	case job.Clears && job.Skipped:
@@ -295,7 +297,8 @@ func (c cli) do(run request) error {
 	approvals := job.Approvals()
 	approvalPlan := approvals.Plan()
 	fmt.Fprint(c.out, approvalPlan)
-	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits() && run.file == run.settings
+	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits() &&
+		run.file == run.settings && (picks == nil || !picks.Changed)
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
@@ -311,6 +314,9 @@ func (c cli) do(run request) error {
 		return fmt.Errorf("nothing changed. %w", ready)
 	case idle:
 		fmt.Fprintln(c.out, "There is nothing to do.")
+		if run.saves { // an apply still saves the models that it finds
+			return skipped
+		}
 	case !run.yes && !c.terminal:
 		return errors.New("nothing changed. Without a terminal, pf needs --yes to go on")
 	case !run.yes:
@@ -355,7 +361,7 @@ func (c cli) do(run request) error {
 			return errors.New("something changed in Codex since the plan, so pf did nothing. Try again")
 		}
 	}
-	if run.saves && run.settings != run.file {
+	if run.saves {
 		text, target, _, err := edit.Read(config.Path(c.home))
 		if err != nil {
 			return err
@@ -363,8 +369,14 @@ func (c cli) do(run request) error {
 		if text != run.file {
 			return errors.New("your settings changed since the plan, so pf did nothing. Try again")
 		}
-		if err := edit.Write(target, run.settings); err != nil {
-			return err
+		cfg, _ := config.Parse(run.settings)
+		if models.Preview(c.home, cfg).Lines() != picks.Lines() {
+			return errors.New("a harness has other models since the plan, so pf did nothing. Try again")
+		}
+		if run.settings != run.file {
+			if err := edit.Write(target, run.settings); err != nil {
+				return err
+			}
 		}
 	}
 	now.Forget = forget
@@ -395,7 +407,10 @@ func (c cli) do(run request) error {
 	}
 	if run.back {
 		if cfg, err := config.Load(c.home); err == nil {
-			fmt.Fprintf(c.out, "To undo it: pf rollback. To set up another machine like this one:\n  %s\n", asOptions(cfg))
+			if job.Changes > 0 { // if not, a rollback undoes an older run
+				fmt.Fprintln(c.out, "To take this out of your harnesses again: pf rollback")
+			}
+			fmt.Fprintf(c.out, "To set up another machine like this one:\n  %s\n", asOptions(cfg))
 		}
 	}
 	if now.More && !job.Skipped { // it was cut off, and had skipped a file before that
