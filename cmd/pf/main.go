@@ -1,5 +1,5 @@
-// Command pf sets up coding agents. So far it adds its hooks and instructions, takes them back, runs the hooks,
-// picks the models for delegated work, and changes the settings.
+// Command pf sets up coding agents. So far it adds its hooks, instructions and skills, takes them back, runs the
+// hooks, picks the models for delegated work, and changes the settings.
 package main
 
 import (
@@ -24,7 +24,7 @@ import (
 
 const usage = `usage: pf COMMAND
 
-  apply                  add pf's hooks and instructions to each harness
+  apply                  add pf's hooks, instructions and skills to each harness
       --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply
       --forget           give up on a file that it cannot change
@@ -140,6 +140,8 @@ func (c cli) set(key, value string) error {
 	}
 	switch {
 	case !setup.Applied(c.home):
+	case strings.HasPrefix(key, "skills."):
+		fmt.Fprintln(c.out, "Run `pf apply` to add skills, or take them out, by this setting.")
 	case key == "harnesses":
 		fmt.Fprintln(c.out, "Run `pf apply` to set up these harnesses, and to clean up the others.")
 	case c.instructions() != before:
@@ -234,6 +236,9 @@ func (c cli) change(command string, args []string) error {
 		fmt.Fprintf(c.out, "The last %s is not finished. This undoes it:\n\n", open)
 	case command == setup.Rollback:
 		fmt.Fprint(c.out, "This undoes the last run:\n\n")
+	}
+	if job.Text == "" && only != "" {
+		return fmt.Errorf("by your settings, pf does not add %s", only)
 	}
 	if job.Text == "" && command == setup.Apply && open == "" {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")

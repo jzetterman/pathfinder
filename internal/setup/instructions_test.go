@@ -69,7 +69,7 @@ func TestInstructionsFollowSettings(t *testing.T) {
 	}
 	// Such a mistake keeps the block out, and nothing else.
 	j := apply(t, dir, full, "")
-	if j.has(t, "skipped: pf cannot use your rules"); j.Changes != 2*len(hooks) || !j.Skipped {
+	if j.has(t, "skipped: pf cannot use your rules"); j.Changes != parts(full)-2 || !j.Skipped {
 		t.Error(j.Text)
 	}
 }
@@ -399,7 +399,9 @@ func TestInstructionsOff(t *testing.T) {
 	apply(t, dir, config.Default(), "")
 	write(t, dir+"/.codex/AGENTS.override.md", "x\n")
 	after := tree(t, dir)
-	j := apply(t, dir, hooksOnly, "")
+	noText := full
+	noText.Harnesses, noText.Instructions.Enabled = config.Names{config.Auto}, false
+	j := apply(t, dir, noText, "")
 	if j.has(t, "CLAUDE.md (not in your settings any more) (pf made this file and deletes it)"); j.Changes != 2 {
 		t.Error(j.Text)
 	}

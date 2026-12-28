@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode"
@@ -71,12 +72,48 @@ type Instructions struct {
 	Style    string `toml:"style"`    // how agents should write, in one line
 }
 
+// Skills switches the skills that pf adds, by their names. New ones in a new version are on or off
+// as Default says.
+type Skills struct {
+	Enabled                 bool `toml:"enabled"` // off means none of them
+	BlastRadius             bool `toml:"blast-radius"`
+	CatchUp                 bool `toml:"catch-up"`
+	Correct                 bool `toml:"correct"`
+	CreateVerificationSkill bool `toml:"create-verification-skill"`
+	Unslop                  bool `toml:"unslop"`
+	Context7                bool `toml:"context7"` // sends questions to a service
+	RailsPatterns           bool `toml:"rails-patterns"`
+	ActiveRecordPatterns    bool `toml:"active-record-patterns"`
+	RspecTDD                bool `toml:"rspec-tdd"`
+}
+
+// SkillNames gives the name of each skill.
+func SkillNames() (names []string) {
+	kind := reflect.TypeFor[Skills]()
+	for i := range kind.NumField() {
+		if name := kind.Field(i).Tag.Get("toml"); name != "enabled" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// On gives the names of the skills to add.
+func (s Skills) On() []string {
+	c := Config{Skills: s}
+	return slices.DeleteFunc(SkillNames(), func(name string) bool {
+		value, _ := find(&c, "skills."+name)
+		return !s.Enabled || !value.Bool()
+	})
+}
+
 // Config is the whole settings file.
 type Config struct {
 	Harnesses    Names        `toml:"harnesses"` // names from Harnesses
 	Instructions Instructions `toml:"instructions"`
 	Guard        Guard        `toml:"guard"`
 	Hooks        Hooks        `toml:"hooks"`
+	Skills       Skills       `toml:"skills"`
 	Models       Models       `toml:"models"`
 }
 
@@ -102,7 +139,9 @@ func Default() Config {
 		Instructions: Instructions{Enabled: true},
 		Guard:        Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
 		Hooks:        Hooks{Check: true, Models: true},
-		Models:       Models{Auto, Auto, Auto},
+		Skills: Skills{Enabled: true, BlastRadius: true, CatchUp: true, Correct: true,
+			CreateVerificationSkill: true, Unslop: true},
+		Models: Models{Auto, Auto, Auto},
 	}
 }
 

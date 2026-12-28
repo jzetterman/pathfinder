@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/hook"
 	"github.com/jzetterman/pathfinder/internal/setup"
@@ -118,6 +120,23 @@ func TestInstructions(t *testing.T) {
 		{"apply --yes", "", "skipped: pf cannot use your rules", "cannot change every file"}})
 }
 
+func TestSkills(t *testing.T) {
+	home := newHome(t, true)
+	hint := "Run `pf apply` to add skills"
+	tryAll(t, home, []try{
+		{"config set skills.context7 on", "", "", ""},
+		{"apply --yes", "", "context7", ""},
+		{"config set skills.unslop off", "", hint, ""},
+		{"apply --yes", "", "unslop                     take out", ""},
+		{"apply --yes --overwrite claude/unslop", "", "", "by your settings, pf does not add claude/unslop"},
+		{"apply --yes --overwrite claude/correct", "", "nothing to do", ""},
+		{"config set skills.nope on", "", "", "there is no setting"},
+	})
+	if data, _ := os.ReadFile(home + "/.claude/skills/context7/SKILL.md"); !strings.Contains(string(data), "ctx7@latest") {
+		t.Errorf("got %s", data)
+	}
+}
+
 func TestApply(t *testing.T) {
 	home := newHome(t, true)
 	file := func() string { data, _ := os.ReadFile(home + "/.claude/settings.json"); return string(data) }
@@ -141,7 +160,7 @@ func TestApply(t *testing.T) {
 		t.Error("a preview made pf's folder")
 	}
 	tryAll(t, home, []try{{"apply", "y\n", "Go on? [y/N] Done.", ""}, {"apply", "", "nothing to do", ""}})
-	if strings.Count(file(), "pf hook") != len(setup.Parts())/2-1 {
+	if strings.Count(file(), "pf hook") != 6 {
 		t.Errorf("got %s", file())
 	}
 	tryAll(t, home, []try{{"rollback --dry-run", "", "take out", ""}, {"rollback --yes", "", "Done.", ""}})
@@ -252,6 +271,7 @@ func TestCutOff(t *testing.T) {
 func TestUninstall(t *testing.T) {
 	home := newHome(t, true)
 	tryAll(t, home, []try{
+		{"config set skills.enabled off", "", "", ""},
 		{"uninstall --yes", "", "nothing to do", ""},
 		{"apply --yes", "", "Done.", ""},
 		{"uninstall --dry-run", "", "take out", ""},
@@ -437,7 +457,7 @@ func TestModels(t *testing.T) {
 // TestHookNames: pf allows a call for a hook that it does not know, so a wrong name is silent.
 func TestHookNames(t *testing.T) {
 	for _, part := range setup.Parts() {
-		if _, name, _ := strings.Cut(part, "/"); name != "instructions" && !hook.Known(name) {
+		if _, name, _ := strings.Cut(part, "/"); name != "instructions" && !slices.Contains(config.SkillNames(), name) && !hook.Known(name) {
 			t.Errorf("pf has no hook %s", name)
 		}
 	}
