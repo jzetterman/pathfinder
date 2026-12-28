@@ -102,7 +102,8 @@ pf apply                                # add them, or take them out
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
   older `~/.codex/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
 - A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
-  `pf`'s back, and `pf rollback` undoes that.
+  `pf`'s back, and `pf rollback` undoes that. If you changed `pf`'s version by then, the
+  rollback waits: move that one away, and run it again to get your older one.
 - Several are adapted from the work of others. Each of those has its license in its folder.
 
 ## Models for delegated work

@@ -142,18 +142,23 @@ func (n skillNotes) wrote(name string, files content) bool {
 	return false
 }
 
-// settle follows the folders that the user moved and linked, so each note is under the real one.
+// settle follows the folders that the user moved and linked, so each note is under the real one. A
+// folder with none of the skills that pf wrote is another one.
 func (n skillNotes) settle() {
-	for _, at := range slices.Sorted(maps.Keys(n)) {
-		real, err := edit.Real(at)
-		if err != nil || real == at {
-			continue
+	moved := map[string]string{}
+	same := map[string]bool{} // the folders that still have one of the skills
+	for at, note := range n {
+		if real, err := edit.Real(at); err == nil && real != at {
+			moved[at] = real
+			now, _ := look(real)
+			same[filepath.Dir(at)] = same[filepath.Dir(at)] || now != nil && now.same(note.Files)
 		}
-		note := n[at]
+	}
+	for at, real := range moved {
+		if n[real] == nil && same[filepath.Dir(at)] {
+			n[real] = n[at]
+		}
 		delete(n, at)
-		if now, _ := look(real); n[real] == nil && now != nil && now.same(note.Files) {
-			n[real] = note
-		}
 	}
 }
 
@@ -191,6 +196,21 @@ func (c skillChange) turned() skillChange {
 	return c
 }
 
+// restores reports whether c puts back files that are not pf's: the user's own version, which an
+// apply with --overwrite replaced. The record has the only copy.
+func (c skillChange) restores() bool {
+	return c.After != nil && (c.NoteAfter == nil || !c.NoteAfter.Files.same(c.After))
+}
+
+// keeps gives the reason to keep the record of c, or nil: it has the user's version, and something
+// else is in its place.
+func (c skillChange) keeps(state State) error {
+	if c.restores() && (state == Changed || state == Odd) {
+		return errors.New("you changed it since, and pf still has the version from before. Move this one away to get that one")
+	}
+	return nil
+}
+
 // on works out what c does to the skill as it is now.
 func (c skillChange) on() (now content, state State) {
 	now, err := look(c.Target)
@@ -201,6 +221,8 @@ func (c skillChange) on() (now content, state State) {
 		return now, Out
 	case now.same(c.After):
 		return now, Present
+	case now == nil && c.restores():
+		return now, Add
 	case !now.between(c.Before, c.After) && now == nil:
 		return now, Gone
 	case !now.between(c.Before, c.After):
@@ -381,10 +403,14 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		for _, name := range names {
 			text, stays := c.After[name]
 			had, there := now[name]
-			var err error
-			switch file := filepath.Join(c.Target, name); {
+			file := filepath.Join(c.Target, name)
+			at, _, exists, err := edit.Read(file)
+			switch {
 			case stays == there && text == had:
 				continue
+			case err == nil && (exists != there || at != had):
+				err = fmt.Errorf("%s changed while pf ran", file)
+			case err != nil:
 			case stays:
 				err = edit.Write(file, text)
 			default:

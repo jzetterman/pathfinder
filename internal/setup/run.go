@@ -517,6 +517,10 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		_, state := c.on()
 		state = r.label(state, undo)
 		skills[c.Target] = state
+		if err := c.keeps(state); err != nil && (undo || r.Kind == Rollback) {
+			files = append(files, File{Harness: c.Harness, Title: called(c.Harness).title, Path: c.Target, Target: c.Target, Err: err})
+			continue
+		}
 		folders = group(folders, c, state)
 	}
 	files = append(files, folders...)
@@ -599,7 +603,12 @@ func (j *Job) Do() error {
 	if skills == nil {
 		skills = skillNotes{}
 	}
+	var leftSkills []skillChange
 	for _, c := range r.Skills {
+		if j.skip[c.Target] {
+			leftSkills = append(leftSkills, c)
+			continue
+		}
 		note := c.NoteAfter
 		if j.undo {
 			note = c.NoteBefore
@@ -636,7 +645,7 @@ func (j *Job) Do() error {
 			delete(notes, c.Path)
 		}
 	}
-	open := len(left) > 0 && !j.Forget
+	open := len(left)+len(leftSkills) > 0 && !j.Forget
 	if j.undo && open {
 		return nil
 	}
@@ -653,7 +662,7 @@ func (j *Job) Do() error {
 		return do(edit.Move(path(runFile), path(lastFile)))
 	default:
 		if r.Kind == Rollback && open {
-			r.Files, r.Notes, r.Skills, r.SkillNotes = left, notes, nil, skills
+			r.Files, r.Notes, r.Skills, r.SkillNotes = left, notes, leftSkills, skills
 			return do(save(path(runFile), r))
 		}
 		if r.Kind == Uninstall { // last.json goes last: until then, an undo keeps it

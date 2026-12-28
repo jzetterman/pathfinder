@@ -397,6 +397,7 @@ func TestSharedSkills(t *testing.T) {
 	if j := apply(t, dir, only("codex", "unslop"), ""); j.Changes != 0 {
 		t.Error(j.Text)
 	}
+	apply(t, dir, only("claude,codex", "unslop"), "")
 	os.RemoveAll(dir + "/.agents/skills/unslop")
 	if j := apply(t, dir, only("claude,codex", "unslop"), ""); strings.Count(j.Text, string(Gone)) != 2 {
 		t.Error(j.Text)
@@ -431,6 +432,15 @@ func TestMovedSkills(t *testing.T) {
 	if _, err := os.Stat(dir + "/.claude/skills"); err != nil {
 		t.Error("the user's folder went:", err)
 	}
+	// The user deleted one before they moved the rest.
+	dir = home(t, nil)
+	cfg = only("claude", "unslop", "correct")
+	apply(t, dir, cfg, "")
+	os.RemoveAll(dir + "/.claude/skills/unslop")
+	os.Rename(dir+"/.claude/skills", dir+"/dotfiles")
+	link(t, dir+"/dotfiles", dir+"/.claude/skills")
+	apply(t, dir, cfg, "").has(t, "unslop         "+string(Gone))
+	cfg = only("claude", "unslop")
 	// The link leads to another folder, without the skill: pf adds it there.
 	dir = home(t, nil)
 	apply(t, dir, cfg, "")
@@ -505,4 +515,94 @@ func TestSkillChangesDuringRun(t *testing.T) {
 	undo(t, dir)
 	same(t, "undone", tree(t, dir), map[string]string{"": "folder", "/.claude": "folder", "/.claude/skills": "folder",
 		"/.claude/skills/unslop": "folder", "/.claude/skills/unslop/SKILL.md": "mine"})
+}
+
+// TestSkillVersionOfYours: after an --overwrite, the record has the only copy of the user's version.
+func TestSkillVersionOfYours(t *testing.T) {
+	skillsAre(t, oldSkills)
+	cfg := only("claude", "unslop")
+	for _, whole := range []bool{true, false} {
+		dir := home(t, nil)
+		at := dir + "/.claude/skills/unslop"
+		apply(t, dir, cfg, "")
+		write(t, at+"/SKILL.md", "mine")
+		if whole {
+			apply(t, dir, cfg, "claude/unslop")
+		} else if !cut(t, 2, func() (*Job, error) { return Plan(dir, cfg, "claude/unslop") }) {
+			t.Fatal("it did not stop")
+		}
+		write(t, at+"/notes.md", "later")
+		if j := undo(t, dir); !j.Skipped || j.Changes != 0 {
+			t.Error(j.Text)
+		}
+		if open(t, dir) == "" || text(at+"/notes.md") != "later" {
+			t.Error("the record went, or the later file")
+		}
+		os.Rename(at, dir+"/later")
+		undo(t, dir).has(t, "unslop         "+string(PutBack))
+		if text(at+"/SKILL.md") != "mine" || open(t, dir) != "" {
+			t.Errorf("got %q", text(at+"/SKILL.md"))
+		}
+	}
+	// An older version of pf's is no loss, so the rollback of a plain update does not wait.
+	dir := home(t, nil)
+	apply(t, dir, cfg, "")
+	skillsAre(t, newSkills)
+	apply(t, dir, cfg, "")
+	write(t, dir+"/.claude/skills/unslop/SKILL.md", "mine")
+	if j := undo(t, dir); j.Skipped || open(t, dir) != "" || text(dir+"/.claude/skills/unslop/SKILL.md") != "mine" {
+		t.Error(j.Text)
+	}
+	skillsAre(t, oldSkills)
+	// To give up on it is the user's choice.
+	dir = home(t, nil)
+	at := dir + "/.claude/skills/unslop"
+	apply(t, dir, cfg, "")
+	write(t, at+"/SKILL.md", "mine")
+	apply(t, dir, cfg, "claude/unslop")
+	write(t, at+"/SKILL.md", "later")
+	do(t, func() (*Job, error) { j, err := Undo(dir); j.Forget = true; return j, err })
+	if open(t, dir) != "" || text(at+"/SKILL.md") != "later" {
+		t.Error("the run is still open, or the file changed")
+	}
+}
+
+// TestSkillSavedDuringUpdate: the user saves a file that pf is about to write.
+func TestSkillSavedDuringUpdate(t *testing.T) {
+	cfg := only("claude", "unslop")
+	dir := home(t, nil)
+	skillsAre(t, oldSkills)
+	apply(t, dir, cfg, "")
+	skillsAre(t, newSkills)
+	at := dir + "/.claude/skills/unslop"
+	j, _ := Plan(dir, cfg, "")
+	step = func() {
+		if text(at+"/a/new.md") != "" {
+			write(t, at+"/SKILL.md", "mine")
+		}
+	}
+	defer func() { step = func() {} }()
+	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "SKILL.md changed while pf ran") {
+		t.Error(err)
+	}
+	if got := text(at + "/SKILL.md"); got != "mine" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// TestOverwriteFileForFolder: pf does not finish this one, and a rollback gives all back.
+func TestOverwriteFileForFolder(t *testing.T) {
+	skillsAre(t, oldSkills)
+	cfg := only("claude", "unslop")
+	dir := home(t, nil)
+	apply(t, dir, cfg, "")
+	os.RemoveAll(dir + "/.claude/skills/unslop/a")
+	write(t, dir+"/.claude/skills/unslop/a", "mine")
+	before := tree(t, dir)
+	j, _ := Plan(dir, cfg, "claude/unslop")
+	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "pf rollback") {
+		t.Error(err)
+	}
+	undo(t, dir)
+	same(t, "undone", tree(t, dir), before)
 }

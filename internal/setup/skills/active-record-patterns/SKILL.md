@@ -89,7 +89,8 @@ skips the model.
 
 ## Callbacks
 
-- Fine: cleaning up the record's own data before validation. This does it without a callback:
+- Fine: cleaning up the record's own data before validation. From Rails 7.1, this does
+  it without a callback:
   `normalizes :email, with: ->(email) { email.strip.downcase }`.
 - Wrong: mail or an API call in `after_create`, which runs before the commit. Use
   `after_create_commit` to start a job, or call the job from the service object.

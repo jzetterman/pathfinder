@@ -10,10 +10,9 @@ Adapted from Theo Browne's tstack `catch-up` (MIT, see LICENSE).
 Get the user back into flow on an old thread with little effort on their part, or clear the
 thread out if its work is no longer needed.
 
-A "catch up" request lets you merge the base into this thread's PR branch and push it.
-Closing a PR or issue, commenting on anyone's PR, and merging the PR wait for the user's
-go (see 2A). Never force-push: give the user the command to run. Never merge or close a
-teammate's PR.
+A "catch up" request lets you read, and update your local branch. Pushing, closing a PR or
+issue, commenting on anyone's PR, and merging the PR wait for the user's go. Never
+force-push: give the user the command to run. Never merge or close a teammate's PR.
 
 ## 1. Check if the work is still needed
 
@@ -55,18 +54,16 @@ still needed or the call is close.
    - Read the base-branch changes since the branch split off. Look for conflicts in
      meaning: changed APIs or rules, deleted or moved paths. A clean merge does not
      prove the change still fits.
-   - If the goal still holds but the code no longer fits, stop before you push. Name
-     the smallest credible rewrite in the summary.
-   - With no PR yet, merge the fresh base into a clean local branch and run the checks
-     below, but do not push it unless the user asks. Leave uncommitted edits alone.
-   - Otherwise merge the fresh base into the PR branch. Do not rebase a pushed branch,
+   - If the goal still holds but the code no longer fits, stop there. Name the
+     smallest credible rewrite in the summary.
+   - Otherwise merge the fresh base into the local branch. Do not rebase a pushed branch,
      since that needs a force-push. If only a rebase will do, give the user the exact
      command. If the worktree has the user's uncommitted edits, leave them alone: make
-     a temporary worktree detached at the branch head, merge there, and push with
-     `git push origin HEAD:<branch>`.
+     a temporary worktree detached at the branch head, and merge there. After the
+     user's yes, push with `git push origin HEAD:<branch>`.
    - Confirm the PR's own diff (`git diff <base>...HEAD`) still makes the same change
      as before the merge. Run `bin/check` when the repo has one, plus focused checks
-     for the touched area. Then push.
+     for the touched area. Then offer to push it.
 2. **Explain.** Leave the thread unsettled. Write a summary the user can read in 15
    seconds, in plain words, with no commit logs or diff play-by-play:
    - **What this is:** one sentence on the problem and why it still matters.

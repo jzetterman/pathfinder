@@ -23,7 +23,7 @@ project's own choices win over this list: if it has Sidekiq, use Sidekiq.
 | Action Cable | Solid Cable, in the database | Redis |
 | Assets | Propshaft | Sprockets |
 | JavaScript | Import maps, Turbo and Stimulus | esbuild, Vite, React |
-| CSS | `tailwindcss-rails`, which needs no Node | A Node build for CSS |
+| CSS | Plain CSS, or `rails new --css tailwind`, which needs no Node | A Node build for CSS |
 | Sign-in | `bin/rails generate authentication` | Devise |
 | Web server in production | `bin/thrust ./bin/rails server` | Bare Puma |
 | Health check | The built-in `/up` | A controller of your own |
