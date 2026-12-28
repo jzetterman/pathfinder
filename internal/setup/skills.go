@@ -109,6 +109,9 @@ func look(dir string) (content, error) {
 			err = errors.New("it has a file that is not UTF-8 text")
 		}
 		name, _ := filepath.Rel(dir, at)
+		if err == nil && !utf8.ValidString(name) {
+			err = errors.New("it has a file with a name that is not UTF-8 text")
+		}
 		files[filepath.ToSlash(name)] = string(data)
 		return err
 	})
@@ -185,6 +188,7 @@ type skillChange struct {
 	Folders    []string   `json:"folders,omitempty"`
 	Before     content    `json:"before"`
 	After      content    `json:"after"`
+	Scripts    []string   `json:"scripts,omitempty"` // the files in the user's version that can run
 	NoteBefore *skillNote `json:"noteBefore"`
 	NoteAfter  *skillNote `json:"noteAfter"`
 }
@@ -221,7 +225,7 @@ func (c skillChange) on() (now content, state State) {
 		return now, Out
 	case now.same(c.After):
 		return now, Present
-	case now == nil && c.restores():
+	case c.restores() && now.between(nil, c.After): // none of it, or the first part
 		return now, Add
 	case !now.between(c.Before, c.After) && now == nil:
 		return now, Gone
@@ -294,12 +298,22 @@ func (h harness) planSkills(home, only string, on []string, files Notes, notes s
 		after := &skillNote{h.name, name, want, notes.made(at, files)}
 		switch state {
 		case Add, Update:
-			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, note, after})
+			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, scripts(at, now), note, after})
 		case Present:
 			notes[at] = after
 		}
 	}
 	return f, changes
+}
+
+// scripts gives the files of a skill that can run.
+func scripts(dir string, files content) (names []string) {
+	for _, name := range paths(files) {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode()&0o100 != 0 {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // taken reports whether one of the folders has something with the skill's name.
@@ -312,7 +326,7 @@ func taken(dirs []string, name string) bool {
 
 // takeOutSkill works out the change that takes a skill out.
 func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
-	c = skillChange{note.Harness, note.Name, at, note.Folders, note.Files, nil, note, nil}
+	c = skillChange{Harness: note.Harness, Name: note.Name, Target: at, Folders: note.Folders, Before: note.Files, NoteBefore: note}
 	_, state = c.on()
 	return c, state
 }
@@ -384,6 +398,10 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 	for _, name := range append(paths(c.Before, c.After), skillFile) {
 		edit.Sweep(filepath.Join(c.Target, name))
 	}
+	place, err := edit.Real(c.Target) // the user can have moved the folder above it since the plan of a rollback
+	if err != nil {
+		return err
+	}
 	now, state := c.on()
 	if j.record.label(state, j.undo) != j.skills[c.Target] {
 		return fmt.Errorf("%s changed while pf ran, and is not what the plan showed", c.Target)
@@ -404,11 +422,11 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			text, stays := c.After[name]
 			had, there := now[name]
 			file := filepath.Join(c.Target, name)
-			at, _, exists, err := edit.Read(file)
+			at, real, exists, err := edit.Read(file)
 			switch {
 			case stays == there && text == had:
 				continue
-			case err == nil && (exists != there || at != had):
+			case err == nil && (exists != there || at != had || real != filepath.Join(place, name)):
 				err = fmt.Errorf("%s changed while pf ran", file)
 			case err != nil:
 			case stays:
@@ -423,6 +441,13 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 	}
 	if state == Changed || state == Gone || state == Odd {
 		return nil
+	}
+	if c.restores() {
+		for _, name := range c.Scripts {
+			if err := os.Chmod(filepath.Join(c.Target, name), 0o700); err != nil {
+				return err
+			}
+		}
 	}
 	var dirs []string // the empty ones go, also those from a run that was cut off
 	_ = filepath.WalkDir(c.Target, func(at string, d fs.DirEntry, err error) error {

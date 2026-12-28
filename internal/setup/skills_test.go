@@ -432,6 +432,16 @@ func TestMovedSkills(t *testing.T) {
 	if _, err := os.Stat(dir + "/.claude/skills"); err != nil {
 		t.Error("the user's folder went:", err)
 	}
+	// A rollback finds the skill in its new place.
+	skillsAre(t, oldSkills)
+	dir = home(t, nil)
+	apply(t, dir, cfg, "")
+	skillsAre(t, newSkills)
+	apply(t, dir, cfg, "")
+	os.Rename(dir+"/.claude/skills", dir+"/dotfiles")
+	link(t, dir+"/dotfiles", dir+"/.claude/skills")
+	undo(t, dir)
+	isSkill(t, dir+"/dotfiles/unslop", oldSkills)
 	// The user deleted one before they moved the rest.
 	dir = home(t, nil)
 	cfg = only("claude", "unslop", "correct")
@@ -605,4 +615,75 @@ func TestOverwriteFileForFolder(t *testing.T) {
 	}
 	undo(t, dir)
 	same(t, "undone", tree(t, dir), before)
+}
+
+// TestSkillWithScript: a rollback to the user's version can stop after any write, and a script in it
+// still runs after that.
+func TestSkillWithScript(t *testing.T) {
+	skillsAre(t, oldSkills)
+	cfg := only("claude", "unslop")
+	stops := 0
+	for n := 1; ; n++ {
+		dir := home(t, nil)
+		at := dir + "/.claude/skills/unslop"
+		apply(t, dir, cfg, "")
+		os.Chmod(at+"/SKILL.md", 0o600)
+		write(t, at+"/SKILL.md", "mine")
+		write(t, at+"/run.sh", "echo")
+		apply(t, dir, cfg, "claude/unslop")
+		os.RemoveAll(at)
+		stopped := cut(t, n, func() (*Job, error) { return Undo(dir) })
+		if open(t, dir) != "" {
+			stops++
+			resume(t, dir)
+		}
+		script, err := os.Stat(at + "/run.sh")
+		text, _ := os.Stat(at + "/SKILL.md")
+		if err != nil || open(t, dir) != "" || script.Mode()&0o100 == 0 || text.Mode()&0o100 != 0 {
+			t.Fatalf("stopped at %d: %v, script %v, SKILL.md %v", n, err, script, text)
+		}
+		if !stopped {
+			break
+		}
+	}
+	if stops < 5 {
+		t.Errorf("only %d stops", stops)
+	}
+}
+
+// TestSkillFileName: the record cannot hold every name that Linux allows.
+func TestSkillFileName(t *testing.T) {
+	skillsAre(t, oldSkills)
+	cfg := only("claude", "unslop")
+	dir := home(t, nil)
+	apply(t, dir, cfg, "")
+	if err := os.WriteFile(dir+"/.claude/skills/unslop/caf\xe9", []byte("mine"), 0o600); err != nil {
+		t.Skip("this disk does not allow the name either:", err)
+	}
+	before := tree(t, dir)
+	if j := apply(t, dir, cfg, "claude/unslop"); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+	same(t, "overwrite", tree(t, dir), before)
+}
+
+// TestSkillLinkedDuringUpdate: the folder becomes a link to a copy while pf writes.
+func TestSkillLinkedDuringUpdate(t *testing.T) {
+	cfg := only("claude", "unslop")
+	dir := home(t, nil)
+	skillsAre(t, oldSkills)
+	apply(t, dir, cfg, "")
+	skillsAre(t, newSkills)
+	at := dir + "/.claude/skills/unslop"
+	j, _ := Plan(dir, cfg, "")
+	step = func() {
+		if info, err := os.Lstat(at); err == nil && info.IsDir() && text(at+"/a/new.md") != "" {
+			os.Rename(at, dir+"/copy")
+			link(t, dir+"/copy", at)
+		}
+	}
+	defer func() { step = func() {} }()
+	if err := j.Do(); err == nil || text(dir+"/copy/SKILL.md") != "one" {
+		t.Errorf("%v, and the copy has %q", err, text(dir+"/copy/SKILL.md"))
+	}
 }
