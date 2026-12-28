@@ -39,3 +39,6 @@ Rules:
 - A change to a setting, a skill or a hook changes `README.md` in the same pull request.
 
 Run `bin/check` before you finish.
+
+The Mac check on GitHub runs on an Intel Mac for now. Before a release, run `bin/check` and
+`go test -race ./...` on a Mac with Apple silicon too.
