@@ -81,7 +81,7 @@ the work calls for it.
 
 | Skill | What it does | At first |
 |---|---|---|
-| `babysit-pr` | Follows a GitHub pull request through its checks and reviews, and fixes what is really wrong. Needs `gh` | On |
+| `babysit-pr` | Follows a GitHub pull request through its checks and reviews, and fixes what is really wrong. Asked only to watch, it changes nothing. Needs `gh` | On |
 | `blast-radius` | Finds what a change could break somewhere else, and proves the fact that makes it safe | On |
 | `catch-up` | Picks an old thread up again, or proposes to drop it | On |
 | `correct` | Turns mistakes that agents repeat into checks | On |

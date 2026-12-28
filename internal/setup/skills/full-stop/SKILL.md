@@ -24,7 +24,8 @@ approval question of the harness either.
 ## Steps
 
 1. **Finish the change.** Make the smallest one that meets the goal. On the default branch, make a
-   branch first.
+   branch first. If there is a PR already, look at `gh pr view --json autoMergeRequest` before you
+   push. If auto-merge is on, stop and ask: your push could make GitHub merge.
 2. **Prove it.** See the next part. Run the repo's own checks.
 3. **Get it reviewed** with the `peer-review` skill. Fix what is real, and prove each fix.
 4. **Open the PR.** Follow the repo's way with titles. Start with the problem in plain words, then
@@ -54,13 +55,14 @@ All of these are true for the latest commit:
 - Each finding is fixed, or declined with a reason.
 - No person still asks for changes, and you read every comment, also those on lines.
 - What the repo's `AGENTS.md` or `CLAUDE.md` asks before a merge is done, such as docs.
-- The branch has the latest default branch in it, and GitHub says that it can merge. Merge the
-  default branch into yours. Do not rebase a pushed branch.
+- The branch has the latest commits of the PR's base branch in it, and GitHub says that it can merge.
+  Merge the base branch into yours. Often that is the default branch, but not for a release PR. Do
+  not rebase a pushed branch.
 
 ## Hand over
 
-Look at the PR itself once more: open, no draft, the commit, the checks and the comments. If
-auto-merge is on, stop and ask. Start your report with one of these:
+Look at the PR itself once more: open, no draft, no auto-merge, the commit, the checks and the comments.
+Start your report with one of these:
 
 - **Ready to merge.** The gate passes.
 - **Waits for an approval.** Only that is left.

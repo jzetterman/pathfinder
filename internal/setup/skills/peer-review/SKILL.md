@@ -18,13 +18,18 @@ no keys:
 ```bash
 dir=$(mktemp -d)
 mkdir "$dir/work"
-git archive HEAD | tar -x -C "$dir/work"
-git diff <base>...HEAD > "$dir/work/CHANGES.diff"
+rev=$(git stash create)                 # your uncommitted changes, without a change to your checkout
+rev=${rev:-$(git rev-parse HEAD)}       # or the last commit, if there are none
+git archive "$rev" | tar -x -C "$dir/work"
+git diff <base>..."$rev" > "$dir/work/CHANGES.diff"
 ```
 
-Each command can get a new shell, so write out the path of `$dir` in the next ones. `git archive`
-takes only what is committed. Commit first, or copy the changed files too. Leave out `.env` files
-and anything else with a secret.
+Each command can get a new shell, so write out the path of `$dir` in the next ones. New files are in
+the copy only after a `git add`.
+
+Look for files with secrets, such as `.env`, before anyone reads the copy. If there is one, delete
+it from the copy, and make the diff again without it: add `-- . ':(exclude).env'`. If it is
+committed, tell the user.
 
 ## 2. Write the request
 
@@ -66,7 +71,7 @@ cd "$dir/work" && claude -p --restricted --safe-mode --strict-mcp-config --tools
   --no-session-persistence --model <model> --effort <effort> < "$dir/request.md" > "$dir/review.md"
 ```
 
-Leave out the effort if the table has none. These options prevent accidents. They are not a wall:
+Leave out `--effort` if the table says `default`. These options prevent accidents. They are not a wall:
 for example, hooks that a company manages still run.
 
 If it fails, say so and show the error. Do not change to another model by yourself. A review that

@@ -1,15 +1,17 @@
 ---
 name: babysit-pr
-description: Follow a GitHub pull request through its checks and reviews, fix what is really wrong, and keep it ready to merge. Use when the user asks to watch, monitor or babysit a PR.
+description: Follow a GitHub pull request through its checks and reviews, fix what is really wrong, and keep it ready to merge. Use when the user asks to babysit a PR or to get it green, and also to only watch or monitor one.
 ---
 
 # Babysit a PR
 
 Adapted from Theo Browne's tstack `babysit-pr` (MIT, see LICENSE).
 
-The request lets you push fixes to the PR's branch. It does not let you merge, force-push,
-or close the PR. Only the agent that owns the PR watches it. If another agent gave you
-your task, hand back the PR link, the head commit and the state of the checks.
+**Watch or fix?** If the user asked you to babysit the PR or to get it green, you can push fixes to
+its branch. If they only asked you to watch or monitor it, change nothing: tell them what happens,
+and offer the fix. Neither lets you merge, force-push, or close the PR. Only the agent that owns the
+PR watches it. If another agent gave you your task, hand back the PR link, the head commit and the
+state of the checks.
 
 ## Wait for the checks
 
@@ -33,14 +35,19 @@ around `sleep`: all your agents share one GitHub rate limit.
 - **A cancelled check** did not fail. Read why. When no machine was free, run it again with
   `gh run rerun <run> --failed`.
 
+If the PR belongs to another repo than the one in your folder, such as the original of a fork, use its
+full link as `<pr>`, and add `-R <owner>/<repo>` to `gh run`.
+
 If GitHub refuses calls, look at `gh api rate_limit` and wait until the time it gives.
 
 ## Read what people wrote
 
 ```bash
-gh pr view <pr> --comments                                        # the conversation
-gh api 'repos/{owner}/{repo}/pulls/<pr>/comments' --paginate      # comments on lines
+gh pr view <pr> --comments                                          # the conversation
+gh api 'repos/<owner>/<repo>/pulls/<number>/comments' --paginate    # comments on lines
 ```
+
+Take the owner, the repo and the number from the link of the PR.
 
 Read each one that nobody answered, whatever its age, and compare it with the code as it is
 now.
@@ -68,8 +75,9 @@ If another PR makes this one needless, say so and stop. Closing it is the user's
 
 ## Hand over
 
-The PR is ready when the checks of the latest commit are green, every comment is fixed or has
-an answer, and there is no conflict. Say so with the link and the commit, and name what you
-declined. Merge only if the user asked for it in this task. Then look at the PR once more just
-before, and merge the commit that you checked:
-`gh pr merge <pr> --match-head-commit <commit>`, with the merge method that the repo uses.
+The PR is ready when the checks of the latest commit are green, every comment is fixed or has an
+answer, there is no conflict, and no review is missing. `gh pr view <pr> --json reviewDecision` says
+`REVIEW_REQUIRED` or `CHANGES_REQUESTED` if one is. Then the PR is not ready: say whose review it
+waits for. Give the link and the commit, and name what you declined. Merge only if the user asked
+for it in this task. Then look at the PR once more just before, and merge the commit that you
+checked: `gh pr merge <pr> --match-head-commit <commit>`, with the merge method that the repo uses.
