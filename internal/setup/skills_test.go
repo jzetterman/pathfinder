@@ -213,6 +213,7 @@ func TestChangedSkill(t *testing.T) {
 		"less":     {func(at string) { os.Remove(at + "/LICENSE") }, Changed, true},
 		"gone":     {func(at string) { os.RemoveAll(at) }, Gone, true},
 		"not text": {func(at string) { write(t, at+"/x.png", "\xff") }, Odd, false},
+		"a file":   {func(at string) { os.RemoveAll(at); write(t, at, "mine") }, Odd, false},
 		"a link":   {func(at string) { os.Rename(at, at+"2"); os.Symlink(at+"2", at) }, Odd, false},
 	} {
 		dir := home(t, map[string]string{claudeFile: mine})
@@ -257,11 +258,10 @@ func TestChangedSkill(t *testing.T) {
 	}
 	// One is deleted and the other one turned off. The first does not come back.
 	dir := home(t, nil)
-	apply(t, dir, cfg, "")
-	os.RemoveAll(dir + "/.claude/skills/unslop")
-	os.Remove(dir + "/.claude/settings.json")
-	apply(t, dir, only("claude", "unslop"), "")
-	apply(t, dir, only("claude", "unslop"), "").has(t, "unslop         "+string(Gone))
+	apply(t, dir, only("codex", "unslop", "correct"), "")
+	os.RemoveAll(dir + "/.agents/skills/unslop")
+	apply(t, dir, only("codex", "unslop"), "")
+	apply(t, dir, only("codex", "unslop"), "").has(t, "unslop         "+string(Gone))
 	uninstall(t, dir)
 	same(t, "all out", tree(t, dir), map[string]string{"": "folder"})
 	// Off and on again brings it back. A file that the Mac's Finder leaves is no change.
@@ -401,6 +401,11 @@ func TestSharedSkills(t *testing.T) {
 	if j := apply(t, dir, only("claude,codex", "unslop"), ""); strings.Count(j.Text, string(Gone)) != 2 {
 		t.Error(j.Text)
 	}
+	for range 2 { // the note was Claude Code's, and it stays when only Codex is left
+		if j := apply(t, dir, only("codex", "unslop"), ""); strings.Count(j.Text, string(Gone)) != 1 {
+			t.Error(j.Text)
+		}
+	}
 	uninstall(t, dir)
 	same(t, "out", tree(t, dir), before)
 }
@@ -433,6 +438,12 @@ func TestMovedSkills(t *testing.T) {
 	os.Mkdir(dir+"/new", 0o755)
 	link(t, dir+"/new", dir+"/.claude/skills")
 	apply(t, dir, cfg, "").has(t, "unslop         add")
+	// This one has a skill of the user's.
+	dir = home(t, map[string]string{"new/unslop/SKILL.md": "mine"})
+	apply(t, dir, cfg, "")
+	os.Rename(dir+"/.claude/skills", dir+"/old")
+	link(t, dir+"/new", dir+"/.claude/skills")
+	apply(t, dir, cfg, "").has(t, "unslop         "+string(Taken))
 	// A link to a folder that is not there.
 	dir = home(t, nil)
 	link(t, dir+"/nowhere", dir+"/.claude/skills")
@@ -448,6 +459,9 @@ func TestMovedSkills(t *testing.T) {
 // TestSkillsFromElsewhere: another machine can have put the same files there.
 func TestSkillsFromElsewhere(t *testing.T) {
 	skillsAre(t, oldSkills)
+	dir := home(t, map[string]string{".claude/x": ""})
+	copySkill(t, dir)
+	uninstall(t, dir).has(t, "unslop         take out")
 	for _, applied := range []bool{false, true} {
 		dir := home(t, map[string]string{".claude/x": ""})
 		copySkill(t, dir)

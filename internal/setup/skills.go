@@ -149,11 +149,10 @@ func (n skillNotes) settle() {
 		if err != nil || real == at {
 			continue
 		}
-		note := *n[at]
+		note := n[at]
 		delete(n, at)
 		if now, _ := look(real); n[real] == nil && now != nil && now.same(note.Files) {
-			note.Folders = nil // the user chose this place
-			n[real] = &note
+			n[real] = note
 		}
 	}
 }
