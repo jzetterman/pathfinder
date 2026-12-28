@@ -1,0 +1,198 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/edit"
+	"github.com/jzetterman/pathfinder/internal/models"
+	"github.com/jzetterman/pathfinder/internal/setup"
+)
+
+// install takes the choices from the options, or from a person in the wizard. It shows them in the plan
+// of an apply, and after one yes it saves the settings and applies them.
+func (c cli) install(args []string) error {
+	run := request{command: setup.Apply, saves: true}
+	chosen, err := installOptions(args, &run)
+	if err != nil {
+		return err
+	}
+	if open, err := setup.Cut(c.home); err != nil || open != "" {
+		if err == nil {
+			err = errors.New(setup.Ways(open))
+		}
+		return err
+	}
+	before, err := config.Load(c.home)
+	if err != nil {
+		return err
+	}
+	if run.file, _, _, err = edit.Read(config.Path(c.home)); err != nil {
+		return err
+	}
+	wizard := len(args) == 0 && c.terminal
+	if wizard {
+		if err := setup.Ready(c.home); err != nil { // before a person answers all the questions
+			return err
+		}
+	}
+	a := newAnswers(c.home, before)
+	for {
+		if wizard {
+			if err := c.ask(a, before); errors.Is(err, errQuit) {
+				fmt.Fprintln(c.out, "Nothing changed.")
+				return nil
+			} else if err != nil {
+				return err
+			}
+			chosen = config.Diff(before, a.settings(c.home, before))
+		}
+		run.settings = run.file
+		for _, s := range chosen {
+			text, err := config.Set(run.settings, s.Key, s.Value)
+			if err != nil {
+				return err
+			}
+			if was, _ := config.Parse(run.settings); is(text, was) { // it has this value already
+				continue
+			}
+			run.settings = text
+		}
+		run.back = wizard
+		if err := c.do(run); !errors.Is(err, errBack) {
+			return err
+		}
+	}
+}
+
+// is reports whether the text of a settings file says the same as cfg.
+func is(text string, cfg config.Config) bool {
+	now, _ := config.Parse(text)
+	return now.String() == cfg.String()
+}
+
+// installOptions reads the options as settings, in the order in which they came. So "--no-skill all
+// --skill unslop" leaves one skill.
+func installOptions(args []string, run *request) (chosen []config.Setting, err error) {
+	set := func(key, value string) { chosen = append(chosen, config.Setting{Key: key, Value: value}) }
+	skills := func(value string) func(string) error {
+		return func(names string) error {
+			for name := range strings.SplitSeq(names, ",") {
+				switch {
+				case name == "all":
+					for _, name := range config.SkillNames() {
+						set("skills."+name, value)
+					}
+				case !slices.Contains(config.SkillNames(), name):
+					return fmt.Errorf("there is no skill %q. The skills are: all, %s", name, strings.Join(config.SkillNames(), ", "))
+				default:
+					set("skills."+name, value)
+				}
+				if name == "all" || value == "on" {
+					set("skills.enabled", value)
+				}
+			}
+			return nil
+		}
+	}
+	pairs := func(prefix string, many bool) func(string) error {
+		return func(text string) error {
+			items := []string{text}
+			if many {
+				items = strings.Split(text, ",")
+			}
+			for _, item := range items {
+				key, value, ok := strings.Cut(item, "=")
+				if !ok {
+					return fmt.Errorf("write it as NAME=VALUE, not %q", item)
+				}
+				set(prefix+key, value)
+			}
+			return nil
+		}
+	}
+	flags := flag.NewFlagSet("install", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.BoolVar(&run.preview, "dry-run", false, "")
+	flags.BoolVar(&run.yes, "yes", false, "")
+	flags.Func("harness", "", func(names string) error { set("harnesses", names); return nil })
+	flags.Func("skill", "", skills("on"))
+	flags.Func("no-skill", "", skills("off"))
+	flags.Func("guard", "", pairs("guard.", true))
+	flags.Func("model", "", pairs("models.", false))
+	flags.Func("set", "", pairs("", false))
+	if err := flags.Parse(args); err != nil {
+		return nil, fmt.Errorf("%w\n\n%s", err, usage)
+	}
+	if flags.NArg() > 0 {
+		return nil, fmt.Errorf("I do not know %q\n\n%s", flags.Arg(0), usage)
+	}
+	return chosen, nil
+}
+
+// asOptions gives the command that makes these choices on a machine without settings.
+func asOptions(cfg config.Config) string {
+	var on, off, guard, rest []string
+	for _, s := range config.Diff(config.Default(), cfg) {
+		area, name, _ := strings.Cut(s.Key, ".")
+		switch {
+		case s.Key == "harnesses":
+			rest = append(rest, "--harness", quote(s.Value))
+		case area == "skills" && name != "enabled" && s.Value == "on":
+			on = append(on, name)
+		case area == "skills" && name != "enabled":
+			off = append(off, name)
+		case area == "guard" && !strings.Contains(s.Value, ","):
+			guard = append(guard, name+"="+s.Value)
+		case area == "models":
+			rest = append(rest, "--model", quote(name+"="+s.Value))
+		default:
+			rest = append(rest, "--set", quote(s.Key+"="+s.Value))
+		}
+	}
+	words := []string{"pf install"}
+	if len(on) > 0 {
+		words = append(words, "--skill", strings.Join(on, ","))
+	}
+	if len(off) > 0 {
+		words = append(words, "--no-skill", strings.Join(off, ","))
+	}
+	if len(guard) > 0 {
+		words = append(words, "--guard", quote(strings.Join(guard, ",")))
+	}
+	return strings.Join(append(append(words, rest...), "--yes"), " ")
+}
+
+// quote writes a word so that a shell takes it as it is.
+func quote(word string) string {
+	if word != "" && !strings.ContainsFunc(word, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%_+=:,./-", r)
+	}) {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
+// settingsPlan shows what a run saves in the settings file, and the models that follow from it.
+func (c cli) settingsPlan(run request, cfg config.Config) string {
+	var b strings.Builder
+	before, _ := config.Parse(run.file)
+	if changes := config.Diff(before, cfg); len(changes) > 0 {
+		b.WriteString("Settings: ~/.config/pathfinder/config.toml")
+		if run.file == "" {
+			b.WriteString(" (new file)")
+		}
+		b.WriteString("\n")
+		for _, s := range changes {
+			fmt.Fprintf(&b, "  %s = %s\n", s.Key, s.Value)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "Models for work that an agent hands to another agent:\n\n%s\n", models.Preview(c.home, cfg).Lines())
+	return b.String()
+}

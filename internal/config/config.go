@@ -110,6 +110,17 @@ func (s Skills) On() []string {
 	})
 }
 
+// Choose turns on the named skills and no others.
+func (s *Skills) Choose(names []string) {
+	c := Config{Skills: *s}
+	c.Skills.Enabled = len(names) > 0
+	for _, name := range SkillNames() {
+		value, _ := find(&c, "skills."+name)
+		value.SetBool(slices.Contains(names, name))
+	}
+	*s = c.Skills
+}
+
 // Config is the whole settings file.
 type Config struct {
 	Harnesses    Names        `toml:"harnesses"` // names from Harnesses
@@ -171,6 +182,15 @@ func Load(home string) (Config, error) {
 		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
 	}
 	return c, nil
+}
+
+// Parse reads settings from the text of a file.
+func Parse(text string) (Config, error) {
+	c, wrong, err := parse([]byte(text))
+	if err == nil && len(wrong) > 0 {
+		err = errors.New(strings.Join(wrong, "; "))
+	}
+	return c, err
 }
 
 // parse reads the text of a settings file. wrong names each setting that has no effect.

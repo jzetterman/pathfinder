@@ -142,6 +142,25 @@ func TestAuto(t *testing.T) {
 	m.expect("quick", "", "bans sonnet")
 }
 
+// TestChoices: each choice is a setting that works, and a preview saves nothing.
+func TestChoices(t *testing.T) {
+	m := newMachine(t)
+	m.cfg.Guard.BannedModels = config.Names{"sonnet"}
+	choices := Preview(m.home, m.cfg).Choices()
+	if got := strings.Join(choices, ", "); got != "claude/opus high, claude/haiku, codex/sol high, codex/sol-fast high, codex/luna" {
+		t.Error(got)
+	}
+	if Picked(m.home) {
+		t.Error("a preview saved the picks")
+	}
+	for _, choice := range choices {
+		m.cfg.Models.Hard = config.Model(choice)
+		if p := Preview(m.home, m.cfg).picks["hard"]; p.Model == "" || p.Note != "" {
+			t.Errorf("%s gives %+v", choice, p)
+		}
+	}
+}
+
 // TestNewer: a job moves to a newer model of its family, and to nothing else.
 func TestNewer(t *testing.T) {
 	m := newMachine(t)

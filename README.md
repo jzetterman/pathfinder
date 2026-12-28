@@ -7,7 +7,39 @@ other harnesses, in one program called `pf`.
 Code and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 
+## Set up
+
+```sh
+pf install            # ask, show the plan, and do it after your yes
+```
+
+The first question is whether you want the recommended setup or to choose each part: harnesses, skills, guard rules
+and models. Nothing is written before you say yes to the plan. From the plan you can still go back to the questions.
+
+Options answer the questions for you. With any of these, `pf` asks only about the plan, and with `--yes` not even that:
+
+```sh
+pf install --yes                                       # the recommended setup
+pf install --harness claude --no-skill full-stop
+pf install --no-skill all --skill unslop,peer-review   # only these two; the order counts
+pf install --guard root=pkexec,signing=on --model review="codex/sol high"
+pf install --set instructions.name=Ada                 # any other setting
+```
+
+- `pf install` keeps what you do not mention. So you can run it again to change something. The
+  wizard then starts from your settings.
+- It saves only the choices that differ from what you have. If you take the recommended setup, there is
+  no settings file, and you get the defaults of the version that you run.
+- If you leave the harnesses as `pf` found them, it also sets up one that you install later, at the next `pf apply`.
+- After the wizard, `pf` shows the command that makes the same choices on another machine. It leaves out
+  `guard.deny`, which only the file can hold.
+- `pf rollback` takes back what it did to the harnesses. Your settings stay.
+- Set `ACCESSIBLE=1` for plain questions that a screen reader can read. There is no way back to an earlier question
+  in that mode, other than from the plan.
+
 ## Add the hooks, instructions and skills
+
+`pf install` does this for you. After a change to your settings, `pf apply` does it again.
 
 ```sh
 pf apply --dry-run    # show the plan

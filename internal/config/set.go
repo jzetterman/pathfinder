@@ -76,6 +76,34 @@ func (c Config) Get(key string) (string, error) {
 	return b.String(), nil
 }
 
+// Setting is one setting and its value, as Set takes them.
+type Setting struct{ Key, Value string }
+
+// Diff gives the settings that change from a to b. It leaves out those that only the file can change.
+func Diff(a, b Config) (all []Setting) {
+	old := fields(&a)
+	for i, f := range fields(&b) {
+		if literal(f.value) == literal(old[i].value) {
+			continue
+		}
+		switch f.value.Kind() {
+		case reflect.Bool:
+			value := "off"
+			if f.value.Bool() {
+				value = "on"
+			}
+			all = append(all, Setting{f.key, value})
+		case reflect.String:
+			all = append(all, Setting{f.key, f.value.String()})
+		case reflect.Slice:
+			if names, ok := f.value.Interface().(Names); ok {
+				all = append(all, Setting{f.key, strings.Join(names, ",")})
+			}
+		}
+	}
+	return all
+}
+
 // literal writes a value as TOML.
 func literal(v reflect.Value) string {
 	var parts []string
