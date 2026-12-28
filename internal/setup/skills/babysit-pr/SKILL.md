@@ -33,7 +33,7 @@ around `sleep`: all your agents share one GitHub rate limit.
   is your proof.
 - **It does not see comments.** Read them each time it ends, and again before you hand over.
 - **A cancelled check** did not fail. Read why. When no machine was free, run it again with
-  `gh run rerun <run> --failed`.
+  `gh run rerun <run> --failed`, unless you only watch.
 
 If the PR belongs to another repo than the one in your folder, such as the original of a fork, use its
 full link as `<pr>`, and add `-R <owner>/<repo>` to `gh run`.
@@ -69,17 +69,21 @@ Lead with the conclusion, and name the code or the check that shows it.
 
 ## Keep it ready to merge
 
-`gh pr view <pr> --json mergeable,mergeStateStatus` shows whether it is behind the base
-branch or has conflicts. Merge the base branch into it. Do not rebase a pushed branch, since
-that needs a force-push. If only a rebase will do, give the user the command.
+`gh pr view <pr> --json mergeable,mergeStateStatus` shows whether it is behind the base branch or
+has conflicts. If you only watch, tell the user. If not, merge the base branch into it. Do not
+rebase a pushed branch, since that needs a force-push. If only a rebase will do, give the user the
+command.
 
 If another PR makes this one needless, say so and stop. Closing it is the user's choice.
 
 ## Hand over
 
-The PR is ready when the checks of the latest commit are green, every comment is fixed or has an
-answer, there is no conflict, and no review is missing. `gh pr view <pr> --json reviewDecision` says
-`REVIEW_REQUIRED` or `CHANGES_REQUESTED` if one is. Then the PR is not ready: say whose review it
-waits for. Give the link and the commit, and name what you declined. Merge only if the user asked
-for it in this task. Then look at the PR once more just before, and merge the commit that you
-checked: `gh pr merge <pr> --match-head-commit <commit>`, with the merge method that the repo uses.
+The PR is ready when it is no draft, the checks of the latest commit are green, every comment is
+fixed or has an answer, there is no conflict, and no review is missing. Look at
+`gh pr view <pr> --json isDraft,reviewDecision`: with `REVIEW_REQUIRED` or `CHANGES_REQUESTED` the PR
+is not ready, so say whose review it waits for. Leave a draft a draft, unless the user says otherwise.
+Give the link and the commit, and name what you declined.
+
+Merge only if the user asked for it in this task. Then look at the PR once more just before, and merge
+the commit that you checked: `gh pr merge <pr> --match-head-commit <commit>`, with the merge method
+that the repo uses.

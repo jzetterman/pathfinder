@@ -21,12 +21,14 @@ cd "$(git rev-parse --show-toplevel)"
 cp -p "$(git rev-parse --git-path index)" "$dir/index"
 (
   export GIT_INDEX_FILE="$dir/index"      # a second index, so yours does not change
-  git add -u                              # your uncommitted edits too
-  git checkout-index -a --prefix="$dir/work/"
+  git add -u &&                           # your uncommitted edits too
+  git checkout-index -a --prefix="$dir/work/" &&
   git diff --cached --merge-base <base> -- . ':(exclude,glob)**/.env*' > "$dir/work/CHANGES.diff"
-)
-find "$dir/work" -name '.env*' -type f -delete
+) && find "$dir/work" -name '.env*' ! -type d -delete && test -s "$dir/work/CHANGES.diff" || echo "NO COPY"
 ```
+
+If it says "NO COPY", do not start a review. Find out why first. A shallow clone, for example, may not
+have the commit where the two branches split.
 
 `<base>` is the branch that the work goes into. Each command can get a new shell, so write out the
 path of `$dir` in the next ones. A new file is in the copy only after a `git add`.
