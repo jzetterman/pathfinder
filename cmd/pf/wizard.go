@@ -72,13 +72,12 @@ func newAnswers(home string, cfg config.Config) *answers {
 	return a
 }
 
-// settings gives cfg with the answers in it. What a person left as it was keeps its form: "auto" does
-// not turn into the harnesses that are here today.
-func (a *answers) settings(home string, cfg config.Config) config.Config {
+// settings gives cfg with the answers in it. was is what the wizard started with. What a person left as
+// it was keeps its form: "auto" does not turn into the harnesses that are here today.
+func (a *answers) settings(cfg config.Config, was *answers) config.Config {
 	if !a.each {
 		return cfg
 	}
-	was := newAnswers(home, cfg)
 	if !same(a.harnesses, was.harnesses) {
 		cfg.Harnesses = slices.Clone(a.harnesses)
 	}

@@ -17,10 +17,6 @@ import (
 // of an apply, and after one yes it saves the settings and applies them.
 func (c cli) install(args []string) error {
 	run := request{command: setup.Apply, saves: true}
-	chosen, err := installOptions(args, &run)
-	if err != nil {
-		return err
-	}
 	if open, err := setup.Cut(c.home); err != nil || open != "" {
 		if err == nil {
 			err = errors.New(setup.Ways(open))
@@ -28,6 +24,10 @@ func (c cli) install(args []string) error {
 		return err
 	}
 	before, err := config.Load(c.home)
+	if err != nil {
+		return err
+	}
+	chosen, err := installOptions(args, before.Skills.Enabled, &run)
 	if err != nil {
 		return err
 	}
@@ -40,16 +40,17 @@ func (c cli) install(args []string) error {
 			return err
 		}
 	}
-	a := newAnswers(c.home, before)
+	start := newAnswers(c.home, before)
+	a := *start
 	for {
 		if wizard {
-			if err := c.ask(a, before); errors.Is(err, errQuit) {
+			if err := c.ask(&a, before); errors.Is(err, errQuit) {
 				fmt.Fprintln(c.out, "Nothing changed.")
 				return nil
 			} else if err != nil {
 				return err
 			}
-			chosen = config.Diff(before, a.settings(c.home, before))
+			chosen = config.Diff(before, a.settings(before, start))
 		}
 		all, err := setAll(run.file, chosen)
 		if err != nil {
@@ -82,11 +83,21 @@ func setAll(text string, settings []config.Setting) (string, error) {
 }
 
 // installOptions reads the options as settings, in the order in which they came. So "--no-skill all
-// --skill unslop" leaves one skill.
-func installOptions(args []string, run *request) (chosen []config.Setting, err error) {
-	set := func(key, value string) { chosen = append(chosen, config.Setting{Key: key, Value: value}) }
+// --skill unslop" leaves one skill. enabled is the setting skills.enabled so far. While that is off,
+// "--skill" turns on what it names and no other skill.
+func installOptions(args []string, enabled bool, run *request) (chosen []config.Setting, err error) {
+	set := func(key, value string) {
+		if chosen = append(chosen, config.Setting{Key: key, Value: value}); key == "skills.enabled" {
+			enabled = value != "off" && value != "false"
+		}
+	}
 	skills := func(value string) func(string) error {
 		return func(names string) error {
+			if value == "on" && !enabled {
+				for _, name := range config.SkillNames() {
+					set("skills."+name, "off")
+				}
+			}
 			for name := range strings.SplitSeq(names, ",") {
 				switch {
 				case name == "all":

@@ -364,16 +364,17 @@ func (c cli) do(run request) error {
 		}
 	}
 	if run.saves {
+		cfg, _ := config.Parse(run.settings)
+		if models.Preview(c.home, cfg).Lines() != picks.Lines() {
+			return errors.New("a harness has other models since the plan, so pf did nothing. Try again")
+		}
+		// This goes last, since the checks above ask the harnesses, and that takes time.
 		text, target, _, err := edit.Read(config.Path(c.home))
 		if err != nil {
 			return err
 		}
 		if text != run.file || target != run.target {
 			return errors.New("your settings changed since the plan, so pf did nothing. Try again")
-		}
-		cfg, _ := config.Parse(run.settings)
-		if models.Preview(c.home, cfg).Lines() != picks.Lines() {
-			return errors.New("a harness has other models since the plan, so pf did nothing. Try again")
 		}
 		if run.settings != run.file {
 			if err := edit.Write(target, run.settings); err != nil {

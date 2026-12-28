@@ -132,8 +132,7 @@ func Preview(home string, cfg config.Config) *Report {
 	// The memory goes last. If the other write fails, the next update has the same news.
 	r.files = [][2]string{{"models.md", r.markdown()}, {"models.json", string(data) + "\n"}}
 	now, err := os.ReadFile(state(home, "models.md"))
-	some := slices.ContainsFunc(r.jobs, func(job string) bool { return r.picks[job].Model != "" })
-	r.Stale = string(now) != r.markdown() && (err == nil || some)
+	r.Stale = string(now) != r.markdown() && (err == nil || Picked(home)) // for a first pick, there is Changed
 	return r
 }
 

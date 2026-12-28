@@ -159,6 +159,22 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "settings changed") || strings.Contains(settingsOf(home), "signing") {
 		t.Errorf("%v\n%s", err, settingsOf(home))
 	}
+	// A save while pf asks Codex for its version, which is the last thing before the write.
+	write("/a.toml", "[hooks]\n")
+	write(list, strings.Replace(fmt.Sprintf(catalog, 1), `"list"`, `"list", "minimal_client_version": "1.0.0"`, 1))
+	write("/bin/codex", "#!/bin/sh\n[ ! -f ~/asked ] || echo 'harnesses = []' > ~/a.toml\n: > ~/asked\necho codex-cli 1.2.0\n")
+	os.Chmod(home+"/bin/codex", 0o700)
+	os.Remove(home + settings)
+	os.Symlink(home+"/a.toml", home+settings)
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", home+"/bin:"+path)
+	err = cli{home, strings.NewReader("y\n"), &b, &b, true}.
+		run([]string{"install", "--harness", "claude", "--model", "review=codex/sol high"})
+	if err == nil || !strings.Contains(err.Error(), "settings changed") || settingsOf(home) != "harnesses = []\n" {
+		t.Errorf("%v\n%s", err, settingsOf(home))
+	}
+	t.Setenv("PATH", path)
+	os.Remove(home + "/bin/codex")
 	os.Remove(home + settings)
 	write(settings, "harnesses = []\n")
 	tryAll(t, home, []try{{"install", "", "nothing to do", ""}})
@@ -188,6 +204,27 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 	if read() == "" {
 		t.Error("the list of models did not come back")
 	}
+	// The list also comes back when no job has a model.
+	os.Remove(home + list)
+	write(settings, "")
+	tryAll(t, home, []try{{"install --yes", "", "Done.", ""}})
+	os.Remove(home + picked)
+	tryAll(t, home, []try{{"install --yes", "", "Done.", ""}, {"install", "", "nothing to do", ""}})
+	if read() == "" {
+		t.Error("the list without models did not come back")
+	}
+	// With the skills off, the option turns on one skill, not all that were on before.
+	for _, c := range []struct{ enabled, args, want string }{
+		{"false", "--skill context7", "context7"},
+		{"false", "--skill unslop --skill context7", "unslop context7"},
+		{"true", "--set skills.enabled=off --skill context7", "context7"},
+	} {
+		write(settings, "[skills]\nenabled = "+c.enabled+"\n")
+		tryAll(t, home, []try{{"install --yes " + c.args, "", "Done.", ""}})
+		if cfg, _ := config.Load(home); strings.Join(cfg.Skills.On(), " ") != c.want {
+			t.Errorf("%s: %v", c.args, cfg.Skills.On())
+		}
+	}
 	// Options that cancel each other leave no trace.
 	os.Remove(home + settings)
 	tryAll(t, home, []try{{"install --guard root=block --guard root=allow,signing=on --yes", "", "Done.", ""}})
@@ -213,6 +250,14 @@ func TestWizardEnds(t *testing.T) {
 		t.Errorf("%v\n%s", err, b.String())
 	}
 	os.Remove(run)
+	// Codex comes while the wizard is open. Nobody chose a list of harnesses, so it stays "auto".
+	b.Reset()
+	err = cli{home, &lines{strings.Fields("2 0 0 0 1 1 1 1 n"), func() { os.MkdirAll(home+"/.codex", 0o700) }}, &b, &b, true}.
+		run([]string{"install"})
+	if err != nil || strings.Contains(b.String(), "harnesses =") || !strings.Contains(b.String(), "Nothing changed.") {
+		t.Errorf("%v\n%s", err, b.String())
+	}
+	os.Remove(home + "/.codex")
 	const undo = "again: pf rollback"
 	if out, err := wizard(home, "1 y"); err != nil || !strings.Contains(out, undo) {
 		t.Errorf("%v\n%s", err, out)
@@ -236,7 +281,7 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 	}
 	start := newAnswers(home, config.Default())
 	if got := (&answers{each: true, harnesses: start.harnesses, skills: start.skills, rules: start.rules, root: start.root,
-		models: start.models}).settings(home, config.Default()); got.String() != config.Default().String() {
+		models: start.models}).settings(config.Default(), start); got.String() != config.Default().String() {
 		t.Errorf("no change changed %v", config.Diff(config.Default(), got))
 	}
 	for _, a := range []answers{
@@ -249,13 +294,13 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 		if a.root == "" {
 			a.root, a.models = start.root, start.models
 		}
-		want := a.settings(home, config.Default())
+		want := a.settings(config.Default(), start)
 		words, err := shell.Fields(asOptions(want), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var run request
-		chosen, err := installOptions(words[2:], &run)
+		chosen, err := installOptions(words[2:], true, &run)
 		text := ""
 		for _, s := range chosen {
 			if text, err = config.Set(text, s.Key, s.Value); err != nil {
@@ -268,23 +313,23 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 	}
 	some := *start
 	some.each, some.skills = true, []string{"context7", "unslop"}
-	if got := some.settings(home, config.Default()).Skills.On(); !slices.Equal(got, []string{"unslop", "context7"}) {
+	if got := some.settings(config.Default(), start).Skills.On(); !slices.Equal(got, []string{"unslop", "context7"}) {
 		t.Errorf("two skills give %v", got)
 	}
 	some.skills = nil
-	if got := some.settings(home, config.Default()); got.Skills.Enabled {
+	if got := some.settings(config.Default(), start); got.Skills.Enabled {
 		t.Error("with no skill chosen, a new one in a later version would come in")
 	}
-	if some.each = false; len(config.Diff(config.Default(), some.settings(home, config.Default()))) > 0 {
+	if some.each = false; len(config.Diff(config.Default(), some.settings(config.Default(), start))) > 0 {
 		t.Error("the recommended setup has choices from the other pages in it")
 	}
-	if chosen, _ := installOptions([]string{"--no-skill", "all"}, new(request)); !slices.Contains(chosen, config.Setting{Key: "skills.enabled", Value: "off"}) {
+	if chosen, _ := installOptions([]string{"--no-skill", "all"}, true, new(request)); !slices.Contains(chosen, config.Setting{Key: "skills.enabled", Value: "off"}) {
 		t.Error("--no-skill all leaves out later ones")
 	}
 	odd := config.Default()
 	odd.Instructions.Name, odd.Instructions.Style, odd.Guard.Paths = "Ada O'Neil", "British \"English\", $short", config.Names{"/a b", "~/c"}
 	words, _ := shell.Fields(asOptions(odd), nil)
-	chosen, err := installOptions(words[2:], new(request))
+	chosen, err := installOptions(words[2:], true, new(request))
 	if want := config.Diff(config.Default(), odd); err != nil || !slices.Equal(chosen, want) {
 		t.Errorf("%s\ngives %v, %v, not %v", asOptions(odd), chosen, err, want)
 	}
