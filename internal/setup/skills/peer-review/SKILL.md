@@ -17,19 +17,23 @@ no keys:
 
 ```bash
 dir=$(mktemp -d)
-mkdir "$dir/work"
-rev=$(git stash create)                 # your uncommitted changes, without a change to your checkout
-rev=${rev:-$(git rev-parse HEAD)}       # or the last commit, if there are none
-git archive "$rev" | tar -x -C "$dir/work"
-git diff <base>..."$rev" > "$dir/work/CHANGES.diff"
+cd "$(git rev-parse --show-toplevel)"
+cp -p "$(git rev-parse --git-path index)" "$dir/index"
+(
+  export GIT_INDEX_FILE="$dir/index"      # a second index, so yours does not change
+  git add -u                              # your uncommitted edits too
+  git checkout-index -a --prefix="$dir/work/"
+  git diff --cached --merge-base <base> -- . ':(exclude,glob)**/.env*' > "$dir/work/CHANGES.diff"
+)
+find "$dir/work" -name '.env*' -type f -delete
 ```
 
-Each command can get a new shell, so write out the path of `$dir` in the next ones. New files are in
-the copy only after a `git add`.
+`<base>` is the branch that the work goes into. Each command can get a new shell, so write out the
+path of `$dir` in the next ones. A new file is in the copy only after a `git add`.
 
-Look for files with secrets, such as `.env`, before anyone reads the copy. If there is one, delete
-it from the copy, and make the diff again without it: add `-- . ':(exclude).env'`. If it is
-committed, tell the user.
+This leaves out `.env` files. Look at the names in the copy and in the diff, also of deleted files. If
+another file has a secret, exclude it from the diff in the same way, and delete it from the copy. If
+one is committed, tell the user.
 
 ## 2. Write the request
 

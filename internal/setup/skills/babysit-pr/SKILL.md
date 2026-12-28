@@ -8,10 +8,10 @@ description: Follow a GitHub pull request through its checks and reviews, fix wh
 Adapted from Theo Browne's tstack `babysit-pr` (MIT, see LICENSE).
 
 **Watch or fix?** If the user asked you to babysit the PR or to get it green, you can push fixes to
-its branch. If they only asked you to watch or monitor it, change nothing: tell them what happens,
-and offer the fix. Neither lets you merge, force-push, or close the PR. Only the agent that owns the
-PR watches it. If another agent gave you your task, hand back the PR link, the head commit and the
-state of the checks.
+its branch. If they only asked you to watch or monitor it, push nothing, post nothing and start no
+checks: tell them what happens, and offer the fix. Neither lets you merge, force-push, or close the
+PR. Only the agent that owns the PR watches it. If another agent gave you your task, hand back the
+PR link, the head commit and the state of the checks.
 
 ## Wait for the checks
 
@@ -61,6 +61,8 @@ now.
 - Keep the PR as small as its goal. Fix bugs in the case it is meant for. Decline extra tests,
   guards for cases that do not happen, and small speed gains, each with a reason.
 - Run the repo's own checks before each push, and then wait again.
+- Look at `gh pr view <pr> --json autoMergeRequest` before each push. If auto-merge is on, your push can
+  make GitHub merge, so ask the user first.
 
 Show the user the replies that you would post, unless they told you to answer reviewers.
 Lead with the conclusion, and name the code or the check that shows it.
