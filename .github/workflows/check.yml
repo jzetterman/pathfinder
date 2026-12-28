@@ -10,12 +10,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
+    # The rule on main asks for these names. The Mac is an Intel one for now: GitHub has too few
+    # Apple silicon Macs, and cancels a job that waits 15 minutes for one. When that is over
+    # (https://github.com/orgs/community/discussions/211885), set runner to macos-latest again.
+    name: check (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+        include:
+          - { os: ubuntu-latest, runner: ubuntu-latest }
+          - { os: macos-latest, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
