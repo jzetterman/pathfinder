@@ -64,12 +64,18 @@ func TestInstall(t *testing.T) {
 	tryAll(t, home, []try{{"install --yes", "", "", "there is no setting nope"}})
 }
 
-// lines gives a reader that hands out one line at a time, as a terminal does.
-type lines struct{ left []string }
+// lines gives a reader that hands out one line at a time, as a terminal does. Something else can happen before each.
+type lines struct {
+	left  []string
+	event func()
+}
 
 func (l *lines) Read(p []byte) (int, error) {
 	if len(l.left) == 0 {
 		return 0, io.EOF
+	}
+	if l.event != nil {
+		l.event()
 	}
 	n := copy(p, l.left[0]+"\n")
 	l.left = l.left[1:]
@@ -79,7 +85,7 @@ func (l *lines) Read(p []byte) (int, error) {
 // wizard types answers into the plain wizard for screen readers.
 func wizard(home, typed string) (string, error) {
 	var b strings.Builder
-	err := cli{home, &lines{strings.Split(typed, " ")}, &b, &b, true}.run([]string{"install"})
+	err := cli{home, &lines{left: strings.Split(typed, " ")}, &b, &b, true}.run([]string{"install"})
 	return b.String(), err
 }
 
@@ -106,21 +112,14 @@ func TestWizard(t *testing.T) {
 	if command := "pf install --guard force-push=off,root=pkexec,signing=on --harness claude --model review=none --yes"; !strings.Contains(out, command) {
 		t.Errorf("no %s in\n%s", command, out)
 	}
-	if out, _ := wizard(home, "1"); !strings.Contains(out, "Keep your settings") || !strings.Contains(out, "nothing to do") {
+	if out, _ := wizard(home, "1"); !strings.Contains(out, "Keep your settings") || !strings.Contains(out, "nothing to do") ||
+		!strings.Contains(out, "pf install --guard") {
 		t.Error(out)
 	}
 	os.Remove(home + "/.local/bin/pf")
 	if out, err := wizard(home, "1 y"); err == nil || out != "" {
 		t.Errorf("it asked, and then could not go on: %v %s", err, out)
 	}
-}
-
-// meddler answers yes, after it changed something.
-type meddler func()
-
-func (m meddler) Read(p []byte) (int, error) {
-	m()
-	return copy(p, "y\n"), nil
 }
 
 const catalog = `{"fetched_at": "2026-01-02T03:04:05Z", "models": [{"slug": "gpt-6.%d-sol", "visibility": "list",
@@ -144,11 +143,23 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 	} {
 		os.Remove(home + settings)
 		var b strings.Builder
-		err := cli{home, meddler(c.change), &b, &b, true}.run(append([]string{"install"}, strings.Fields(c.args)...))
+		err := cli{home, reader(c.change), &b, &b, true}.run(append([]string{"install"}, strings.Fields(c.args)...))
 		if err == nil || !strings.Contains(err.Error(), c.err) || setup.Applied(home) || models.Picked(home) || strings.Contains(settingsOf(home), "signing") {
 			t.Errorf("%s: %v\n%s", c.args, err, settingsOf(home))
 		}
 	}
+	// A link that points to another file now, with the same text.
+	write("/a.toml", "[hooks]\n")
+	write("/b.toml", "[hooks]\n")
+	os.Remove(home + settings)
+	os.Symlink(home+"/a.toml", home+settings)
+	var b strings.Builder
+	err := cli{home, reader(func() { os.Remove(home + settings); os.Symlink(home+"/b.toml", home+settings) }), &b, &b, true}.
+		run([]string{"install", "--guard", "signing=on"})
+	if err == nil || !strings.Contains(err.Error(), "settings changed") || strings.Contains(settingsOf(home), "signing") {
+		t.Errorf("%v\n%s", err, settingsOf(home))
+	}
+	os.Remove(home + settings)
 	write(settings, "harnesses = []\n")
 	tryAll(t, home, []try{{"install", "", "nothing to do", ""}})
 	if models.Picked(home) {
@@ -161,6 +172,22 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 	write(list, fmt.Sprintf(catalog, 2))
 	tryAll(t, home, []try{{"install", "", "gpt-6.2-sol", "needs --yes"}, {"install", "", "gpt-6.2-sol", "needs --yes"},
 		{"install --harness auto", "y\n", "Done.", ""}, {"install", "", "nothing to do", ""}})
+	// So is an effort that the user changed in the file, and a list that is gone.
+	const picked = "/.local/state/pathfinder/models.md"
+	read := func() string { data, _ := os.ReadFile(home + picked); return string(data) }
+	write(settings, "[models]\nreview = \"codex/sol\"\n")
+	tryAll(t, home, []try{{"install --yes", "", "Done.", ""}})
+	low := read()
+	write(settings, "[models]\nreview = \"codex/sol high\"\n")
+	tryAll(t, home, []try{{"install", "", "high", "needs --yes"}, {"install --yes", "", "Done.", ""}})
+	if high := read(); high == low || !strings.Contains(high, "| review | codex | `gpt-6.2-sol` | high |") {
+		t.Error(high)
+	}
+	os.Remove(home + picked)
+	tryAll(t, home, []try{{"install --yes", "", "Done.", ""}})
+	if read() == "" {
+		t.Error("the list of models did not come back")
+	}
 	// Options that cancel each other leave no trace.
 	os.Remove(home + settings)
 	tryAll(t, home, []try{{"install --guard root=block --guard root=allow,signing=on --yes", "", "Done.", ""}})
@@ -175,6 +202,17 @@ func TestWizardEnds(t *testing.T) {
 	if out, err := wizard(home, "9"); err != nil || !strings.HasSuffix(out, "Nothing changed.\n") {
 		t.Errorf("the input ends after a wrong answer: %v\n%s", err, out)
 	}
+	// Another pf is cut off while the wizard is open. Its run must not go on in the place of these choices.
+	run := home + "/.local/state/pathfinder/run.json"
+	var b strings.Builder
+	err := cli{home, &lines{[]string{"1", "y"}, func() {
+		os.MkdirAll(filepath.Dir(run), 0o700)
+		os.WriteFile(run, []byte(`{"version": 1, "kind": "apply"}`), 0o600)
+	}}, &b, &b, true}.run([]string{"install"})
+	if err == nil || !strings.Contains(err.Error(), "not finished") || strings.Contains(b.String(), "This finishes it") {
+		t.Errorf("%v\n%s", err, b.String())
+	}
+	os.Remove(run)
 	const undo = "again: pf rollback"
 	if out, err := wizard(home, "1 y"); err != nil || !strings.Contains(out, undo) {
 		t.Errorf("%v\n%s", err, out)

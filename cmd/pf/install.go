@@ -31,7 +31,7 @@ func (c cli) install(args []string) error {
 	if err != nil {
 		return err
 	}
-	if run.file, _, _, err = edit.Read(config.Path(c.home)); err != nil {
+	if run.file, run.target, _, err = edit.Read(config.Path(c.home)); err != nil {
 		return err
 	}
 	wizard := len(args) == 0 && c.terminal
@@ -171,6 +171,13 @@ func asOptions(cfg config.Config) string {
 		words = append(words, "--guard", quote(strings.Join(guard, ",")))
 	}
 	return strings.Join(append(append(words, rest...), "--yes"), " ")
+}
+
+// command shows how to make the choices of the wizard again.
+func (c cli) command(run request) {
+	if cfg, err := config.Parse(run.settings); run.back && err == nil {
+		fmt.Fprintf(c.out, "To set up another machine like this one:\n  %s\n", asOptions(cfg))
+	}
 }
 
 // quote writes a word so that a shell takes it as it is.

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"unicode"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -38,7 +39,9 @@ var auto = map[string][]config.Model{
 
 // Report is the outcome of an Update.
 type Report struct {
-	Changed bool // some job got another model, or a harness has a new family
+	Changed bool        // some job got another model, or a harness has a new family
+	Stale   bool        // agents still read something else in setup.ModelsFile
+	files   [][2]string // to save: a name and its text
 	moves   []string
 	fresh   []string // the new families
 	jobs    []string
@@ -63,28 +66,22 @@ func Picked(home string) bool {
 
 // Update picks the model for each job, and saves the picks if they changed. The caller holds the lock.
 func Update(home string, cfg config.Config) (*Report, error) {
-	r, seen := look(home, cfg)
-	data, err := json.MarshalIndent(memory{r.picks, seen}, "", "  ")
-	if err != nil {
-		return r, err
-	}
-	// The memory goes last. If the other write fails, the next update has the same news.
-	for _, file := range [][2]string{{"models.md", r.markdown()}, {"models.json", string(data) + "\n"}} {
+	r := Preview(home, cfg)
+	return r, r.Save(home)
+}
+
+// Save writes the picks of the report. The caller holds the lock.
+func (r *Report) Save(home string) error {
+	for _, file := range r.files {
 		name, text := file[0], file[1]
 		if now, err := os.ReadFile(state(home, name)); err == nil && string(now) == text {
 			continue
 		}
 		if err := edit.Write(state(home, name), text); err != nil {
-			return r, err
+			return err
 		}
 	}
-	return r, nil
-}
-
-// Preview picks the models as Update would, and saves nothing.
-func Preview(home string, cfg config.Config) *Report {
-	r, _ := look(home, cfg)
-	return r
+	return nil
 }
 
 // Choices gives a setting for each family that a harness here can run, with high effort if it has that.
@@ -92,6 +89,9 @@ func (r *Report) Choices() (all []string) {
 	for _, l := range r.lists {
 		for _, item := range l.families(r.guard) {
 			family, _, _ := strings.Cut(item, " ")
+			if strings.ContainsFunc(family, unicode.IsDigit) { // a setting would read it as one model
+				continue
+			}
 			has := func(effort string) bool {
 				return l.pick(config.Choice{Harness: l.place.Name, Family: family, Effort: effort}, Pick{}, r.guard).Model != ""
 			}
@@ -105,9 +105,9 @@ func (r *Report) Choices() (all []string) {
 	return all
 }
 
-// look picks the models. seen is each family that pf knows of now.
-func look(home string, cfg config.Config) (r *Report, seen map[string][]string) {
-	r = &Report{picks: map[string]Pick{}, guard: cfg.Guard}
+// Preview picks the models as Update would, and saves nothing.
+func Preview(home string, cfg config.Config) *Report {
+	r := &Report{picks: map[string]Pick{}, guard: cfg.Guard}
 	for _, place := range setup.Places(home, cfg) {
 		r.lists = append(r.lists, read(home, place))
 	}
@@ -126,9 +126,15 @@ func look(home string, cfg config.Config) (r *Report, seen map[string][]string) 
 		}
 		r.jobs, r.picks[job.Name] = append(r.jobs, job.Name), pick
 	}
-	seen = r.families(old.Families)
+	seen := r.families(old.Families)
 	r.Changed = len(r.moves)+len(r.fresh) > 0
-	return r, seen
+	data, _ := json.MarshalIndent(memory{r.picks, seen}, "", "  ") // plain text and lists always encode
+	// The memory goes last. If the other write fails, the next update has the same news.
+	r.files = [][2]string{{"models.md", r.markdown()}, {"models.json", string(data) + "\n"}}
+	now, err := os.ReadFile(state(home, "models.md"))
+	some := slices.ContainsFunc(r.jobs, func(job string) bool { return r.picks[job].Model != "" })
+	r.Stale = string(now) != r.markdown() && (err == nil || some)
+	return r
 }
 
 // move tells a person about a job's new model, and how to go back if that still works.

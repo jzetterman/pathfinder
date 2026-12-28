@@ -225,6 +225,7 @@ type request struct {
 
 	// For an install: the text of the settings file before, and the text to save.
 	saves          bool
+	target         string // the real file, behind any link
 	file, settings string
 	back           bool // a person can go back to the wizard
 }
@@ -238,7 +239,7 @@ func (c cli) do(run request) error {
 	if err != nil {
 		return err
 	}
-	if open != "" && (only != "" || command != open && command != setup.Rollback) {
+	if open != "" && (only != "" || run.saves || command != open && command != setup.Rollback) {
 		return errors.New(setup.Ways(open))
 	}
 	build := func() (*setup.Job, error) {
@@ -298,7 +299,7 @@ func (c cli) do(run request) error {
 	approvalPlan := approvals.Plan()
 	fmt.Fprint(c.out, approvalPlan)
 	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits() &&
-		run.file == run.settings && (picks == nil || !picks.Changed)
+		run.file == run.settings && (picks == nil || !picks.Stale && !picks.Changed)
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
@@ -315,6 +316,7 @@ func (c cli) do(run request) error {
 	case idle:
 		fmt.Fprintln(c.out, "There is nothing to do.")
 		if run.saves { // an apply still saves the models that it finds
+			c.command(run)
 			return skipped
 		}
 	case !run.yes && !c.terminal:
@@ -366,7 +368,7 @@ func (c cli) do(run request) error {
 		if err != nil {
 			return err
 		}
-		if text != run.file {
+		if text != run.file || target != run.target {
 			return errors.New("your settings changed since the plan, so pf did nothing. Try again")
 		}
 		cfg, _ := config.Parse(run.settings)
@@ -386,10 +388,14 @@ func (c cli) do(run request) error {
 	if left := approvals.Settle(); left != "" {
 		fmt.Fprintln(c.log, left)
 	}
-	if command == setup.Apply {
+	if run.saves {
+		if err := picks.Save(c.home); err != nil { // what the plan showed, also if a harness has a newer one by now
+			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
+		}
+	} else if command == setup.Apply {
 		if report, err := c.models(); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
-		} else if report.Changed && !run.saves { // an install showed them in its plan
+		} else if report.Changed {
 			fmt.Fprintf(c.out, "Models for work that an agent hands to another agent:\n\n%s\n", report.Lines())
 		}
 	}
@@ -405,14 +411,10 @@ func (c cli) do(run request) error {
 	case !idle:
 		fmt.Fprintln(c.out, "Done.")
 	}
-	if run.back {
-		if cfg, err := config.Load(c.home); err == nil {
-			if job.Changes > 0 { // if not, a rollback undoes an older run
-				fmt.Fprintln(c.out, "To take this out of your harnesses again: pf rollback")
-			}
-			fmt.Fprintf(c.out, "To set up another machine like this one:\n  %s\n", asOptions(cfg))
-		}
+	if run.back && job.Changes > 0 { // without changes, a rollback undoes an older run
+		fmt.Fprintln(c.out, "To take this out of your harnesses again: pf rollback")
 	}
+	c.command(run)
 	if now.More && !job.Skipped { // it was cut off, and had skipped a file before that
 		return errors.New("a file that pf skipped earlier still has its hooks. Run `pf uninstall` again")
 	}

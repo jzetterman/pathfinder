@@ -155,6 +155,10 @@ func TestChoices(t *testing.T) {
 	if got := Preview(m.home, m.cfg).Choices(); slices.Contains(got, "codex/sol high") || !slices.Contains(got, "codex/luna") {
 		t.Errorf("with an old Codex it offers %v", got)
 	}
+	m.codex("gpt-6.1-sol-1m")
+	if got := Preview(m.home, m.cfg).Choices(); slices.ContainsFunc(got, func(c string) bool { return strings.Contains(c, "1m") }) {
+		t.Errorf("a setting would read a family with a digit as one model: %v", got)
+	}
 	m.codex("gpt-6.2-sol", "gpt-6.10-sol-fast", "gpt-6-luna low")
 	if Picked(m.home) {
 		t.Error("a preview saved the picks")
