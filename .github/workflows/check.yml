@@ -29,12 +29,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # pf waits for the disk after each write, and the tests write a lot. On these Macs that takes
-      # minutes, so the test files go on a RAM disk of 3 GB.
-      - if: runner.os == 'macOS'
-        run: |
-          diskutil partitionDisk $(hdiutil attach -nomount ram://6291456) 1 GPT APFS ram 100%
-          echo "TMPDIR=/Volumes/ram" >> "$GITHUB_ENV"
       - run: bin/check
-      - run: go test -race ./...
+      # With -race, TestStopAnywhere takes ten times as long, and on these Macs that is too long for one
+      # package. bin/check runs it here too, and Linux runs it with -race.
+      - run: go test -race ./... ${{ runner.os == 'macOS' && '-skip TestStopAnywhere' || '' }}
       - run: go test ./internal/hook -run '^$' -fuzz FuzzGuard -fuzztime 30s
