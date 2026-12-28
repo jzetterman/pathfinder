@@ -63,12 +63,21 @@ type Hooks struct {
 	Models   bool `toml:"models"`    // look for newer models when a session starts
 }
 
+// Instructions is about the text that pf adds to what agents read. An empty line of text is left out.
+type Instructions struct {
+	Enabled  bool   `toml:"enabled"`
+	Name     string `toml:"name"`     // the user's
+	Timezone string `toml:"timezone"` // the user's
+	Style    string `toml:"style"`    // how agents should write, in one line
+}
+
 // Config is the whole settings file.
 type Config struct {
-	Harnesses Names  `toml:"harnesses"` // names from Harnesses
-	Guard     Guard  `toml:"guard"`
-	Hooks     Hooks  `toml:"hooks"`
-	Models    Models `toml:"models"`
+	Harnesses    Names        `toml:"harnesses"` // names from Harnesses
+	Instructions Instructions `toml:"instructions"`
+	Guard        Guard        `toml:"guard"`
+	Hooks        Hooks        `toml:"hooks"`
+	Models       Models       `toml:"models"`
 }
 
 // Names is a list that can also be one name without the brackets. A plain list would make
@@ -89,10 +98,11 @@ var Harnesses = []string{Auto, "claude", "codex"}
 // Default is what a machine with no settings file gets.
 func Default() Config {
 	return Config{
-		Harnesses: Names{Auto},
-		Guard:     Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
-		Hooks:     Hooks{Check: true, Models: true},
-		Models:    Models{Auto, Auto, Auto},
+		Harnesses:    Names{Auto},
+		Instructions: Instructions{Enabled: true},
+		Guard:        Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
+		Hooks:        Hooks{Check: true, Models: true},
+		Models:       Models{Auto, Auto, Auto},
 	}
 }
 
@@ -143,6 +153,13 @@ func parse(data []byte) (c Config, wrong []string, err error) {
 	for _, p := range c.Guard.Paths {
 		if p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
 			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
+		}
+	}
+	about := &c.Instructions
+	for key, line := range map[string]*string{"name": &about.Name, "timezone": &about.Timezone, "style": &about.Style} {
+		if *line = strings.TrimSpace(*line); strings.ContainsAny(*line, "\r\n") {
+			wrong = append(wrong, fmt.Sprintf("instructions.%s has more than one line", key))
+			*line = ""
 		}
 	}
 	for _, job := range c.Models.Jobs() {

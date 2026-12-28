@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -16,6 +17,7 @@ const notesFile = "installed.json"
 // Note is what pf has put in one file, and what the file would be without it.
 type Note struct {
 	Harness   string           `json:"harness"`
+	Block     bool             `json:"block,omitempty"` // the file has the instructions, not the hooks
 	Target    string           `json:"target"`
 	NewFolder bool             `json:"newFolder,omitempty"` // pf made the file's folder
 	Unsure    bool             `json:"unsure,omitempty"`    // the run was cut off, and nobody can tell whether it wrote the file
@@ -47,6 +49,12 @@ func loadNotes(home string) (Notes, error) {
 	return disk.Files, nil
 }
 
+// Applied reports whether pf has added something to a harness.
+func Applied(home string) bool {
+	notes, _ := loadNotes(home)
+	return len(notes) > 0
+}
+
 func (n Notes) save(home string) error {
 	return save(state(home, notesFile), notesOnDisk{fileVersion, n})
 }
@@ -57,11 +65,12 @@ func (n Notes) same(other Notes) bool {
 	return bytes.Equal(a, b)
 }
 
-// of gives the paths of a harness's files. One harness has more than one when it runs with
-// different folders, as with CODEX_HOME.
-func (n Notes) of(h harness) (paths []string) {
+// of gives the paths of a harness's files of one kind. One harness has more than one when it runs
+// with different folders, as with CODEX_HOME. Harnesses can share a file with instructions, so
+// those of every harness are together.
+func (n Notes) of(h doc) (paths []string) {
 	for path, note := range n {
-		if note.Harness == h.name {
+		if note.Block == h.block && (h.block || note.Harness == h.name) {
 			paths = append(paths, path)
 		}
 	}
@@ -72,7 +81,7 @@ func (n Notes) of(h harness) (paths []string) {
 // without takes the hooks in the note out of a file's text. If the text is still as pf left
 // it, the result is the exact text that the user had.
 func (n *Note) without(text *string) (parts []Part, result *string, err error) {
-	c := change{Before: n.With, After: n.Without}
+	c := change{Block: n.Block, Before: n.With, After: n.Without}
 	for _, name := range n.names() {
 		c.Parts = append(c.Parts, partChange{name, n.Hooks[name], nil})
 	}
@@ -82,13 +91,15 @@ func (n *Note) without(text *string) (parts []Part, result *string, err error) {
 // now gives a note for what is ours in a file at this moment: the hooks in n that are still
 // there, and each one that is equal to what this pf writes. The file can have those from
 // another machine, or from a pf that the user had before.
-func (n *Note) now(h harness, text *string) (*Note, error) {
+func (n *Note) now(wants []want, text *string) (*Note, error) {
 	in := *n
 	in.Hooks = map[string]*Hook{}
 	var theirs []string // to pf they were the user's until now
 	names := n.names()
-	for _, hook := range hooks {
-		names = append(names, hook.name)
+	known := map[string]*Hook{}
+	for _, want := range wants {
+		names = append(names, want.name)
+		known[want.name] = want.hook
 	}
 	for _, name := range names {
 		spots := find(deref(text), name)
@@ -98,7 +109,7 @@ func (n *Note) now(h harness, text *string) (*Note, error) {
 		at := spots[0].hook
 		if at.same(n.Hooks[name]) {
 			in.Hooks[name] = at
-		} else if i := place(name); i < len(hooks) && at.same(h.want(i)) {
+		} else if at.same(known[name]) {
 			in.Hooks[name] = at
 			theirs = append(theirs, name)
 		}
@@ -145,9 +156,19 @@ func place(name string) int {
 	return len(hooks)
 }
 
+// made reports whether pf made this folder, for another file in it.
+func (n Notes) made(dir string) bool {
+	for _, note := range n {
+		if note.NewFolder && filepath.Dir(note.Target) == dir {
+			return true
+		}
+	}
+	return false
+}
+
 // at gives the note for h's file at path, which leads to target now. When the user has
 // pointed a link at another file, the note of the first one stays, under its real path.
-func (n Notes) at(h harness, path, target string) *Note {
+func (n Notes) at(h doc, path, target string) *Note {
 	text, _, _, _ := edit.Read(path)
 	var here *Note // the best one for the file itself: of any link to it, or from before a link moved
 	for _, path := range n.of(h) {
@@ -182,17 +203,20 @@ func (n *Note) moved(target string) *Note {
 	to := *n
 	to.Target, to.NewFolder = target, false
 	if to.Without == nil {
-		to.Without = &empty
+		to.Without = empty(to.Block)
 	}
 	return &to
 }
 
 // settle follows the links of a harness's files, and leaves one note for each real file.
-func (n Notes) settle(h harness) {
+func (n Notes) settle(h doc) {
 	for _, path := range n.of(h) {
 		if _, target, _, err := edit.Read(path); err == nil {
+			harness := n[path].Harness
 			if note := n.at(h, path, target); note != nil {
-				n[path] = note
+				own := *note // it can be the note of another harness that has the same file
+				own.Harness = harness
+				n[path] = &own
 			}
 		}
 	}
