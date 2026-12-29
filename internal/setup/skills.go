@@ -275,7 +275,11 @@ func (h harness) planSkills(home, only string, cfg config.Config, files Notes, n
 				}
 				continue
 			}
-			if there && !shared && notes[at] == nil {
+			if there && !shared && notes[at] != nil { // the user has their own since, or Grok sees it only now
+				done[at] = Covered
+				continue
+			}
+			if there && !shared {
 				f.Parts = append(f.Parts, Part{name, Taken})
 				continue
 			}
@@ -372,10 +376,14 @@ func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]S
 	var changes []skillChange
 	for _, at := range slices.Sorted(maps.Keys(n)) {
 		note := n[at]
-		if state, handled := done[at]; state != Covered && (handled || note.wanted(home, cfg)) {
+		plan, handled := done[at]
+		if plan != Covered && (handled || note.wanted(home, cfg)) {
 			continue
 		}
 		c, state := takeOutSkill(at, note)
+		if plan == Covered && state != TakeOut { // the note keeps what the user did, for when Grok needs its own again
+			continue
+		}
 		if state == TakeOut {
 			changes = append(changes, c)
 		} else {

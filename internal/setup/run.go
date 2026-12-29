@@ -315,6 +315,9 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	// stays reports whether a file of Claude Code's has a part of ours after the run, or would if the user had not taken it
 	// out. The plan for it comes before Grok's.
 	stays := func(path string, h doc, part string) bool {
+		if leaves(h) {
+			notes.settle(h)
+		}
 		text, target, _, _ := edit.Read(path)
 		if slices.ContainsFunc(files, func(f File) bool { return f.Target == target && f.Err == nil }) {
 			return true
@@ -375,6 +378,9 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		_, reads, _, _ := edit.Read(h.path(home))
 		for _, path := range notes.of(h) {
 			note := notes[path]
+			if twice && note.Target != reads { // that of another profile, which can have other switches
+				continue
+			}
 			if _, handled := done[note.Target]; handled || note.Harness != h.name && note.Target != reads {
 				continue
 			}
@@ -389,6 +395,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			case len(c.Parts) > 0:
 				files = append(files, f)
 				r.Files = append(r.Files, c)
+			case twice: // the note keeps what the user took out, for when Grok needs its own again
 			default:
 				delete(notes, path)
 				if slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State != Out }) {

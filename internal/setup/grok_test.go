@@ -233,3 +233,61 @@ func TestGrokLooksAtTheFiles(t *testing.T) {
 	apply(t, dir, auto, "")
 	expect("Claude Code is gone", dir, "true false true")
 }
+
+// TestGrokSwitches: the user turns what Grok reads on and off, or has another Grok folder with other switches.
+func TestGrokSwitches(t *testing.T) {
+	const theirs, shared = "/.claude/skills/unslop/SKILL.md", "/.agents/skills/unslop/SKILL.md"
+	grok, both := only("grok", "unslop"), only("claude,grok", "unslop")
+	grok.Instructions.Enabled, both.Instructions.Enabled = true, true
+	off := "[compat.claude]\nhooks = false\nagents = false\nskills = false\n"
+
+	dir := home(t, map[string]string{"a/config.toml": off, "b/x": ""})
+	t.Setenv("GROK_HOME", dir+"/a")
+	apply(t, dir, both, "")
+	t.Setenv("GROK_HOME", dir+"/b")
+	if j := apply(t, dir, both, ""); text(dir+"/a/hooks/pathfinder.json") == "" || text(dir+"/a/AGENTS.md") == "" {
+		t.Errorf("the other profile lost its own parts:\n%s", j.Text)
+	}
+
+	dir = home(t, nil) // Claude Code's files move into dotfiles, and then it goes
+	apply(t, dir, both, "")
+	for _, name := range []string{claudeFile, claudeRules} {
+		moved := dir + "/dotfiles/" + name
+		write(t, moved, text(dir+"/"+name))
+		os.Remove(dir + "/" + name)
+		os.Symlink(moved, dir+"/"+name)
+	}
+	apply(t, dir, grok, "")
+	if strings.Contains(text(dir+"/"+claudeFile), "pf hook") || text(dir+"/"+grokFile) == "" || text(dir+"/"+grokRules) == "" {
+		t.Error("Grok has no hooks or instructions")
+	}
+
+	config := "/.grok/config.toml"
+	dir = home(t, map[string]string{theirs[1:]: "mine", config[1:]: off})
+	apply(t, dir, grok, "")
+	write(t, dir+config, "")
+	if apply(t, dir, grok, ""); text(dir+shared) != "" || text(dir+theirs) != "mine" {
+		t.Error("pf's skill hides the user's")
+	}
+	apply(t, dir, grok, "").has(t, "unslop         "+string(Taken))
+
+	dir = home(t, map[string]string{config[1:]: off})
+	apply(t, dir, both, "") // and the user takes Grok's own out
+	os.RemoveAll(dir + "/.agents/skills/unslop")
+	write(t, dir+"/"+grokFile, "{}")
+	write(t, dir+"/"+grokRules, "")
+	for _, switches := range []string{"", off} {
+		write(t, dir+config, switches)
+		apply(t, dir, both, "")
+	}
+	if text(dir+shared) != "" || text(dir+"/"+grokFile) != "{}" || text(dir+"/"+grokRules) != "" {
+		t.Error("what the user took out came back")
+	}
+
+	dir = home(t, nil)
+	apply(t, dir, grok, "")
+	write(t, dir+shared, "mine now")
+	if j := apply(t, dir, both, ""); strings.Contains(j.Text, "overwrite") || text(dir+shared) != "mine now" {
+		t.Errorf("got\n%s", j.Text)
+	}
+}
