@@ -21,7 +21,12 @@ func TestInstallScript(t *testing.T) {
 	if out, err := exec.Command("../../bin/release", version, dist, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
 		t.Fatalf("bin/release: %v\n%s", err, out)
 	}
-	server := httptest.NewServer(http.FileServer(http.Dir(web)))
+	during := func() {}
+	files := http.FileServer(http.Dir(web))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		during()
+		files.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	read := func(path string) []byte {
 		t.Helper()
@@ -75,23 +80,29 @@ func TestInstallScript(t *testing.T) {
 			write(packed, append(bytes.Clone(good), 0), 0o644)
 		}},
 		{name: "a program that does not run", pf: "none", want: []string{"does not run on this computer"}, before: func(string) {
-			var garbage bytes.Buffer
-			w := gzip.NewWriter(&garbage)
-			w.Write([]byte("not a program"))
-			w.Close()
-			write(packed, garbage.Bytes(), 0o644)
+			write(packed, pack("not a program"), 0o644)
 			sums(t, dist)
 		}},
 		{name: "no file for this computer", pf: "none", want: []string{"could not download"}, before: func(string) {
 			os.Remove(packed)
 		}},
 		{name: "a script from the source", script: read("../../install.sh"), pf: "none", want: []string{"has no version"}},
-		{name: "half a script", script: script[:bytes.LastIndex(script, []byte("main"))], ok: true, pf: "none"},
+		{name: "an empty program", pf: "none", want: []string{"does not run on this computer"}, before: func(string) {
+			write(packed, pack(""), 0o644)
+			sums(t, dist)
+		}},
+		{name: "another program comes during the download", pf: "#!/bin/sh\n", want: []string{"is another program"}, before: func(home string) {
+			during = func() { write(place(home), []byte("#!/bin/sh\n"), 0o755) }
+		}},
+		{name: "a folder comes during the download", pf: "none", want: []string{"is another program"}, before: func(home string) {
+			during = func() { os.MkdirAll(place(home), 0o755) }
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			write(packed, good, 0o644)
 			sums(t, dist)
 			home, temp := t.TempDir(), t.TempDir()
+			during = func() {}
 			if c.before != nil {
 				c.before(home)
 			}
@@ -126,6 +137,33 @@ func TestInstallScript(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHalfAScript cuts the script off at each place near its end, where the shell has all of main already.
+func TestHalfAScript(t *testing.T) {
+	text, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(text)
+	end := strings.LastIndex(script, "}")
+	for cut := strings.LastIndex(script, "exec "); cut < end; cut++ {
+		out, err := exec.Command("sh", "-c", script[:cut]).CombinedOutput()
+		if strings.Contains(string(out), "has no version") { // main says this first
+			t.Errorf("a script cut off after %q runs: %v", script[max(0, cut-20):cut], err)
+		}
+	}
+	if out, _ := exec.Command("sh", "-c", script[:end+1]).CombinedOutput(); !strings.Contains(string(out), "has no version") {
+		t.Errorf("the whole script does not run: %s", out)
+	}
+}
+
+func pack(text string) []byte {
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	w.Write([]byte(text))
+	w.Close()
+	return b.Bytes()
 }
 
 // sums writes the checksums of a release again.

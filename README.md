@@ -3,13 +3,14 @@
 One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
 other harnesses, in one program called `pf`.
 
-**Not ready to install.** There is no release yet. So far `pf` adds its hooks, instructions and skills to Claude
+**Not finished.** Version 2.0 is not out. Until then, any [release](https://github.com/jzetterman/pathfinder/releases)
+is a test version. So far `pf` adds its hooks, instructions and skills to Claude
 Code and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 
 ## Install
 
-This works from the first release on. It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2.
+This works once there is a release. It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2.
 
 ```sh
 curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/install.sh | sh

@@ -16,7 +16,16 @@ fail() {
   exit 1
 }
 
-# main holds everything, so half a download runs nothing.
+# free stops the script if something else is at the place of pf. Go writes this line in each program it
+# builds, so there is no need to run a program that could be anything.
+free() {
+  if [ -e "$pf" ] || [ -L "$pf" ]; then
+    if [ ! -f "$pf" ] || ! LC_ALL=C grep -a -q "path	github.com/jzetterman/pathfinder/cmd/pf" "$pf"; then
+      fail "$pf is another program. The hooks of your agents need that place. Move it away, and run this again."
+    fi
+  fi
+}
+
 main() {
   [ -n "$version" ] || fail "this copy has no version. Take the one from a release: https://github.com/jzetterman/pathfinder/releases"
   [ -n "${HOME:-}" ] || fail "HOME is not set."
@@ -37,12 +46,7 @@ main() {
 
   folder="$HOME/.local/bin"
   pf="$folder/pf"
-  # Go writes this line in each program it builds, so there is no need to run a program that could be anything.
-  if [ -e "$pf" ] || [ -L "$pf" ]; then
-    if [ ! -f "$pf" ] || ! LC_ALL=C grep -a -q "path	github.com/jzetterman/pathfinder/cmd/pf" "$pf"; then
-      fail "$pf is another program. The hooks of your agents need that place. Move it away, and run this again."
-    fi
-  fi
+  free
 
   from="${PF_RELEASES:-https://github.com/jzetterman/pathfinder/releases/download}/v$version" # a test sets the variable
   file="pf-$os-$arch.gz"
@@ -69,7 +73,8 @@ main() {
   new="$(mktemp "$folder/.pf.XXXXXX")"
   gzip -dc "$temp/$file" >"$new"
   chmod 755 "$new"
-  "$new" version >/dev/null || fail "pf does not run on this computer, so nothing was installed."
+  [ "$("$new" version)" = "pf $version" ] || fail "pf does not run on this computer, so nothing was installed."
+  free # the download took a while
   mv -f "$new" "$pf" # in one step, so an open session never calls half a program
   new=
   rm -rf "$temp"
@@ -85,4 +90,7 @@ main() {
   exec "$pf" install "$@"
 }
 
-main "$@"
+# With half a download, a shell runs nothing: the last brace is missing.
+{
+  main "$@"
+}
