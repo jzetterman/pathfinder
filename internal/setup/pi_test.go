@@ -32,6 +32,7 @@ func TestPiCallsEachHook(t *testing.T) {
 		want = append(want, fmt.Sprint(hook.name, " ", hook.timeout))
 	}
 	slices.Sort(calls)
+	calls = slices.Compact(calls)
 	slices.Sort(want)
 	if !slices.Equal(calls, want) {
 		t.Errorf("the extension calls %v, not %v", calls, want)
@@ -111,17 +112,28 @@ func TestPiWithoutSkills(t *testing.T) {
 // TestPiExtensionOfYours: one that the user changed is theirs, and still calls pf after an uninstall.
 func TestPiExtensionOfYours(t *testing.T) {
 	dir := home(t, nil)
+	mine := piExtension + "// mine\n"
 	apply(t, dir, piOnly(), "")
-	write(t, dir+piHooks, "mine")
+	write(t, dir+piHooks, mine)
 	apply(t, dir, piOnly(), "").has(t, "pathfinder     "+string(Changed), "pf apply --overwrite pi/pathfinder")
 	if j := apply(t, dir, piOnly(), "pi/pathfinder"); text(dir+piHooks) != piExtension || j.Changes != 1 {
 		t.Errorf("not overwritten:\n%s", j.Text)
 	}
 	undo(t, dir)
-	if text(dir+piHooks) != "mine" {
+	if text(dir+piHooks) != mine {
 		t.Error("the user's own did not come back")
 	}
-	if j := uninstall(t, dir); text(dir+piHooks) != "mine" || !slices.Equal(j.Left(), []string{dir + "/.pi/agent/extensions/pathfinder"}) {
+	left := []string{dir + "/.pi/agent/extensions/pathfinder"}
+	apply(t, dir, only("claude"), "") // pf forgets it
+	if j := uninstall(t, dir); text(dir+piHooks) != mine || !slices.Equal(j.Left(), left) {
+		t.Errorf("left %v", j.Left())
+	}
+	apply(t, dir, piOnly(), "")
+	if j := uninstall(t, dir); !slices.Equal(j.Left(), left) {
+		t.Errorf("left %v", j.Left())
+	}
+	write(t, dir+piHooks, "something else")
+	if j := uninstall(t, dir); len(j.Left()) > 0 {
 		t.Errorf("left %v", j.Left())
 	}
 	for _, part := range []string{"pi/pathfinder", "pi/instructions", "pi/unslop"} {

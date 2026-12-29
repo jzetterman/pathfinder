@@ -18,6 +18,12 @@ var piExtension string
 // extension is the name of the part, and of its folder in Pi's folder extensions.
 const extension = "pathfinder"
 
+// callsPf reports whether the extension in this folder still runs our hooks. A user can have changed it.
+func callsPf(dir string) bool {
+	text, _, _, _ := edit.Read(filepath.Join(dir, "index.ts"))
+	return strings.Contains(text, ".local/bin/pf")
+}
+
 // rulesPath is the file with the instructions. Pi reads only the first one of these names that is there, so a
 // new AGENTS.md would hide the CLAUDE.md of a user who has only that.
 func (h harness) rulesPath(home string) string {

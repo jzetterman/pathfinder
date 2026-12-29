@@ -260,7 +260,7 @@ type shelf struct {
 // shelves gives the places of a harness, for these skills.
 func (h harness) shelves(home string, skills []string) (all []shelf) {
 	if h.name == "pi" {
-		all = append(all, shelf{[]string{filepath.Join(h.root(home), "extensions")}, []string{extension}})
+		all = append(all, shelf{[]string{filepath.Dir(h.path(home))}, []string{extension}})
 	}
 	return append(all, shelf{h.skillDirs(home), skills})
 }

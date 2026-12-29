@@ -256,8 +256,13 @@ func (h harness) want(i int) *Hook {
 	return &Hook{hook.event, group}
 }
 
-// path is the file with the hooks.
-func (h harness) path(home string) string { return filepath.Join(h.root(home), h.hooks) }
+// path is the file with the hooks, or the folder with Pi's extension.
+func (h harness) path(home string) string {
+	if h.hooks == "" {
+		return filepath.Join(h.root(home), "extensions", extension)
+	}
+	return filepath.Join(h.root(home), h.hooks)
+}
 
 // plan works out the changes that give one file our parts. only is the one part to put
 // back, or "". notes are those from the last run.

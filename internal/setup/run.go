@@ -785,13 +785,16 @@ func (j *Job) Left() (paths []string) {
 		}
 	}
 	for _, h := range harnesses {
-		paths = append(paths, h.path(j.home))
+		path := h.path(j.home)
+		if real, err := edit.Real(path); err == nil && h.hooks == "" { // as in the records
+			path = real
+		}
+		paths = append(paths, path)
 	}
 	slices.Sort(paths)
 	return slices.DeleteFunc(slices.Compact(paths), func(path string) bool {
 		if filepath.Base(path) == extension {
-			now, err := look(path)
-			return now == nil && err == nil
+			return !callsPf(path)
 		}
 		text, _, _, err := edit.Read(path)
 		return err != nil || len(find(text, "")) == 0
