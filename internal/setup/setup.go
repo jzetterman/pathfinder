@@ -11,13 +11,13 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
+	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
 // harness is a coding agent and the files that pf adds to.
@@ -48,7 +48,7 @@ func (h harness) found(home string) bool {
 	if info, err := os.Stat(h.root(home)); err == nil && info.IsDir() {
 		return true
 	}
-	_, err := exec.LookPath(h.program)
+	_, err := wsl.LookPath(h.program)
 	return err == nil
 }
 

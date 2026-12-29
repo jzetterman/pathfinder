@@ -44,7 +44,7 @@ licenses() {
   for target in "${targets[@]}"; do
     GOOS="${target%/*}" GOARCH="${target#*/}" go list -deps \
       -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}' ./cmd/pf
-  done | sort -u | while IFS=$'\t' read -r module folder; do
+  done | LC_ALL=C sort -u | while IFS=$'\t' read -r module folder; do
     [ -n "$module" ] || continue
     printf '\n%s\n\n%s\n\n' "$line" "$module"
     found=

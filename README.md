@@ -10,7 +10,8 @@ settings.
 
 ## Install
 
-It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2.
+It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2, and install the agents there too: `pf` does not count
+one that is only in Windows.
 
 ```sh
 curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/install.sh | sh
@@ -285,7 +286,7 @@ rspec-tdd = false
 
 [guard]
 force-push = true      # block pushes that replace commits on the server
-private-keys = true    # block programs that show or copy a private key in ~/.ssh
+private-keys = true    # block programs that show or copy a private key in ~/.ssh; in WSL, also in that of a Windows user
 paths = []             # more files and folders that agents may not open
 root = "allow"         # sudo and its kind: "allow", "pkexec" (asks you in a dialog) or "block"
 signing = false        # block commands that change how commits are signed

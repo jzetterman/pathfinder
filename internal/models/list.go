@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/setup"
+	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
 // model is one entry in a harness's list.
@@ -217,7 +218,11 @@ func split(id string) (family string, parts []int) {
 func programVersion(home, name string) []int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // a session waits for it
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, "--version")
+	path, err := wsl.LookPath(name)
+	if err != nil {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	cmd.WaitDelay = 100 * time.Millisecond // the program can be a script whose child keeps the pipe open
 	out, err := cmd.Output()

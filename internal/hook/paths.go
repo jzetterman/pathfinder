@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jzetterman/pathfinder/internal/shell"
+	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
 // maxDirs bounds the directories one command can name. A command with more is a script.
@@ -544,6 +545,7 @@ var tarCreates = regexp.MustCompile(`^-?[A-BD-Za-eg-z]*[cru]`) // before any f o
 // folder above ~/.ssh, only a -name that fits a key counts: a wide search is like grep -r.
 func (g *guard) foundKey(c shell.Command, s *space) (why string) {
 	keys := realpath(g.home + "/.ssh")
+	in := func(dir string) bool { return inside(dir, keys) || wsl.Keys(dir) }
 	for _, start := range c.Found.Starts {
 		for _, dir := range s.paths(start) {
 			if inside(keys, dir) && dir != keys {
@@ -552,7 +554,7 @@ func (g *guard) foundKey(c shell.Command, s *space) (why string) {
 				}
 				dir = keys
 			}
-			if !inside(dir, keys) {
+			if !in(dir) {
 				continue
 			}
 			_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -635,9 +637,9 @@ var searchValues = []string{"after-context", "before-context", "binary-files", "
 	"glob", "iglob", "ignore-file", "include", "label", "max-columns", "max-count", "max-depth", "max-filesize", "regexp",
 	"replace", "sort", "sortr", "threads", "type", "type-not"}
 
-// keyFolder reports whether a real path is ~/.ssh or a folder in it.
+// keyFolder reports whether a real path is ~/.ssh or a folder in it. In WSL, a Windows user's .ssh counts too.
 func (g *guard) keyFolder(path string) bool {
-	return g.cfg.PrivateKeys && inside(path, realpath(g.home+"/.ssh")) && isDir(path)
+	return g.cfg.PrivateKeys && (inside(path, realpath(g.home+"/.ssh")) || wsl.Keys(path)) && isDir(path)
 }
 
 // listed reports whether a real path is one of the user's own protected paths.
@@ -650,10 +652,10 @@ func (g *guard) listed(path string) bool {
 	})
 }
 
-// privateKey reports whether a path is a file in ~/.ssh with a private key in it.
+// privateKey reports whether a path is a file in ~/.ssh, or in that of a Windows user, with a private key in it.
 // It goes by the file's first line, since a key can have any name.
 func (g *guard) privateKey(path string) bool {
-	if !g.cfg.PrivateKeys || !inside(path, g.home+"/.ssh") && !inside(path, realpath(g.home+"/.ssh")) {
+	if !g.cfg.PrivateKeys || !inside(path, g.home+"/.ssh") && !inside(path, realpath(g.home+"/.ssh")) && !wsl.Keys(path) {
 		return false
 	}
 	info, err := os.Stat(path)

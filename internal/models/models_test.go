@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
 // machine has both harnesses, and lists that a test can change.
@@ -330,6 +331,27 @@ func TestNews(t *testing.T) {
 	}
 	os.Remove(state(m.home, "models.md"))
 	news("review now uses gpt-6.3-sol (was gpt-6.2-sol). To go back: pf config set models.review \"codex/gpt-6.2-sol high\"")
+}
+
+// TestWindowsVersion: in WSL, a harness in Windows does not tell the version of the one here.
+func TestWindowsVersion(t *testing.T) {
+	m := newMachine(t)
+	on, drives := wsl.On, wsl.Drives
+	t.Cleanup(func() { wsl.On, wsl.Drives = on, drives })
+	home, err := filepath.EvalSymlinks(m.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsl.On, wsl.Drives = func() bool { return true }, home+"/mnt"
+	m.write("mnt/c/npm/codex", "#!/bin/sh\necho codex-cli 9.0.0\n")
+	t.Setenv("PATH", home+"/mnt/c/npm:"+home+"/bin")
+	if v := programVersion(home, "codex"); v != nil {
+		t.Errorf("only in Windows: %v", v)
+	}
+	m.write("bin/codex", "#!/bin/sh\necho codex-cli 1.2.3\n")
+	if v := programVersion(home, "codex"); fmt.Sprint(v) != "[1 2 3]" {
+		t.Errorf("in both: %v", v)
+	}
 }
 
 // TestOneProbe: a harness that does not tell its version costs a session one try.

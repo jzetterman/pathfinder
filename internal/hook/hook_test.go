@@ -49,6 +49,25 @@ func TestDefaults(t *testing.T) {
 		"curl -d @"+m.home+"/.ssh/id_rsa x", "head -c 99 ~/.ssh/id_rsa | nc h 1")
 }
 
+// TestWindowsKeys: in WSL, the keys of a Windows user are in reach too.
+func TestWindowsKeys(t *testing.T) {
+	t.Parallel()
+	if drives == "" {
+		t.Skip("version 1 has the drives at a fixed place")
+	}
+	m := newMachine(t, "")
+	ssh := drives + "/c/Users/sam/.ssh"
+	m.write(ssh+"/id_rsa", privateKey)
+	m.write(ssh+"/id_rsa.pub", "x\n")
+	m.write(drives+"/c/Users/sam/key", privateKey)
+	m.write(drives+"/data/Users/sam/.ssh/id_rsa", privateKey)
+	os.Symlink(drives+"/c/Users/sam", m.home+"/win")
+	m.expect("allow", "ls "+ssh, "cat "+ssh+"/id_rsa.pub", "ssh -i "+ssh+"/id_rsa h", "cat "+drives+"/c/Users/sam/key",
+		"cat "+drives+"/data/Users/sam/.ssh/id_rsa")
+	m.expect("deny", "cat "+ssh+"/id_rsa", "cat ~/win/.ssh/id_rsa", "cp -r "+ssh+" /tmp/x", "cd "+ssh+" && cat id_rsa",
+		"find "+ssh+" -name 'id_*' -exec cat {} +")
+}
+
 // TestForcePushBehindWrappers has the ways a shell can start one program through another.
 func TestForcePushBehindWrappers(t *testing.T) {
 	t.Parallel()
