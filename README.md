@@ -10,7 +10,7 @@ settings.
 
 ## Install
 
-This works once there is a release. It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2.
+It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2.
 
 ```sh
 curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/install.sh | sh
@@ -39,7 +39,7 @@ pf rollback           # bring the old one back
 ```
 
 - `pf` downloads the new version and checks it against the checksums of the release. The new version then shows what
-  it changes: its hooks, instructions and skills, and the program itself, which goes last.
+  it changes: hooks, instructions, skills, and the program itself, which goes last.
 - `pf rollback` brings back the old program and all that the upgrade changed. It undoes the last run, so do it before
   another `pf apply` that changes something.
 - If an upgrade is cut off, `pf apply` finishes it and `pf rollback` undoes it. Until then, your agents keep a `pf` that
@@ -101,6 +101,8 @@ pf uninstall          # take out all that pf added
 Each of them needs `--yes` when there is no terminal to ask in.
 
 - Your own hooks and settings stay as they are, and yours come first.
+- The plan names what changes, and what `pf` leaves because you changed it. It only counts the parts that are up to date
+  already, and lists the files without a change at the end.
 - If you changed or removed a hook of `pf`'s, its instructions or a skill, that stays the way you made it.
   `pf apply --overwrite claude/stop` puts that one back.
 - `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the

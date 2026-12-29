@@ -225,8 +225,8 @@ func TestChangedSkill(t *testing.T) {
 		changed := tree(t, dir)
 		skillsAre(t, newSkills)
 		j := apply(t, dir, cfg, "")
-		j.has(t, "unslop         "+string(c.state), "correct        already there")
-		if j.Changes != 0 || strings.Contains(j.Text, "--overwrite claude/unslop") != c.back {
+		j.has(t, "unslop         "+string(c.state), "  1 other stays as it is")
+		if j.Changes != 0 || !j.keeps("claude/correct") || strings.Contains(j.Text, "--overwrite claude/unslop") != c.back {
 			t.Errorf("%s: got\n%s", name, j.Text)
 		}
 		same(t, name, tree(t, dir), changed)
@@ -270,7 +270,11 @@ func TestChangedSkill(t *testing.T) {
 	os.RemoveAll(dir + "/.claude/skills/unslop")
 	apply(t, dir, only("claude", "correct"), "")
 	write(t, dir+"/.claude/skills/correct/.DS_Store", "\xff")
-	apply(t, dir, cfg, "").has(t, "unslop         add", "correct        already there")
+	if j := apply(t, dir, cfg, ""); !j.keeps("claude/correct") {
+		t.Error(j.Text)
+	} else {
+		j.has(t, "unslop         add")
+	}
 	// Without the harness's folder, all starts anew.
 	dir = home(t, nil)
 	apply(t, dir, cfg, "")

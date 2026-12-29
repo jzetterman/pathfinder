@@ -380,7 +380,11 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 	return f, c
 }
 
-// show writes the files of a job for a person.
+// quiet are the states of a part that a run leaves alone, with nothing in it for a person to decide.
+var quiet = []State{Present, Out}
+
+// show writes the files of a job for a person: what changes, and what pf leaves although it would change it. The
+// rest is only counted, or named at the end if a file has nothing else.
 // hint tells how to put back a hook that the user changed.
 func show(home string, files []File, hint bool) string {
 	real, err := filepath.EvalSymlinks(home) // the home folder can be a link too
@@ -395,40 +399,62 @@ func show(home string, files []File, hint bool) string {
 		}
 		return path
 	}
-	var b strings.Builder
+	var b, same strings.Builder
 	for _, f := range files {
-		fmt.Fprintf(&b, "%s: %s", f.Title, short(f.Path))
+		head := f.Title + ": " + short(f.Path)
 		if f.Out {
-			b.WriteString(" (not in your settings any more)")
+			head += " (not in your settings any more)"
 		}
 		if f.New {
-			b.WriteString(" (new file)")
+			head += " (new file)"
 		}
 		if f.Remove {
-			b.WriteString(" (pf made this file and deletes it)")
+			head += " (pf made this file and deletes it)"
 		}
 		if f.Err == nil && short(f.Target) != short(f.Path) {
-			fmt.Fprintf(&b, " (the real file is %s)", short(f.Target))
+			head += fmt.Sprintf(" (the real file is %s)", short(f.Target))
 		}
-		b.WriteString("\n")
 		if f.Err != nil {
-			fmt.Fprintf(&b, "  skipped: %v\n\n", f.Err)
+			fmt.Fprintf(&b, "%s\n  skipped: %v\n\n", head, f.Err)
 			continue
 		}
-		width := 13
+		width, others := 13, 0
 		for _, p := range f.Parts {
-			width = max(width, len(p.Name))
+			if slices.Contains(quiet, p.State) {
+				others++
+			} else {
+				width = max(width, len(p.Name))
+			}
 		}
+		if others == len(f.Parts) && f.Hint == "" && !f.New && !f.Remove {
+			fmt.Fprintf(&same, "  %s\n", head)
+			continue
+		}
+		fmt.Fprintln(&b, head)
 		for _, p := range f.Parts {
+			if slices.Contains(quiet, p.State) {
+				continue
+			}
 			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
 			if hint && (p.State == Changed || p.State == Gone) {
 				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.Harness, p.Name)
 			}
 		}
+		switch {
+		case others == len(f.Parts):
+			b.WriteString("  nothing changes\n")
+		case others == 1:
+			b.WriteString("  1 other stays as it is\n")
+		case others > 1:
+			fmt.Fprintf(&b, "  %d others stay as they are\n", others)
+		}
 		if f.Hint != "" {
 			fmt.Fprintf(&b, "  note: %s\n", f.Hint)
 		}
 		b.WriteString("\n")
+	}
+	if same.Len() > 0 {
+		fmt.Fprintf(&b, "No change:\n%s\n", &same)
 	}
 	return b.String()
 }
