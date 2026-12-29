@@ -19,6 +19,9 @@ import (
 // hookCommand is the program under test: pf, built once, or version 1's script.
 var hookCommand []string
 
+// drives is the folder that the pf under test takes for the one with Windows' drives in WSL.
+var drives string
+
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		if v1 := os.Getenv("PF_TEST_HOOK"); v1 != "" {
@@ -36,8 +39,12 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		defer os.RemoveAll(dir)
+		if dir, err = filepath.EvalSymlinks(dir); err != nil {
+			panic(err)
+		}
 		pf := filepath.Join(dir, "pf")
-		if out, err := exec.Command("go", "build", "-o", pf, "../../cmd/pf").CombinedOutput(); err != nil {
+		drives = dir + "/mnt"
+		if out, err := exec.Command("go", "build", "-ldflags", "-X github.com/jzetterman/pathfinder/internal/wsl.Drives="+drives, "-o", pf, "../../cmd/pf").CombinedOutput(); err != nil {
 			panic(string(out))
 		}
 		hookCommand = []string{pf, "hook"}

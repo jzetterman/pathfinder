@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
+	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
 const (
@@ -1563,6 +1564,27 @@ No change:
 `
 	if got := text + unchanged; got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestWindowsHarness: in WSL, a harness that is only in Windows is not one to set up.
+func TestWindowsHarness(t *testing.T) {
+	files := map[string]string{"bin/codex": "#!/bin/sh\n"}
+	for _, name := range []string{"claude", "claude.cmd", "codex", "codex.cmd"} {
+		files["npm/"+name] = "#!/bin/sh\n"
+	}
+	dir := home(t, files)
+	on := wsl.On
+	t.Cleanup(func() { wsl.On = on })
+	wsl.On = func() bool { return true }
+	t.Setenv("PATH", dir+"/npm:"+dir+"/bin")
+	for _, place := range Places(dir, config.Default()) {
+		if want := place.Name == "codex"; place.Found != want || place.Chosen != want {
+			t.Errorf("%+v", place)
+		}
+	}
+	if program, err := codexProgram(); program != dir+"/bin/codex" {
+		t.Errorf("pf would start %q, %v", program, err)
 	}
 }
 

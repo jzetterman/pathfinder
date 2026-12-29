@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jzetterman/pathfinder/internal/edit"
+	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
 // Approvals is what Codex knows about the hooks in its file, around a job that changes it.
@@ -103,7 +104,7 @@ func codex() harness {
 }
 
 func codexProgram() (string, error) {
-	program, err := exec.LookPath(codex().program)
+	program, err := wsl.LookPath(codex().program)
 	if err != nil {
 		return "", errors.New("it finds no codex command")
 	}

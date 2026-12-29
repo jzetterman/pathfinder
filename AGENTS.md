@@ -15,6 +15,7 @@ paths and accounts of real people and companies out of it.
 | `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `skills.go` adds the folders in `skills/`; `program.go` replaces `pf` itself in an upgrade |
 | `internal/models` | Picks the model for each job of delegated work. `list.go` reads the list that each harness keeps on disk |
 | `internal/edit` | Changes one part of a user's file |
+| `internal/wsl` | Finds programs in WSL without those for Windows, and knows where Windows keeps its keys |
 
 Rules:
 
