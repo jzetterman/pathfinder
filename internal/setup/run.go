@@ -376,6 +376,13 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		}
 		notes.settle(h)
 		_, reads, _, _ := edit.Read(h.path(home))
+		if _, handled := done[reads]; twice && !handled && !slices.ContainsFunc(notes.of(h), func(path string) bool { return notes[path].Target == reads }) {
+			// The file can have our parts without a note, as from another machine.
+			if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 {
+				f.Twice = true
+				files, r.Files = append(files, f), append(r.Files, c)
+			}
+		}
 		for _, path := range notes.of(h) {
 			note := notes[path]
 			if twice && note.Target != reads { // that of another profile, which can have other switches

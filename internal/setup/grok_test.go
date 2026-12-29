@@ -126,6 +126,35 @@ func TestGrokThenClaude(t *testing.T) {
 	}
 }
 
+// TestGrokFromElsewhere: the user copied Grok's files from another machine.
+func TestGrokFromElsewhere(t *testing.T) {
+	alone, with := only("grok"), only("claude,grok")
+	alone.Instructions.Enabled, with.Instructions.Enabled = true, true
+	dir := home(t, nil)
+	apply(t, dir, alone, "")
+	dir = home(t, map[string]string{grokFile: text(dir + "/" + grokFile), grokRules: "# Mine\n\n" + text(dir+"/"+grokRules)})
+	before := tree(t, dir)
+	apply(t, dir, with, "").has(t, "~/.grok/hooks/pathfinder.json (Grok gets this from Claude Code now)")
+	if text(dir+"/"+grokFile) != "{}\n" || strings.TrimSpace(text(dir+"/"+grokRules)) != "# Mine" {
+		t.Errorf("Grok has its own parts too:\n%s\n%s", text(dir+"/"+grokFile), text(dir+"/"+grokRules))
+	}
+	if j, _ := Plan(dir, with, ""); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+	undo(t, dir)
+	same(t, "undone", tree(t, dir), before)
+
+	dir = home(t, map[string]string{codexRules: "# Mine\n"}) // the file is Codex's too, so the block stays
+	link(t, dir+"/"+codexRules, dir+"/"+grokRules)
+	three := only("claude,codex,grok")
+	three.Instructions.Enabled = true
+	for range 2 {
+		if apply(t, dir, three, ""); !strings.Contains(text(dir+"/"+codexRules), "pathfinder:begin") {
+			t.Error("Codex lost its instructions")
+		}
+	}
+}
+
 // TestGrokYourSkill: Grok takes a skill from the shared folder before one in ~/.claude.
 func TestGrokYourSkill(t *testing.T) {
 	const yours = ".claude/skills/unslop/SKILL.md"

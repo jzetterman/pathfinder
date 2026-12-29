@@ -193,7 +193,10 @@ pf apply                                # add them, or take them out
 - They go to `~/.claude/skills` for Claude Code, and to `~/.agents/skills` for Codex and Grok. Other agents read that
   second folder too.
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
-  older `~/.codex/skills`, and for Grok in `~/.grok/skills` and `~/.claude/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
+  older `~/.codex/skills`, and for Grok in `~/.grok/skills` and `~/.claude/skills`. To take
+  `pf`'s, rename or delete yours, and run `pf apply`.
+- Codex and Grok share `~/.agents/skills`. So if `pf` sets up both, Grok uses `pf`'s skill there, and not one of yours
+  with the same name in `~/.claude/skills`.
 - A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
   `pf`'s back, and `pf rollback` undoes that. If you changed `pf`'s version by then, the
   rollback waits: move that one away, and run it again to get your older one.
