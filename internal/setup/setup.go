@@ -40,7 +40,11 @@ var harnesses = []harness{
 }
 
 func (h harness) root(home string) string {
-	if dir := os.Getenv(h.folderVar); filepath.IsAbs(dir) {
+	dir := os.Getenv(h.folderVar)
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.name == "pi" { // Pi reads the ~ itself
+		dir = filepath.Join(home, rest)
+	}
+	if filepath.IsAbs(dir) {
 		return dir
 	}
 	return filepath.Join(home, h.folder)

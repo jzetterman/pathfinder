@@ -93,27 +93,25 @@ export default function (pi: ExtensionAPI) {
     return { content: [...event.content, { type: "text", text }], structuredContent: event.structuredContent };
   });
 
-  let checked = false; // since the last turn. The hook counts how often it says no, so it runs once
+  // Work ends with an answer without tool calls, or when each tool of a turn says that it ends the work. The check
+  // runs in turn_end, since Esc does not reach a handler that runs later.
+  let ends = true;
 
-  async function check(event: { outcome: string; entries: any[] }, ctx: ExtensionContext) {
-    checked = true;
-    if (event.outcome !== "completed") return;
+  pi.on("turn_start", () => {
+    ends = true;
+  });
+
+  pi.on("tool_execution_end", (event) => {
+    if (!event.parentToolCallId) ends = ends && event.result?.terminate === true;
+  });
+
+  pi.on("turn_end", async (event, ctx) => {
+    if (!ends || event.outcome !== "completed") return;
     if (ctx.hasUI) ctx.ui.setStatus("pathfinder", "pathfinder: run bin/check");
     const { no, text } = await call("stop", 600, ctx, {});
     if (ctx.hasUI) ctx.ui.setStatus("pathfinder", undefined);
     if (!no || ctx.signal?.aborted) return;
     const message = { type: "custom_message" as const, customType: "pathfinder", content: text, display: true };
     return { entries: [...event.entries, message], continue: true };
-  }
-
-  // An answer without tool calls ends the work. Here, Esc can still stop the check.
-  pi.on("turn_end", async (event, ctx) => {
-    checked = false;
-    if (event.toolResults.length === 0) return check(event, ctx);
-  });
-
-  // A tool can end the work too.
-  pi.on("agent_before_settle", async (event, ctx) => {
-    if (!checked) return check(event, ctx);
   });
 }

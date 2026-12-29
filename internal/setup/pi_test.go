@@ -199,6 +199,10 @@ func TestTwoPis(t *testing.T) {
 	if text(dir+piHooks) != piExtension || text(dir+"/other/extensions/pathfinder/index.ts") != piExtension {
 		t.Error("one of them has no extension")
 	}
+	t.Setenv("PI_CODING_AGENT_DIR", "~/other") // Pi reads that too
+	if j := apply(t, dir, piOnly(), ""); j.Changes != 0 {
+		t.Errorf("another folder:\n%s", j.Text)
+	}
 	uninstall(t, dir)
 	same(t, "both", tree(t, dir), before)
 }
