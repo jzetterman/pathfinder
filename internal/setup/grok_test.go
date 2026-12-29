@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jzetterman/pathfinder/internal/config"
 )
 
 // TestGrokGetsEachPartOnce: Grok reads the parts in ~/.claude too, unless the user turned that off.
@@ -32,7 +34,8 @@ func TestGrokGetsEachPartOnce(t *testing.T) {
 		"on in the session":     {harnesses: "claude,grok", grok: off("hooks"), env: [2]string{"GROK_CLAUDE_HOOKS_ENABLED", "true"}},
 		"Claude Code elsewhere": {harnesses: "claude,grok", env: [2]string{"CLAUDE_CONFIG_DIR", "elsewhere"}, own: all},
 		"Claude Code there":     {harnesses: "claude,grok", env: [2]string{"CLAUDE_CONFIG_DIR", "link"}},
-		"broken, alone":         {harnesses: "grok", grok: "[", own: all},
+		"on in the session, off in the file, skills": {harnesses: "claude,grok", grok: off("skills"), env: [2]string{"GROK_CLAUDE_SKILLS_ENABLED", "on"}},
+		"broken, alone": {harnesses: "grok", grok: "[", own: all},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := home(t, map[string]string{claudeFile: mine, ".grok/config.toml": c.grok})
@@ -138,17 +141,95 @@ func TestGrokYourSkill(t *testing.T) {
 	apply(t, dir, only("grok", "unslop"), "").has(t, "unslop         add", "unslop         take out")
 }
 
-// TestGrokBrokenSettings: pf cannot tell what Grok reads, so it leaves Grok as it is.
+// TestGrokBrokenSettings: Grok then reads nothing of Claude Code's.
 func TestGrokBrokenSettings(t *testing.T) {
 	dir := home(t, map[string]string{".grok/x": ""})
-	apply(t, dir, only("grok", "unslop"), "")
-	before := tree(t, dir)
 	for _, broken := range []string{"[compat", "compat = 3"} {
 		write(t, dir+"/.grok/config.toml", broken)
 		j := apply(t, dir, only("claude,grok", "unslop"), "")
-		if j.has(t, "Grok: ~/.grok/config.toml\n  skipped: "); !j.Skipped || text(dir+"/"+grokFile) != before["/"+grokFile] {
-			t.Errorf("got\n%s", j.Text)
+		if j.has(t, "Grok: ~/.grok/config.toml\n  note: it is not valid"); text(dir+"/"+grokFile) == "" || text(dir+"/.agents/skills/unslop/SKILL.md") == "" {
+			t.Errorf("Grok has too little:\n%s", j.Text)
 		}
-		undo(t, dir)
+		write(t, dir+"/.grok/config.toml", "")
+		if apply(t, dir, only("claude,grok", "unslop"), ""); text(dir+"/"+grokFile) != "" {
+			t.Error("Grok has the hooks twice")
+		}
 	}
+}
+
+// TestGrokLooksAtTheFiles: what counts is what Claude Code's folder has after the run, not what the settings say.
+func TestGrokLooksAtTheFiles(t *testing.T) {
+	const skill = "/.claude/skills/unslop/SKILL.md"
+	grok, both := only("grok", "unslop"), only("claude,grok", "unslop")
+	grok.Instructions.Enabled, both.Instructions.Enabled = true, true
+	own := func(dir string) string {
+		return fmt.Sprint(text(dir+"/"+grokFile) != "", text(dir+"/"+grokRules) != "", text(dir+"/.agents/skills/unslop/SKILL.md") != "")
+	}
+	expect := func(what, dir, want string) {
+		t.Helper()
+		if got := own(dir); got != want {
+			t.Errorf("%s: Grok has its own hooks, instructions, skill: %s, not %s", what, got, want)
+		}
+		for _, cfg := range []config.Config{both, grok} {
+			if _, err := Plan(dir, cfg, ""); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	dir := home(t, nil)
+	apply(t, dir, grok, "")
+	write(t, dir+"/"+claudeFile, "{broken")
+	apply(t, dir, both, "")
+	expect("pf skips Claude Code's broken file", dir, "true false false")
+	write(t, dir+"/"+claudeFile, "{}")
+	apply(t, dir, both, "")
+	expect("the file is fixed", dir, "false false false")
+
+	t.Setenv("CLAUDE_CONFIG_DIR", dir+"/work") // the hooks in ~/.claude stay
+	apply(t, dir, both, "")
+	expect("another profile", dir, "false false false")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	write(t, dir+skill, "mine now")
+	if j := apply(t, dir, grok, ""); strings.Contains(j.Text, string(Taken)) { // it was pf's until now
+		t.Error(j.Text)
+	}
+	expect("you changed the skill, and Claude Code goes", dir, "true true false")
+	apply(t, dir, grok, "").has(t, "unslop         "+string(Taken))
+	expect("and at the next run", dir, "true true false")
+
+	dir = home(t, map[string]string{".agents/skills/x/SKILL.md": ""})
+	link(t, dir+"/.agents/skills", dir+"/.claude/skills")
+	for range 2 {
+		apply(t, dir, grok, "")
+		expect("one folder for both", dir, "true true true")
+	}
+	apply(t, dir, only("codex,grok", "unslop"), "")
+	apply(t, dir, only("claude,codex,grok", "unslop"), "")
+	expect("and for all three", dir, "false false true")
+
+	dir = home(t, map[string]string{codexRules: "# Mine\n"})
+	link(t, dir+"/"+codexRules, dir+"/"+claudeRules)
+	shared := only("codex,grok", "unslop")
+	shared.Instructions.Enabled = true
+	for range 2 {
+		apply(t, dir, shared, "")
+		expect("Claude Code's instructions are a link to Codex's", dir, "true false true")
+	}
+
+	dir = home(t, nil)
+	apply(t, dir, both, "")
+	os.RemoveAll(dir + "/.claude/skills/unslop")
+	write(t, dir+"/"+claudeRules, "")
+	write(t, dir+"/"+claudeFile, "{}")
+	apply(t, dir, both, "")
+	expect("you took all of it out", dir, "false false false")
+
+	dir = home(t, map[string]string{".claude/x": "", ".grok/x": ""})
+	auto := only("auto", "unslop")
+	apply(t, dir, auto, "")
+	os.RemoveAll(dir + "/.claude")
+	apply(t, dir, auto, "")
+	expect("Claude Code is gone", dir, "true false true")
 }

@@ -180,6 +180,7 @@ const (
 	Multiple State = "there more than once, so pf leaves it"
 	Shared   State = "there already, since another harness reads the same file"
 	Taken    State = "you have a skill with this name, so pf leaves it"
+	Covered  State = "Grok gets it from Claude Code"
 	Odd      State = "it has files that pf cannot keep a copy of, so pf leaves it"
 )
 
@@ -444,7 +445,7 @@ func show(home string, files []File, hint bool) (text, unchanged string) {
 				continue
 			}
 			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
-			if hint && (p.State == Changed || p.State == Gone) {
+			if hint && !f.Out && !f.Twice && (p.State == Changed || p.State == Gone) {
 				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.Harness, p.Name)
 			}
 		}

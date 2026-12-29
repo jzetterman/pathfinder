@@ -130,9 +130,10 @@ Each of them needs `--yes` when there is no terminal to ask in.
   for you, through Codex, as the `/hooks` screen does. It approves nothing else: a hook of yours keeps
   the approval it had, also when it moves up because one of `pf`'s goes. A hook that you turned off in
   Codex stays off. If Codex does not answer, `pf` says so, and you approve them in `/hooks`.
-- Grok also reads the hooks, instructions and skills in `~/.claude`. So if `pf` sets up Claude Code there, it adds nothing
+- Grok also reads the hooks, instructions and skills in `~/.claude`. So for what `pf` has there, it adds nothing
   to Grok, and the plan says so. If you turned a part of that off in Grok, with `[compat.claude]` in its `config.toml` or
   with a variable such as `GROK_CLAUDE_HOOKS_ENABLED`, `pf` gives Grok that part. After a change there, run `pf apply`.
+  If that `config.toml` is not valid, Grok reads nothing of Claude Code's, and `pf` gives it all three.
 - In a folder that is new to Grok, it asks whether you trust it. Until you say yes, Grok runs no hooks there, so nothing
   is guarded or checked. A run with `grok -p` does not wait for that.
 - `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` count, as they do for the harnesses. If your `codex` command is
@@ -160,6 +161,7 @@ pf configure --set instructions.enabled=off   # do without the text
   run `pf apply`.
 - If two harnesses read one file through links, it gets one block. If your `CLAUDE.md` imports Codex's file
   with `@`, Claude Code reads the block twice. Then link one file to the other.
+  The same goes for Grok if its `AGENTS.md` is a link to Codex's: link `~/.claude/CLAUDE.md` to that file too.
 - Codex ignores `AGENTS.md` when it finds an `AGENTS.override.md` next to it. The plan says so.
 
 ## Skills
