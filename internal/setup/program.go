@@ -132,7 +132,7 @@ func (j *Job) planProgram() error {
 	default:
 		does = "stays, since another pf is there by now"
 	}
-	j.text(strings.TrimSuffix(j.Text, j.unchanged)+fmt.Sprintf("The program: %s\n  %s\n\n", Program, does), j.unchanged)
+	j.Text += fmt.Sprintf("The program: %s\n  %s\n\n", Program, does)
 	return nil
 }
 

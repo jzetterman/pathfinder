@@ -59,8 +59,8 @@ func TestStopUpgradeAnywhere(t *testing.T) {
 	new := tree(t, dir)
 	hasPf(t, "the second upgrade", dir, "3", 2)
 	j, err := upgradeTo(t, dir, second, "4")()
-	if err != nil || !strings.HasSuffix(j.Text, "\n\n"+j.unchanged) || !strings.HasPrefix(j.Text, "The program: ") || j.unchanged == "" {
-		t.Errorf("the program does not come before what stays: %v\n%s", err, j.Text)
+	if err != nil || !strings.HasPrefix(j.Text, "The program: ") || !strings.HasPrefix(j.Unchanged, "No change:\n") {
+		t.Errorf("only the program changes: %v\n%s\n%s", err, j.Text, j.Unchanged)
 	}
 	undo(t, dir)
 	same(t, "undone", tree(t, dir), old)

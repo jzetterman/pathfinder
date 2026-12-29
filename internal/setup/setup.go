@@ -381,7 +381,7 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 }
 
 // show writes the files of a job for a person: what changes, and what is not as pf would have it. It only counts the
-// parts that are there already. A file with nothing else goes in unchanged, for the end of the plan.
+// parts that are there already. A file with nothing else goes in unchanged.
 // hint tells how to put back a hook that the user changed.
 func show(home string, files []File, hint bool) (text, unchanged string) {
 	real, err := filepath.EvalSymlinks(home) // the home folder can be a link too

@@ -347,10 +347,11 @@ func (c cli) do(run request) error {
 	case command == setup.Rollback:
 		fmt.Fprint(c.out, "This undoes the last run:\n\n")
 	}
-	if job.Text == "" && only != "" {
+	empty := job.Text+job.Unchanged == ""
+	if empty && only != "" {
 		return fmt.Errorf("by your settings, pf does not add %s", only)
 	}
-	if job.Text == "" && command == setup.Apply && open == "" {
+	if empty && command == setup.Apply && open == "" {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
@@ -368,7 +369,7 @@ func (c cli) do(run request) error {
 	}
 	approvals := job.Approvals()
 	approvalPlan := approvals.Plan()
-	fmt.Fprint(c.out, approvalPlan)
+	fmt.Fprint(c.out, approvalPlan+job.Unchanged)
 	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits() &&
 		run.file == run.settings && (picks == nil || !picks.Stale && !picks.Changed)
 	var ready, skipped error

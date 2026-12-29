@@ -216,8 +216,8 @@ func cut(t *testing.T, n int, build func() (*Job, error)) (stopped bool) {
 func (j *Job) has(t *testing.T, wants ...string) {
 	t.Helper()
 	for _, want := range wants {
-		if !strings.Contains(j.Text, want) {
-			t.Errorf("no %q in\n%s", want, j.Text)
+		if text := j.Text + j.Unchanged; !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
 		}
 	}
 }
@@ -1571,18 +1571,22 @@ func TestSame(t *testing.T) {
 	plan := func(path, target, part string, state State) *Job {
 		f := File{Harness: "claude", Title: "Claude Code", Path: "/h/skills", Target: target, Parts: []Part{{part, state}, {"other", Update}}}
 		j := newJob("/h", record{}, []File{f, {Title: "Claude Code", Path: path, Target: path}})
-		j.text("the same text", "")
 		return j
 	}
 	first := plan("/h/a", "/h/skills", "unslop", Present)
 	if !first.Same(plan("/h/a", "/h/skills", "unslop", Present)) {
 		t.Error("a plan is not the same as itself")
 	}
+	skill, program := plan("/h/a", "/h/skills", "unslop", Present), plan("/h/a", "/h/skills", "unslop", Present)
+	skill.record.Skills = []skillChange{{Name: "unslop", Before: content{"SKILL.md": "an older text"}}}
+	program.record.Program = &programChange{}
 	for what, other := range map[string]*Job{
-		"another part":   plan("/h/a", "/h/skills", "correct", Present),
-		"another state":  plan("/h/a", "/h/skills", "unslop", Out),
-		"another file":   plan("/h/b", "/h/skills", "unslop", Present),
-		"another target": plan("/h/a", "/h/real", "unslop", Present),
+		"another skill text": skill,
+		"another program":    program,
+		"another part":       plan("/h/a", "/h/skills", "correct", Present),
+		"another state":      plan("/h/a", "/h/skills", "unslop", Out),
+		"another file":       plan("/h/b", "/h/skills", "unslop", Present),
+		"another target":     plan("/h/a", "/h/real", "unslop", Present),
 	} {
 		if first.Same(other) {
 			t.Errorf("%s counts as the same", what)

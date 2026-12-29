@@ -509,3 +509,23 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// TestPlanOrder: all that changes comes first, and what stays comes last.
+func TestPlanOrder(t *testing.T) {
+	home := newHome(t, true)
+	if out, err := pf(home, "install --yes", ""); err != nil {
+		t.Fatal(out, err)
+	}
+	out, err := pf(home, "configure --name Ada --dry-run", "")
+	last := -1
+	for _, part := range []string{"instructions   update", "instructions.name = Ada", "Models for work", "No change:\n  Claude Code: ~/.claude/settings.json\n", "This was a preview."} {
+		at := strings.Index(out, part)
+		if at <= last {
+			t.Errorf("%q is not there, or too early", part)
+		}
+		last = at
+	}
+	if err != nil || t.Failed() {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

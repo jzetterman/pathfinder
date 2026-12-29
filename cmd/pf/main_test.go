@@ -231,6 +231,22 @@ func TestChangeWhileAsking(t *testing.T) {
 	}
 }
 
+// TestRunWhileAsking: another pf does a whole run in the meantime, and a rollback would undo that one.
+func TestRunWhileAsking(t *testing.T) {
+	home := newHome(t, true)
+	name := func(name string) {
+		if out, err := pf(home, "install --yes --harness claude --name "+name, ""); err != nil {
+			t.Error(out, err)
+		}
+	}
+	name("Ada")
+	name("Bob")
+	err := cli{home, reader(func() { name("Carol") }), &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"rollback"})
+	if data, _ := os.ReadFile(home + "/.claude/CLAUDE.md"); err == nil || !strings.Contains(err.Error(), "changed since the plan") || !strings.Contains(string(data), "Carol") {
+		t.Errorf("%v\n%s", err, data)
+	}
+}
+
 // TestCutOff: the next command says that a run is not finished, and what to do.
 func TestCutOff(t *testing.T) {
 	home := newHome(t, true)
