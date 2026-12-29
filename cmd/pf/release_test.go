@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +18,7 @@ import (
 func TestInstallScript(t *testing.T) {
 	const version = "2.0.0-beta.9"
 	web := t.TempDir()
-	dist := filepath.Join(web, "v"+version)
+	dist := filepath.Join(web, "download/v"+version)
 	if out, err := exec.Command("../../bin/release", version, dist, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
 		t.Fatalf("bin/release: %v\n%s", err, out)
 	}
@@ -175,6 +176,115 @@ func sums(t *testing.T, dist string) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestUpgrade upgrades one built release to the next, goes back, and lets the old one meet an upgrade that was cut off.
+func TestUpgrade(t *testing.T) {
+	const old, new = "2.0.0-beta.8", "2.0.0-beta.9"
+	web, newest := t.TempDir(), old
+	for _, version := range []string{old, new} {
+		folder := filepath.Join(web, "releases/download/v"+version)
+		if out, err := exec.Command("../../bin/release", version, folder, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
+			t.Fatalf("bin/release: %v\n%s", err, out)
+		}
+	}
+	files := http.FileServer(http.Dir(web))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/latest" {
+			http.Redirect(w, r, "/o/r/releases/tag/v"+newest, http.StatusFound)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	home := newHome(t, false)
+	t.Setenv("PF_RELEASES", server.URL+"/releases")
+	place, state := filepath.Join(home, ".local/bin/pf"), filepath.Join(home, ".local/state/pathfinder")
+	settings := filepath.Join(home, ".claude/settings.json")
+	run := func(ok bool, args string, want ...string) {
+		t.Helper()
+		out, err := exec.Command(place, strings.Fields(args)...).CombinedOutput()
+		if (err == nil) != ok {
+			t.Errorf("pf %s: %v\n%s", args, err, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(out), w) {
+				t.Errorf("pf %s: no %q in\n%s", args, w, out)
+			}
+		}
+	}
+	is := func(version string) { t.Helper(); run(true, "version", "pf "+version+"\n") }
+	text := func(path string) string { data, _ := os.ReadFile(path); return string(data) }
+
+	if _, err := pf(home, "upgrade", ""); err == nil || !strings.Contains(err.Error(), "not there yet") {
+		t.Errorf("without a pf: %v", err)
+	}
+	install := exec.Command("/bin/sh", filepath.Join(web, "releases/download/v"+old, "install.sh"), "--yes", "--harness", "claude")
+	install.Env = append(os.Environ(), "PATH=/usr/bin:/bin:/usr/sbin:/sbin")
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	is(old)
+	run(true, "upgrade --yes", "there is nothing to do")
+	newest = new
+	run(true, "upgrade --check", "pf "+new+" is out. You have "+old+".", "/releases/tag/v"+new, "pf upgrade")
+	run(true, "upgrade --dry-run", old+" becomes "+new, "Nothing changed.")
+	run(false, "upgrade", "needs --yes")
+	is(old)
+	if left, _ := os.ReadDir(state + "/programs"); len(left) != 0 {
+		t.Errorf("a download stayed: %v", left)
+	}
+	before := text(settings)
+	run(true, "upgrade --yes", old+" becomes "+new, "Done.")
+	is(new)
+	record := text(state + "/last.json")
+	run(true, "upgrade", "there is nothing to do")
+	run(true, "rollback --yes", new+" becomes "+old)
+	is(old)
+	if text(settings) != before {
+		t.Errorf("the settings of Claude Code are now\n%s", text(settings))
+	}
+
+	// As if the power went right before the last step: the old pf is still there, and the record is open.
+	again := func() {
+		run(true, "upgrade --yes")
+		if err := os.Rename(state+"/last.json", state+"/run.json"); err != nil {
+			t.Fatal(err)
+		}
+		var kept struct {
+			Program struct{ Old struct{ Hash string } }
+		}
+		if err := json.Unmarshal([]byte(record), &kept); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(state+"/programs/"+kept.Program.Old.Hash, place+".new"); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(state+"/programs/"+kept.Program.Old.Hash, []byte(text(place+".new")), 0o700)
+		os.Rename(place+".new", place)
+		is(old)
+	}
+	again()
+	run(false, "upgrade --yes", "the last apply is not finished")
+	run(false, "apply --program --yes", "the last apply is not finished") // from an upgrade that waited for its yes
+	run(true, "apply --yes", "pf "+new+" started the upgrade", "This finishes it", old+" becomes "+new, "Done.")
+	is(new)
+	run(true, "rollback --yes")
+	again()
+	run(true, "rollback --yes", "pf "+new+" started the upgrade", "This undoes it", old+" is there already", "Done.")
+	is(old)
+	if text(settings) != before {
+		t.Errorf("undone, the settings of Claude Code are now\n%s", text(settings))
+	}
+
+	// Without the setup, an upgrade does not add it.
+	run(true, "uninstall --yes")
+	before = text(settings)
+	run(true, "upgrade --yes", old+" becomes "+new, "Done.")
+	is(new)
+	if left, _ := os.ReadDir(home + "/.claude/skills"); text(settings) != before || len(left) > 0 {
+		t.Errorf("the upgrade set up Claude Code: %v\n%s", left, text(settings))
 	}
 }
 

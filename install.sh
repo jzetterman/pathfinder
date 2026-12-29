@@ -48,13 +48,16 @@ main() {
   pf="$folder/pf"
   free
 
-  from="${PF_RELEASES:-https://github.com/jzetterman/pathfinder/releases/download}/v$version" # a test sets the variable
+  from="${PF_RELEASES:-https://github.com/jzetterman/pathfinder/releases}/download/v$version" # a test sets the variable
   file="pf-$os-$arch.gz"
   temp="$(mktemp -d)"
   new=
   trap 'rm -rf "$temp" ${new:+"$new"}' EXIT
   trap 'exit 1' HUP INT TERM
 
+  if [ -e "$pf" ]; then
+    printf 'This replaces the pf that is there. Next time, use pf upgrade. You can take that back with pf rollback.\n'
+  fi
   printf 'Downloading pf %s for %s-%s\n' "$version" "$os" "$arch"
   for name in "$file" checksums.txt; do
     curl -fsSL --proto-redir '=https' -o "$temp/$name" "$from/$name" || fail "could not download $from/$name"

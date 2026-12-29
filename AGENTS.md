@@ -11,7 +11,8 @@ paths and accounts of real people and companies out of it.
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
-| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `skills.go` adds the folders in `skills/` |
+| `internal/release` | Finds and downloads a release, for `pf upgrade` |
+| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `skills.go` adds the folders in `skills/`; `program.go` replaces `pf` itself in an upgrade |
 | `internal/models` | Picks the model for each job of delegated work. `list.go` reads the list that each harness keeps on disk |
 | `internal/edit` | Changes one part of a user's file |
 
@@ -25,6 +26,11 @@ Rules:
   a map and write that back.
 - **A run can stop after any write.** Save what it takes to finish or undo it first, make each step
   safe to repeat, and call `step` after each one, so `TestStopAnywhere` stops there.
+- **Every older `pf` calls `pf apply --program`** of the version that it downloaded, with `--yes` or `--dry-run`. It runs
+  `pf version` first, and checks what that prints. Keep both. An upgrade that was cut off goes on with the copy of the new `pf` that `run.json`
+  names under `program`, so keep that part of the file as it is.
+- After a rollback, an older `pf` reads the files that a newer one left in `~/.local/state/pathfinder`. Do not change
+  their form without a way back.
 - **`~/.local/bin/pf` can be another program.** Check it with `setup.Ready` before anything makes a
   harness call it.
 - A guard rule returns the reason to block, or "". The reason tells the agent what to do instead.

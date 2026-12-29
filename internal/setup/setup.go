@@ -132,7 +132,7 @@ const Program = "~/.local/bin/pf"
 // "block", so such a pf would block every call. Go keeps the module's name in each program
 // it builds, so Ready can tell without running it.
 func Ready(home string) error {
-	path := filepath.Join(home, strings.TrimPrefix(Program, "~/"))
+	path := programPath(home)
 	file, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the hooks call %s, which is not there yet", Program)
