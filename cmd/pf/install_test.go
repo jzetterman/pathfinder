@@ -282,7 +282,7 @@ func TestConfigure(t *testing.T) {
 	}
 	for _, want := range []string{"What do you want to change?", "Skills              8 of 12", "on, without your name or timezone",
 		"Agent instructions  Ada O'Neil, Europe/Paris", "instructions.name = Ada O'Neil",
-		`pf configure --name 'Ada O'\''Neil' --timezone Europe/Paris --model quick=none --yes`} {
+		"To make this change without questions:", `pf configure --name 'Ada O'\''Neil' --timezone Europe/Paris --model quick=none --yes`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
@@ -308,6 +308,9 @@ func TestConfigure(t *testing.T) {
 		t.Errorf("it does not say what the name is:\n%s", out)
 	}
 	// The options do the same.
+	if _, err := asked(home, nil, "configure", "--name", " Ada ", "--yes"); err != nil || mustLoad(t, home).Instructions.Name != "Ada" {
+		t.Errorf("spaces around a name: %v", err)
+	}
 	tryAll(t, home, []try{{"configure --name= --timezone UTC --style Short. --yes", "", "Done.", ""}})
 	if got := mustLoad(t, home).Instructions; got != (config.Instructions{Enabled: true, Timezone: "UTC", Style: "Short."}) {
 		t.Errorf("%+v", got)
