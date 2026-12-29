@@ -34,6 +34,7 @@ type harness struct {
 var harnesses = []harness{
 	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", "CLAUDE.md", ""},
 	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "AGENTS.md", "AGENTS.override.md"},
+	{"grok", "Grok", "grok", ".grok", "GROK_HOME", "hooks/pathfinder.json", "AGENTS.md", ""}, // see grok.go
 }
 
 func (h harness) root(home string) string {
@@ -120,7 +121,7 @@ type command struct {
 	Type    string `json:"type"`
 	Command string `json:"command"`
 	Timeout int    `json:"timeout"` // seconds
-	Status  string `json:"statusMessage"`
+	Status  string `json:"statusMessage,omitempty"`
 }
 
 // Program is where pf lives. The hooks name it with a ~, which every shell expands, so
@@ -179,6 +180,7 @@ const (
 	Multiple State = "there more than once, so pf leaves it"
 	Shared   State = "there already, since another harness reads the same file"
 	Taken    State = "you have a skill with this name, so pf leaves it"
+	Covered  State = "Grok gets it from Claude Code"
 	Odd      State = "it has files that pf cannot keep a copy of, so pf leaves it"
 )
 
@@ -196,6 +198,7 @@ type File struct {
 	New            bool
 	Remove         bool // pf made the file, so it goes when the hooks go
 	Out            bool // the settings no longer name the harness
+	Twice          bool // the harness gets these parts from another one now
 	Parts          []Part
 	Hint           string // what else the user should know
 	Err            error  // why pf leaves the file alone
@@ -240,8 +243,11 @@ func hookCommand(hook, harness string) string {
 // want is a hook as this pf writes it: the one at place i in hooks.
 func (h harness) want(i int) *Hook {
 	hook := hooks[i]
-	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command",
-		hookCommand(hook.name, h.name), hook.timeout, "pathfinder: " + hook.status}}})
+	status := ""
+	if h.name == "codex" { // Grok also reads Claude Code's hooks, and reports this field as an error in each session
+		status = "pathfinder: " + hook.status
+	}
+	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command", hookCommand(hook.name, h.name), hook.timeout, status}}})
 	return &Hook{hook.event, group}
 }
 
@@ -331,6 +337,9 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	}
 	c.NewFolder = errors.Is(folderErr, fs.ErrNotExist)
 	f.New = f.New && len(c.Parts) > 0
+	if h.name == "grok" && !h.block && len(c.Parts) > 0 {
+		f.Hint = grokTrust
+	}
 	note.NewFolder = c.NewFolder || old.NewFolder || notes.made(filepath.Dir(target))
 	if old.Hooks != nil {
 		c.NoteBefore = old
@@ -402,6 +411,9 @@ func show(home string, files []File, hint bool) (text, unchanged string) {
 		if f.Out {
 			head += " (not in your settings any more)"
 		}
+		if f.Twice {
+			head += " (Grok gets this from Claude Code now)"
+		}
 		if f.New {
 			head += " (new file)"
 		}
@@ -433,11 +445,12 @@ func show(home string, files []File, hint bool) (text, unchanged string) {
 				continue
 			}
 			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
-			if hint && (p.State == Changed || p.State == Gone) {
+			if hint && !f.Out && !f.Twice && (p.State == Changed || p.State == Gone) {
 				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.Harness, p.Name)
 			}
 		}
 		switch {
+		case len(f.Parts) == 0:
 		case others == len(f.Parts):
 			b.WriteString("  nothing changes\n")
 		case others == 1:

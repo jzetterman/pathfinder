@@ -23,6 +23,9 @@ const (
 
 	claudeRules = ".claude/CLAUDE.md"
 	codexRules  = ".codex/AGENTS.md"
+
+	grokFile  = ".grok/hooks/pathfinder.json"
+	grokRules = ".grok/AGENTS.md"
 )
 
 // mine is a user's settings file with a hook of their own.
@@ -67,8 +70,10 @@ func home(t *testing.T, files map[string]string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+"/bin")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("CODEX_HOME", "")
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
+		"GROK_CLAUDE_SKILLS_ENABLED"} {
+		t.Setenv(name, "")
+	}
 	for name, text := range files {
 		write(t, dir+"/"+name, text)
 	}
@@ -1235,7 +1240,7 @@ func TestSkippedResume(t *testing.T) {
 func TestRollbackKeepsYourChange(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
 	apply(t, dir, hooksOnly, "")
-	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), `"timeout": 10,`, `"timeout": 11,`, 1))
+	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), `"timeout": 10`, `"timeout": 11`, 1))
 	undo(t, dir).has(t, fmt.Sprintf("%-13s  %s", "guard", Changed), "stop           take out")
 	if now := text(dir + "/" + claudeFile); strings.Count(now, "pf hook") != 1 || !strings.Contains(now, `"timeout": 11`) {
 		t.Errorf("got\n%s", now)
@@ -1482,7 +1487,10 @@ func TestReady(t *testing.T) {
 func TestNewFiles(t *testing.T) {
 	dir := home(t, nil)
 	apply(t, dir, both, "")
-	for _, path := range []string{claudeFile, codexFile} {
+	for _, path := range []string{claudeFile, codexFile, grokFile} {
+		if path == grokFile {
+			apply(t, dir, only("grok"), "") // without Claude Code
+		}
 		if want := text("testdata/" + filepath.Base(path)); want == "" || text(dir+"/"+path) != want {
 			t.Errorf("%s:\n%s", path, text(dir+"/"+path))
 		}

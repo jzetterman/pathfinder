@@ -144,7 +144,7 @@ func (n *Names) UnmarshalText(text []byte) error {
 const Auto = "auto"
 
 // Harnesses are the names that the setting harnesses can hold.
-var Harnesses = []string{Auto, "claude", "codex"}
+var Harnesses = []string{Auto, "claude", "codex", "grok"}
 
 // Default is what a machine with no settings file gets.
 func Default() Config {

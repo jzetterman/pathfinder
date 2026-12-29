@@ -32,9 +32,9 @@ type Pick struct {
 // auto is what pf picks by itself: the first that works in a harness that pf sets up. A review
 // goes to another maker's model than most work, if there is one.
 var auto = map[string][]config.Model{
-	"hard":   {"claude/opus high", "codex/sol high"},
-	"review": {"codex/sol high", "claude/opus high"},
-	"quick":  {"codex/luna", "claude/sonnet"},
+	"hard":   {"claude/opus high", "codex/sol high", "grok/grok high"},
+	"review": {"codex/sol high", "claude/opus high", "grok/grok high"},
+	"quick":  {"codex/luna", "claude/sonnet", "grok/grok low"},
 }
 
 // Report is the outcome of an Update.

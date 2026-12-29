@@ -306,14 +306,37 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	var files []File
 	calls := false
 	text, textErr := Instructions(home, cfg)
+	grok := grokNow(home, cfg)
 	done := map[string]File{} // what the run does with each real file that can have instructions
 	_, own, _, _ := edit.Read(ownRules(home))
+	leaves := func(h doc) bool { // auto that does not find a harness is no choice of the user
+		return !h.chosen(home, cfg) && (!auto || h.block && !cfg.Instructions.Enabled)
+	}
+	// stays reports whether a file of Claude Code's has a part of ours after the run, or would if the user had not taken it
+	// out. The plan for it comes before Grok's.
+	stays := func(path string, h doc, part string) bool {
+		if leaves(h) {
+			notes.settle(h)
+		}
+		text, target, _, _ := edit.Read(path)
+		if slices.ContainsFunc(files, func(f File) bool { return f.Target == target && f.Err == nil }) {
+			return true
+		}
+		for _, note := range notes {
+			if note.Target == target && leaves(h) && only == "" {
+				if f, c := h.takeOut(path, h.wants(text), note); f.Err == nil {
+					text = deref(c.After)
+				}
+			}
+		}
+		return len(find(text, part)) > 0
+	}
 	var out []doc
 	for _, h := range docs() {
 		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != (part == block) || onlySkill) {
 			continue
 		}
-		if !h.chosen(home, cfg) {
+		if !h.chosen(home, cfg) || grok.has(home, h, stays) {
 			out = append(out, h)
 			continue
 		}
@@ -347,18 +370,29 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		}
 	}
 	for _, h := range out {
-		if only != "" || auto && (!h.block || cfg.Instructions.Enabled) { // auto that does not find a harness is no choice of the user
+		twice := h.chosen(home, cfg)
+		if only != "" || !twice && !leaves(h) {
 			continue
 		}
 		notes.settle(h)
 		_, reads, _, _ := edit.Read(h.path(home))
+		if _, handled := done[reads]; twice && !handled && !slices.ContainsFunc(notes.of(h), func(path string) bool { return notes[path].Target == reads }) {
+			// The file can have our parts without a note, as from another machine.
+			if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 {
+				f.Twice = true
+				files, r.Files = append(files, f), append(r.Files, c)
+			}
+		}
 		for _, path := range notes.of(h) {
 			note := notes[path]
+			if twice && note.Target != reads { // that of another profile, which can have other switches
+				continue
+			}
 			if _, handled := done[note.Target]; handled || note.Harness != h.name && note.Target != reads {
 				continue
 			}
 			f, c := h.takeOut(path, h.wants(text), note)
-			f.Out = true
+			f.Out, f.Twice = !twice, twice
 			if h.block && f.Target != "" {
 				done[f.Target] = f
 			}
@@ -368,6 +402,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			case len(c.Parts) > 0:
 				files = append(files, f)
 				r.Files = append(r.Files, c)
+			case twice: // the note keeps what the user took out, for when Grok needs its own again
 			default:
 				delete(notes, path)
 				if slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State != Out }) {
@@ -381,7 +416,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		if !h.chosen(home, cfg) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
 			continue
 		}
-		f, changes := h.planSkills(home, only, cfg.Skills.On(), old, skills, states)
+		f, changes := h.planSkills(home, only, cfg, old, skills, states, grok)
 		r.Skills = append(r.Skills, changes...)
 		if len(f.Parts) > 0 || f.Err != nil && cfg.Skills.Enabled {
 			files = append(files, f)
@@ -391,6 +426,9 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		var changes []skillChange
 		files, changes = skills.dropSkills(home, cfg, states, files)
 		r.Skills = append(r.Skills, changes...)
+		if f := grok.file(home); f != nil {
+			files = append(files, *f)
+		}
 	}
 	r.Notes, r.SkillNotes = notes, skills
 	j := newJob(home, r, files)

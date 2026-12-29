@@ -242,7 +242,7 @@ func (c skillChange) on() (now content, state State) {
 // skillDirs gives the folders in which a harness looks for a user's skills. pf writes to the first one.
 func (h harness) skillDirs(home string) []string {
 	own := filepath.Join(h.root(home), "skills")
-	if h.name == "codex" { // its own folder still works, but its documentation names only the shared one
+	if h.name != "claude" { // the other ones read the shared folder too, and Codex's documentation names only that one
 		return []string{filepath.Join(home, ".agents/skills"), own}
 	}
 	return []string{own}
@@ -250,7 +250,7 @@ func (h harness) skillDirs(home string) []string {
 
 // planSkills works out the changes that give a harness the skills that are on. only is the one part
 // to put back, or "". done has what the run does with each folder so far.
-func (h harness) planSkills(home, only string, on []string, files Notes, notes skillNotes, done map[string]State) (f File, changes []skillChange) {
+func (h harness) planSkills(home, only string, cfg config.Config, files Notes, notes skillNotes, done map[string]State, grok grok) (f File, changes []skillChange) {
 	dirs := h.skillDirs(home)
 	f = File{Harness: h.name, Title: h.title, Path: dirs[0]}
 	target, err := edit.Real(filepath.Join(dirs[0], skillFile))
@@ -260,11 +260,30 @@ func (h harness) planSkills(home, only string, on []string, files Notes, notes s
 	}
 	_, err = os.Stat(filepath.Dir(f.Target))
 	anew := errors.Is(err, fs.ErrNotExist) // the user deleted all that the harness had
-	for _, name := range on {
+	for _, name := range cfg.Skills.On() {
 		if only != "" && only != h.name+"/"+name {
 			continue
 		}
 		at := filepath.Join(f.Target, name)
+		if theirs, err := edit.Real(filepath.Join(home, claudeFolder, "skills", name)); h.name == "grok" && grok.reads[skillCell] &&
+			err == nil && theirs != at { // one in the shared folder would hide this one, also the user's own
+			_, shared := done[at]
+			there, ours := notes.stays(theirs, name, home, cfg, done)
+			if there && ours {
+				if grok.gets[skillCell] = true; !shared {
+					done[at] = Covered
+				}
+				continue
+			}
+			if there && !shared && notes[at] != nil { // the user has their own since, or Grok sees it only now
+				done[at] = Covered
+				continue
+			}
+			if there && !shared {
+				f.Parts = append(f.Parts, Part{name, Taken})
+				continue
+			}
+		}
 		if state, shared := done[at]; shared {
 			if state == Add || state == Update || state == Present {
 				state = Shared
@@ -331,20 +350,40 @@ func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
 	return c, state
 }
 
+// wanted reports whether the settings still name the skill and its harness.
+func (note *skillNote) wanted(home string, cfg config.Config) bool {
+	return slices.Contains(cfg.Skills.On(), note.Name) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
+}
+
+// stays reports whether a folder has a skill after the run, and whether that is pf's, or was before the user changed
+// it or took it out. done has what the run does with it, if the plan for its harness came first.
+func (n skillNotes) stays(at, name, home string, cfg config.Config, done map[string]State) (there, ours bool) {
+	if _, handled := done[at]; handled {
+		return true, true
+	}
+	if note := n[at]; note != nil && !note.wanted(home, cfg) {
+		if _, state := takeOutSkill(at, note); state == TakeOut {
+			return false, true
+		}
+	}
+	now, err := look(at)
+	return now != nil || err != nil, n[at] != nil || now != nil && now.same(shipped(name))
+}
+
 // dropSkills works out how to take out the skills that the settings do not name any more, and adds
 // them to files.
 func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]State, files []File) ([]File, []skillChange) {
 	var changes []skillChange
-	auto := slices.Contains(cfg.Harnesses, config.Auto)
-	on := cfg.Skills.On()
 	for _, at := range slices.Sorted(maps.Keys(n)) {
 		note := n[at]
-		h := called(note.Harness)
-		wanted := slices.Contains(on, note.Name) && (auto || h.chosen(home, cfg))
-		if _, handled := done[at]; handled || wanted {
+		plan, handled := done[at]
+		if plan != Covered && (handled || note.wanted(home, cfg)) {
 			continue
 		}
 		c, state := takeOutSkill(at, note)
+		if plan == Covered && state != TakeOut { // the note keeps what the user did, for when Grok needs its own again
+			continue
+		}
 		if state == TakeOut {
 			changes = append(changes, c)
 		} else {

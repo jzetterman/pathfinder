@@ -22,8 +22,10 @@ type machine struct {
 
 func newMachine(t *testing.T) *machine {
 	home := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("CODEX_HOME", "")
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
+		"GROK_CLAUDE_SKILLS_ENABLED"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv("PATH", home+"/bin")
 	m := &machine{t, home, config.Default()}
 	m.claude("claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-haiku-4-5-20251001 -")
@@ -93,6 +95,21 @@ func (m *machine) codex(list ...string) {
 		})+`}`)
 }
 
+func (m *machine) grok(list ...string) {
+	models := map[string]any{}
+	entries(list, func(id string, efforts []string, extra map[string]any) map[string]any {
+		levels := []any{}
+		for _, e := range efforts {
+			levels = append(levels, map[string]string{"value": e})
+		}
+		extra["supports_reasoning_effort"], extra["reasoning_efforts"] = efforts != nil, levels
+		models[id] = map[string]any{"info": extra}
+		return nil
+	})
+	data, _ := json.Marshal(map[string]any{"fetched_at": "2026-01-02T03:04:05.678Z", "models": models})
+	m.write(".grok/models_cache.json", string(data))
+}
+
 // expect updates, and compares a job with "model effort". note is a part of the note, or "" for none.
 func (m *machine) expect(job, want, note string) *Report {
 	m.Helper()
@@ -115,12 +132,32 @@ func TestSplit(t *testing.T) {
 		"gpt-6.2-sol": "sol [6 2]", "gpt-6-sol": "sol [6]", "gpt-6.0-sol": "sol [6]", "gpt-6.10-sol-fast": "sol-fast [6 10]",
 		"claude-opus-5-6": "opus [5 6]", "claude-haiku-4-5-20251001": "haiku [4 5]", "claude-3-5-sonnet-20241022": "sonnet [3 5]",
 		"gpt-5": "gpt [5]", "gpt-5-2025-08-07": "gpt [5]", "gpt-reserve": "reserve []", "codex-auto-review": "auto-review []",
+		"grok-4.7": "grok [4 7]", "grok-4.7-build-fast": "build-fast [4 7]",
 	} {
 		family, version := split(id)
 		if got := fmt.Sprint(family, " ", version); got != want {
 			t.Errorf("%s is %s, not %s", id, got, want)
 		}
 	}
+}
+
+// TestGrok: its fast variant costs more, so it is a family of its own.
+func TestGrok(t *testing.T) {
+	m := newMachine(t)
+	m.grok("grok-4.10 low,high", "grok-4.7", "grok-4.10-build-fast", "grok-5 hidden=true")
+	m.expect("hard", "claude-opus-5-6 high", "")
+	m.cfg.Harnesses = config.Names{"grok"}
+	m.expect("hard", "grok-4.10 high", "")
+	m.expect("quick", "grok-4.10 low", "")
+	m.cfg.Models.Review = "grok/build-fast"
+	m.expect("review", "grok-4.10-build-fast", "")
+	m.grok("grok-4.10 -", "grok-4.9") // the first takes no effort
+	m.cfg.Models.Review = "grok/grok high"
+	m.expect("review", "grok-4.9 high", "grok-4.10 has no effort high")
+	m.cfg.Models.Hard = "grok/grok-4.10 high"
+	m.expect("hard", "", "grok-4.10 has no effort high")
+	os.WriteFile(m.home+"/.grok/models_cache.json", []byte("[]"), 0o600)
+	m.expect("review", "grok-4.9 high", "pf keeps it: pf cannot read")
 }
 
 func TestAuto(t *testing.T) {
