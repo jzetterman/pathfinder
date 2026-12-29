@@ -286,7 +286,7 @@ rspec-tdd = false
 
 [guard]
 force-push = true      # block pushes that replace commits on the server
-private-keys = true    # block programs that show or copy a private key in ~/.ssh; in WSL, also in that of a Windows user
+private-keys = true    # block programs that show or copy a private key in ~/.ssh, or in /mnt/c/Users/NAME/.ssh
 paths = []             # more files and folders that agents may not open
 root = "allow"         # sudo and its kind: "allow", "pkexec" (asks you in a dialog) or "block"
 signing = false        # block commands that change how commits are signed

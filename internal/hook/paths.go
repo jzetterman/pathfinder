@@ -637,7 +637,7 @@ var searchValues = []string{"after-context", "before-context", "binary-files", "
 	"glob", "iglob", "ignore-file", "include", "label", "max-columns", "max-count", "max-depth", "max-filesize", "regexp",
 	"replace", "sort", "sortr", "threads", "type", "type-not"}
 
-// keyFolder reports whether a real path is ~/.ssh or a folder in it. In WSL, a Windows user's .ssh counts too.
+// keyFolder reports whether a real path is ~/.ssh or a folder in it. A Windows user's .ssh counts too.
 func (g *guard) keyFolder(path string) bool {
 	return g.cfg.PrivateKeys && (inside(path, realpath(g.home+"/.ssh")) || wsl.Keys(path)) && isDir(path)
 }

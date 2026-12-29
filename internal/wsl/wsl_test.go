@@ -6,23 +6,25 @@ import (
 	"testing"
 )
 
-// TestLookPath: in WSL, a program on a Windows drive does not count, nor does a link to it.
+// TestLookPath: in WSL, a program for Windows does not count, nor does a link to it.
 func TestLookPath(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	on, drives := On, Drives
-	t.Cleanup(func() { On, Drives = on, drives })
-	Drives = dir + "/mnt"
-	program := func(folder string) string {
+	on := On
+	t.Cleanup(func() { On = on })
+	program := func(folder string, names ...string) string {
 		os.MkdirAll(folder, 0o755)
-		if err := os.WriteFile(folder+"/codex", []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
+		for _, name := range names {
+			if err := os.WriteFile(folder+"/"+name, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return folder
 	}
-	windows, linux, disk := program(Drives+"/c/npm"), program(dir+"/bin"), program(Drives+"/data")
+	windows, linux := program(dir+"/npm", "codex", "codex.cmd"), program(dir+"/bin", "codex")
+	scoop := program(dir+"/shims", "codex", "codex.exe")
 	links := dir + "/links"
 	os.Mkdir(links, 0o755)
 	os.Symlink(windows+"/codex", links+"/codex")
@@ -32,7 +34,7 @@ func TestLookPath(t *testing.T) {
 	}{
 		{true, windows + ":" + links + ":" + linux, linux + "/codex"},
 		{true, windows + ":" + links, ""},
-		{true, windows + ":" + disk, disk + "/codex"}, // a Linux disk at /mnt/data
+		{true, scoop + "::" + linux, linux + "/codex"},
 		{false, windows + ":" + linux, windows + "/codex"},
 	} {
 		On = func() bool { return c.wsl }

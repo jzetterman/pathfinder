@@ -1569,11 +1569,15 @@ No change:
 
 // TestWindowsHarness: in WSL, a harness that is only in Windows is not one to set up.
 func TestWindowsHarness(t *testing.T) {
-	dir := home(t, map[string]string{"mnt/c/npm/claude": "#!/bin/sh\n", "mnt/c/npm/codex": "#!/bin/sh\n", "bin/codex": "#!/bin/sh\n"})
-	on, drives := wsl.On, wsl.Drives
-	t.Cleanup(func() { wsl.On, wsl.Drives = on, drives })
-	wsl.On, wsl.Drives = func() bool { return true }, dir+"/mnt"
-	t.Setenv("PATH", dir+"/mnt/c/npm:"+dir+"/bin")
+	files := map[string]string{"bin/codex": "#!/bin/sh\n"}
+	for _, name := range []string{"claude", "claude.cmd", "codex", "codex.cmd"} {
+		files["npm/"+name] = "#!/bin/sh\n"
+	}
+	dir := home(t, files)
+	on := wsl.On
+	t.Cleanup(func() { wsl.On = on })
+	wsl.On = func() bool { return true }
+	t.Setenv("PATH", dir+"/npm:"+dir+"/bin")
 	for _, place := range Places(dir, config.Default()) {
 		if want := place.Name == "codex"; place.Found != want || place.Chosen != want {
 			t.Errorf("%+v", place)

