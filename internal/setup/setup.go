@@ -98,13 +98,14 @@ type Place struct {
 	Name, Title string
 	Program     string
 	Folder      string
+	Found       bool // it is on this machine
 	Chosen      bool // pf sets it up
 }
 
 // Places gives every harness that pf knows.
 func Places(home string, cfg config.Config) (all []Place) {
 	for _, h := range harnesses {
-		all = append(all, Place{h.name, h.title, h.program, h.root(home), h.chosen(home, cfg)})
+		all = append(all, Place{h.name, h.title, h.program, h.root(home), h.found(home), h.chosen(home, cfg)})
 	}
 	return all
 }

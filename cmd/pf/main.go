@@ -24,6 +24,13 @@ import (
 
 const usage = `usage: pf COMMAND
 
+  install                choose what pf sets up, see the plan, and do it. Without options it asks. To choose without questions:
+      --harness LIST     such as claude,codex; auto is each one that pf finds
+      --skill LIST       turn these on; all is every skill
+      --no-skill LIST    turn these off
+      --guard NAME=VALUE such as root=pkexec,signing=on
+      --model JOB=MODEL  such as review="codex/sol high"
+      --set KEY=VALUE    any other setting; see pf config get
   apply                  add pf's hooks, instructions and skills to each harness
       --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply
@@ -35,7 +42,7 @@ const usage = `usage: pf COMMAND
   config set KEY VALUE   change one setting; a list takes commas
   hook NAME              what the harnesses call; not for people
 
-apply, rollback and uninstall show their plan and ask first. They also take:
+install, apply, rollback and uninstall show their plan and ask first. They also take:
   --dry-run              only show the plan
   --yes                  do not ask
 `
@@ -54,7 +61,13 @@ func main() {
 	}
 	home, err := os.UserHomeDir()
 	if err == nil {
-		c := cli{home, os.Stdin, os.Stdout, os.Stderr, term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))}
+		in := os.Stdin
+		if len(args) > 0 && args[0] == "install" && !term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+			if tty, err := os.Open("/dev/tty"); err == nil { // in "curl ... | sh", the script is on standard input
+				in = tty
+			}
+		}
+		c := cli{home, in, os.Stdout, os.Stderr, term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))}
 		err = c.run(args)
 	}
 	if err != nil {
@@ -73,7 +86,7 @@ type cli struct {
 
 func (c cli) run(args []string) error {
 	command := strings.Join(args[:min(1, len(args))], "")
-	changes := slices.Contains([]string{setup.Apply, setup.Rollback, setup.Uninstall}, command)
+	changes := slices.Contains([]string{"install", setup.Apply, setup.Rollback, setup.Uninstall}, command)
 	if open, _ := setup.Cut(c.home); open != "" && !changes {
 		fmt.Fprintln(c.log, "pf: "+setup.Ways(open)+".")
 	}
@@ -81,6 +94,8 @@ func (c cli) run(args []string) error {
 	case command == "help" || command == "-h" || command == "--help":
 		fmt.Fprint(c.out, usage)
 		return nil
+	case command == "install":
+		return c.install(args[1:])
 	case changes:
 		return c.change(command, args[1:])
 	case command == "models" && len(args) == 1:
@@ -180,30 +195,51 @@ func (c cli) models() (*models.Report, error) {
 	return models.Update(c.home, cfg)
 }
 
-// change shows what apply, rollback or uninstall would do, asks, and does it.
+// change reads the options of apply, rollback or uninstall, and does it.
 func (c cli) change(command string, args []string) error {
+	run := request{command: command}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	preview := flags.Bool("dry-run", false, "")
-	yes := flags.Bool("yes", false, "")
-	only, forget := "", false
+	flags.BoolVar(&run.preview, "dry-run", false, "")
+	flags.BoolVar(&run.yes, "yes", false, "")
 	switch command {
 	case setup.Apply:
-		flags.StringVar(&only, "overwrite", "", "")
+		flags.StringVar(&run.only, "overwrite", "", "")
 	case setup.Rollback:
-		flags.BoolVar(&forget, "forget", false, "")
+		flags.BoolVar(&run.forget, "forget", false, "")
 	}
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		return errors.New("I do not know those options\n\n" + usage)
 	}
-	if only != "" && !slices.Contains(setup.Parts(), only) {
-		return fmt.Errorf("there is no part %q. The parts are: %s", only, strings.Join(setup.Parts(), ", "))
+	if run.only != "" && !slices.Contains(setup.Parts(), run.only) {
+		return fmt.Errorf("there is no part %q. The parts are: %s", run.only, strings.Join(setup.Parts(), ", "))
 	}
+	return c.do(run)
+}
+
+// request is one run of a command that changes files.
+type request struct {
+	command              string
+	preview, yes, forget bool
+	only                 string // the one part to put back
+
+	// For an install: the text of the settings file before, and the text to save.
+	saves          bool
+	target         string // the real file, behind any link
+	file, settings string
+	back           bool // a person can go back to the wizard
+}
+
+var errBack = errors.New("the user wants to go back")
+
+// do shows what a run would change, asks, and does it.
+func (c cli) do(run request) error {
+	command, only, forget := run.command, run.only, run.forget
 	open, err := setup.Cut(c.home)
 	if err != nil {
 		return err
 	}
-	if open != "" && (only != "" || command != open && command != setup.Rollback) {
+	if open != "" && (only != "" || run.saves || command != open && command != setup.Rollback) {
 		return errors.New(setup.Ways(open))
 	}
 	build := func() (*setup.Job, error) {
@@ -216,6 +252,9 @@ func (c cli) change(command string, args []string) error {
 			return setup.Remove(c.home)
 		}
 		cfg, err := config.Load(c.home)
+		if run.saves {
+			cfg, err = config.Parse(run.settings)
+		}
 		if err != nil {
 			return nil, err // a plan from half the settings would mislead
 		}
@@ -244,6 +283,12 @@ func (c cli) change(command string, args []string) error {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
+	var picks *models.Report // for an install
+	if run.saves {
+		cfg, _ := config.Parse(run.settings) // the plan is made of it
+		picks = models.Preview(c.home, cfg)
+		fmt.Fprintf(c.out, "%sModels for work that an agent hands to another agent:\n\n%s\n", settingsPlan(run, cfg), picks.Lines())
+	}
 	switch {
 	case job.Clears && job.Skipped:
 		fmt.Fprint(c.out, "The record of the last run goes too. After that, there is no rollback.\n\n")
@@ -253,7 +298,8 @@ func (c cli) change(command string, args []string) error {
 	approvals := job.Approvals()
 	approvalPlan := approvals.Plan()
 	fmt.Fprint(c.out, approvalPlan)
-	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits()
+	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits() &&
+		run.file == run.settings && (picks == nil || !picks.Stale && !picks.Changed)
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
@@ -262,19 +308,31 @@ func (c cli) change(command string, args []string) error {
 		skipped = errors.New("pf cannot change every file; see the reasons above")
 	}
 	switch {
-	case *preview:
+	case run.preview:
 		fmt.Fprintln(c.out, "This was a preview. Nothing changed.")
 		return errors.Join(skipped, ready)
 	case ready != nil:
 		return fmt.Errorf("nothing changed. %w", ready)
 	case idle:
 		fmt.Fprintln(c.out, "There is nothing to do.")
-	case !*yes && !c.terminal:
+		if run.saves { // an apply still saves the models that it finds
+			c.command(run)
+			return skipped
+		}
+	case !run.yes && !c.terminal:
 		return errors.New("nothing changed. Without a terminal, pf needs --yes to go on")
-	case !*yes:
-		fmt.Fprint(c.out, "Go on? [y/N] ")
+	case !run.yes:
+		question := "Go on? [y/N] "
+		if run.back {
+			question = "Go on? [y/N, or b to go back] "
+		}
+		fmt.Fprint(c.out, question)
 		answer, _ := bufio.NewReader(c.in).ReadString('\n')
-		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		if run.back && (answer == "b" || answer == "back") {
+			return errBack
+		}
+		if answer != "y" && answer != "yes" {
 			fmt.Fprintln(c.out, "Nothing changed.")
 			return nil
 		}
@@ -305,6 +363,25 @@ func (c cli) change(command string, args []string) error {
 			return errors.New("something changed in Codex since the plan, so pf did nothing. Try again")
 		}
 	}
+	if run.saves {
+		cfg, _ := config.Parse(run.settings)
+		if models.Preview(c.home, cfg).Lines() != picks.Lines() {
+			return errors.New("a harness has other models since the plan, so pf did nothing. Try again")
+		}
+		// This goes last, since the checks above ask the harnesses, and that takes time.
+		text, target, _, err := edit.Read(config.Path(c.home))
+		if err != nil {
+			return err
+		}
+		if text != run.file || target != run.target {
+			return errors.New("your settings changed since the plan, so pf did nothing. Try again")
+		}
+		if run.settings != run.file {
+			if err := edit.Write(target, run.settings); err != nil {
+				return err
+			}
+		}
+	}
 	now.Forget = forget
 	if err := now.Do(); err != nil {
 		return err
@@ -312,7 +389,11 @@ func (c cli) change(command string, args []string) error {
 	if left := approvals.Settle(); left != "" {
 		fmt.Fprintln(c.log, left)
 	}
-	if command == setup.Apply {
+	if run.saves {
+		if err := picks.Save(c.home); err != nil { // what the plan showed, also if a harness has a newer one by now
+			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
+		}
+	} else if command == setup.Apply {
 		if report, err := c.models(); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
 		} else if report.Changed {
@@ -331,6 +412,10 @@ func (c cli) change(command string, args []string) error {
 	case !idle:
 		fmt.Fprintln(c.out, "Done.")
 	}
+	if run.back && job.Changes > 0 { // without changes, a rollback undoes an older run
+		fmt.Fprintln(c.out, "To take this out of your harnesses again: pf rollback")
+	}
+	c.command(run)
 	if now.More && !job.Skipped { // it was cut off, and had skipped a file before that
 		return errors.New("a file that pf skipped earlier still has its hooks. Run `pf uninstall` again")
 	}
