@@ -1515,15 +1515,15 @@ func TestShow(t *testing.T) {
 	file := func(name string, p []Part) File {
 		return File{Harness: "claude", Title: "Claude Code", Path: "/h/" + name, Target: "/h/" + name, Parts: p}
 	}
-	same := file("same", parts(Present, Out))
+	same := file("same", parts(Present, Present))
 	linked := file("linked", parts(Present))
 	linked.Target = "/h/real"
 	noted := file("noted", parts(Present))
 	noted.Hint = "look here"
 	broken := file("broken", nil)
 	broken.Err = fs.ErrPermission
-	got := show("/h", []File{
-		same, file("some", parts(Present, Update, Present, Changed)), file("one", parts(Add, Present)), linked, noted, broken,
+	text, unchanged := show("/h", []File{
+		same, file("some", parts(Present, Update, Present, Changed)), file("one", parts(Add, Present)), file("out", parts(Out)), linked, noted, broken,
 		file("all", parts(Add)), file("twice", parts(Shared, Multiple, Gone, Taken)),
 	}, true)
 	want := `Claude Code: ~/some
@@ -1535,6 +1535,9 @@ func TestShow(t *testing.T) {
 Claude Code: ~/one
   a              add
   1 other stays as it is
+
+Claude Code: ~/out
+  a              out already
 
 Claude Code: ~/noted
   nothing changes
@@ -1558,7 +1561,31 @@ No change:
   Claude Code: ~/linked (the real file is ~/real)
 
 `
-	if got != want {
+	if got := text + unchanged; got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestSame: the text of two plans can be the same although they do other work.
+func TestSame(t *testing.T) {
+	plan := func(path, target, part string, state State) *Job {
+		f := File{Harness: "claude", Title: "Claude Code", Path: "/h/skills", Target: target, Parts: []Part{{part, state}, {"other", Update}}}
+		j := newJob("/h", record{}, []File{f, {Title: "Claude Code", Path: path, Target: path}})
+		j.text("the same text", "")
+		return j
+	}
+	first := plan("/h/a", "/h/skills", "unslop", Present)
+	if !first.Same(plan("/h/a", "/h/skills", "unslop", Present)) {
+		t.Error("a plan is not the same as itself")
+	}
+	for what, other := range map[string]*Job{
+		"another part":   plan("/h/a", "/h/skills", "correct", Present),
+		"another state":  plan("/h/a", "/h/skills", "unslop", Out),
+		"another file":   plan("/h/b", "/h/skills", "unslop", Present),
+		"another target": plan("/h/a", "/h/real", "unslop", Present),
+	} {
+		if first.Same(other) {
+			t.Errorf("%s counts as the same", what)
+		}
 	}
 }

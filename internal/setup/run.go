@@ -169,6 +169,8 @@ type Job struct {
 	Forget  bool   // set it to give up on the files that a rollback cannot change
 	GaveUp  error  // why it gave up on files that the plan did not skip
 
+	unchanged string // the end of Text
+
 	home   string
 	files  []File
 	record record
@@ -200,6 +202,15 @@ func newJob(home string, r record, files []File) *Job {
 		}
 	}
 	return j
+}
+
+func (j *Job) text(changes, unchanged string) { j.Text, j.unchanged = changes+unchanged, unchanged }
+
+// Same reports whether two plans are for the same work. Text alone does not tell: it only counts some parts.
+func (j *Job) Same(other *Job) bool {
+	return j.Text == other.Text && slices.EqualFunc(j.files, other.files, func(a, b File) bool {
+		return a.Path == b.Path && a.Target == b.Target && slices.Equal(a.Parts, b.Parts)
+	})
 }
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
@@ -370,7 +381,8 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	r.Notes, r.SkillNotes = notes, skills
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.only = show(home, files, true), calls, only != ""
+	j.Calls, j.only = calls, only != ""
+	j.text(show(home, files, true))
 	j.noted = !sameJSON(notes, old) || !sameJSON(skills, oldSkills)
 	j.show(files)
 	return j, nil
@@ -426,7 +438,7 @@ func Remove(home string) (*Job, error) {
 	}
 	files = append(files, folders...)
 	j := newJob(home, r, files)
-	j.Text = show(home, files, false)
+	j.text(show(home, files, false))
 	j.show(files)
 	for _, name := range []string{notesFile, lastFile, "models.json", "models.md"} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
@@ -531,7 +543,8 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	}
 	files = append(files, folders...)
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.saved, j.undo, j.skills = show(home, files, false), calls, saved, undo, skills
+	j.Calls, j.saved, j.undo, j.skills = calls, saved, undo, skills
+	j.text(show(home, files, false))
 	for _, f := range files {
 		j.shown[f.Path] = f.Parts
 	}

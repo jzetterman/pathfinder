@@ -380,13 +380,10 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 	return f, c
 }
 
-// quiet are the states of a part that a run leaves alone, with nothing in it for a person to decide.
-var quiet = []State{Present, Out}
-
-// show writes the files of a job for a person: what changes, and what pf leaves although it would change it. The
-// rest is only counted, or named at the end if a file has nothing else.
+// show writes the files of a job for a person: what changes, and what is not as pf would have it. It only counts the
+// parts that are there already. A file with nothing else goes in unchanged, for the end of the plan.
 // hint tells how to put back a hook that the user changed.
-func show(home string, files []File, hint bool) string {
+func show(home string, files []File, hint bool) (text, unchanged string) {
 	real, err := filepath.EvalSymlinks(home) // the home folder can be a link too
 	if err != nil {
 		real = home
@@ -420,7 +417,7 @@ func show(home string, files []File, hint bool) string {
 		}
 		width, others := 13, 0
 		for _, p := range f.Parts {
-			if slices.Contains(quiet, p.State) {
+			if p.State == Present {
 				others++
 			} else {
 				width = max(width, len(p.Name))
@@ -432,7 +429,7 @@ func show(home string, files []File, hint bool) string {
 		}
 		fmt.Fprintln(&b, head)
 		for _, p := range f.Parts {
-			if slices.Contains(quiet, p.State) {
+			if p.State == Present {
 				continue
 			}
 			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
@@ -454,7 +451,7 @@ func show(home string, files []File, hint bool) string {
 		b.WriteString("\n")
 	}
 	if same.Len() > 0 {
-		fmt.Fprintf(&b, "No change:\n%s\n", &same)
+		unchanged = fmt.Sprintf("No change:\n%s\n", &same)
 	}
-	return b.String()
+	return b.String(), unchanged
 }

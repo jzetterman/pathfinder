@@ -426,7 +426,7 @@ func (c cli) do(run request) error {
 	if err != nil {
 		return err
 	}
-	if now == nil || now.Text != job.Text {
+	if now == nil || !now.Same(job) {
 		return errors.New("something changed since the plan, so pf did nothing. Try again")
 	}
 	if approvals = nil; !idle { // Codex can say something else by now, such as after an upgrade

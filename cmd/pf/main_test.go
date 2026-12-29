@@ -262,7 +262,7 @@ func TestCutOff(t *testing.T) {
 	tryAll(t, home, []try{{"apply --yes", "", "No change:\n  Claude Code: ~/.claude/settings.json\n", ""}, {"apply --forget", "", "", "do not know those options"}})
 	// Another program takes pf's place before the run is finished.
 	os.WriteFile(settings, []byte("{}"), 0o600)
-	tryAll(t, home, []try{{"uninstall --yes", "", "No change:\n  Claude Code: ~/.claude/settings.json\n", ""}, {"apply --yes", "", "Done.", ""}})
+	tryAll(t, home, []try{{"uninstall --yes", "", "guard          out already", ""}, {"apply --yes", "", "Done.", ""}})
 	reopen()
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
 	tryAll(t, home, []try{{"apply --yes", "", "This finishes it", "another program"}, {"rollback --yes", "", "Done.", ""}})
