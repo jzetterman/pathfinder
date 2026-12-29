@@ -36,7 +36,8 @@ pf install --set hooks.sync-main=on                    # any other setting
 - After the wizard, `pf` shows the command that makes the same choices on another machine. It leaves out
   what only the file can hold: `guard.deny`, and a list with a comma in one of its items.
 - `pf configure` shows a menu: harnesses, skills, guard rules, agent instructions and models. Choose one, and after its
-  questions you see the plan. To change a second part too, go back from the plan. `pf configure models` skips the menu.
+  questions you see the plan. `pf configure models` skips the menu. To change a
+  second part too, go back from the plan: that always leads to the menu.
 - `pf configure` takes the same options as `pf install`. After its questions, it shows the command that makes the same
   change.
 - The wizard of `pf install` does not ask for your name, timezone and writing style. They are in `pf configure`, under

@@ -307,6 +307,20 @@ func TestConfigure(t *testing.T) {
 	if out, _ := asked(home, []string{"", "", "Ada", "", "", "n"}, "configure", "instructions"); !strings.Contains(out, "Your name (now Ada O'Neil; Enter keeps it)") {
 		t.Errorf("it does not say what the name is:\n%s", out)
 	}
+	// From the plan of one part, "b" leads to the menu.
+	if out, err := asked(home, []string{"2", "", "", "b", "2", "0", "n"}, "configure", "models"); err != nil ||
+		!strings.Contains(out, "What do you want to change?") || !strings.Contains(out, "Models              hard none") || strings.Contains(out, "\x1b") {
+		t.Errorf("%v\n%q", err, out)
+	}
+	// The field shows a tab as a space. That is no change.
+	old := config.Default()
+	old.Instructions.Name, old.Instructions.Style = "Ada", "Use\tshort sentences."
+	start := newAnswers(home, old)
+	a := *start
+	a.each, a.instructions.Name, a.instructions.Style = true, "", "Use short sentences."
+	if got := a.settings(old, start).Instructions; got.Style != old.Instructions.Style || got.Name != "" {
+		t.Errorf("%+v", got)
+	}
 	// The options do the same.
 	if _, err := asked(home, nil, "configure", "--name", " Ada ", "--yes"); err != nil || mustLoad(t, home).Instructions.Name != "Ada" {
 		t.Errorf("spaces around a name: %v", err)

@@ -92,6 +92,7 @@ func (c cli) install(command string, args []string) error {
 		if err := c.do(run); !errors.Is(err, errBack) {
 			return err
 		}
+		part = "" // from here on the menu, to change another part too
 	}
 }
 

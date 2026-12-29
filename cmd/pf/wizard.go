@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -113,7 +114,17 @@ func (a *answers) settings(cfg config.Config, was *answers) config.Config {
 	for i, rule := range rules {
 		*rule.of(&cfg) = slices.Contains(a.rules, i)
 	}
-	cfg.Guard.Root, cfg.Instructions, cfg.Models = a.root, a.instructions, a.models
+	cfg.Guard.Root, cfg.Models, cfg.Instructions.Enabled = a.root, a.models, a.instructions.Enabled
+	about, is, old := &cfg.Instructions, a.instructions, was.instructions
+	for _, line := range []struct {
+		of       *string
+		now, was string
+	}{{&about.Name, is.Name, old.Name}, {&about.Timezone, is.Timezone, old.Timezone}, {&about.Style, is.Style, old.Style}} {
+		field := textinput.New() // it shows a tab as a space, which is not a change that a person made
+		if field.SetValue(line.was); line.now != line.was && line.now != field.Value() {
+			*line.of = line.now
+		}
+	}
 	return cfg
 }
 
@@ -185,12 +196,16 @@ func (c cli) askPart(a *answers, cfg config.Config, given string) error {
 		Title("What do you want to change?").
 		Description("Nothing is written before you say yes to the plan.").
 		Value(&a.part)
+	var shown []huh.Option[string]
 	rows := func() bool {
 		var options []huh.Option[string]
 		for _, part := range parts {
 			options = append(options, huh.NewOption(c.fit(fmt.Sprintf("%-18s  %s", part.title, part.now(c, a))), part.name))
 		}
-		menu.Options(options...)
+		if !slices.Equal(options, shown) { // huh also asks after each key, and new options move the cursor
+			shown = options
+			menu.Options(options...)
+		}
 		return false
 	}
 	rows()
@@ -362,7 +377,11 @@ func (c cli) show(pages ...*huh.Group) (err error) {
 	keys.Select.Submit, keys.MultiSelect.Submit, keys.Input.Submit = next, next, next
 	keys.Select.Filter = key.NewBinding() // without a key, huh cannot turn it on again
 	keys.MultiSelect.Toggle = key.NewBinding(key.WithKeys("space", "x"), key.WithHelp("space", "choose"))
-	err = huh.NewForm(pages...).WithKeyMap(keys).WithTheme(huh.ThemeFunc(huh.ThemeBase16)).
+	theme := huh.ThemeBase16
+	if plain() {
+		theme = func(bool) *huh.Styles { return &huh.Styles{} } // no color codes
+	}
+	err = huh.NewForm(pages...).WithKeyMap(keys).WithTheme(huh.ThemeFunc(theme)).
 		WithInput(c.in).WithOutput(c.out).WithAccessible(plain()).
 		// A page that is too tall for the window makes the normal screen redraw without end.
 		WithViewHook(func(v tea.View) tea.View { v.AltScreen = true; return v }).Run()
