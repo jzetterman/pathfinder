@@ -63,7 +63,7 @@ and ask what to use.
 Codex, that means that it does not inherit your conversation. Give it the path of the request and
 of the copy.
 
-**It is the other harness.** Run its command from the copy, in the background or with a long time
+**It is another harness.** Run its command from the copy, in the background or with a long time
 limit. It takes minutes. If your sandbox blocks the network, ask the user to let this command
 run outside it.
 
@@ -75,6 +75,10 @@ cd "$dir/work" && codex exec --sandbox read-only --skip-git-repo-check --ephemer
 # Claude Code: it can only read and search, and it loads no hooks, plugins or MCP servers of the user's
 cd "$dir/work" && claude -p --restricted --safe-mode --strict-mcp-config --tools Read,Grep,Glob \
   --no-session-persistence --model <model> --effort <effort> < "$dir/request.md" > "$dir/review.md"
+
+# Grok: it can only read and search
+cd "$dir/work" && grok --prompt-file "$dir/request.md" --tools read_file,grep,list_dir \
+  --deny 'MCPTool(*)' --model <model> --effort <effort> > "$dir/review.md"
 ```
 
 Leave out `--effort` if the table says `default`. These options prevent accidents. They are not a wall:

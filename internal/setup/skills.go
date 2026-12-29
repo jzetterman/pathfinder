@@ -242,7 +242,7 @@ func (c skillChange) on() (now content, state State) {
 // skillDirs gives the folders in which a harness looks for a user's skills. pf writes to the first one.
 func (h harness) skillDirs(home string) []string {
 	own := filepath.Join(h.root(home), "skills")
-	if h.name == "codex" { // its own folder still works, but its documentation names only the shared one
+	if h.name != "claude" { // the other ones read the shared folder too, and Codex's documentation names only that one
 		return []string{filepath.Join(home, ".agents/skills"), own}
 	}
 	return []string{own}
@@ -250,8 +250,11 @@ func (h harness) skillDirs(home string) []string {
 
 // planSkills works out the changes that give a harness the skills that are on. only is the one part
 // to put back, or "". done has what the run does with each folder so far.
-func (h harness) planSkills(home, only string, on []string, files Notes, notes skillNotes, done map[string]State) (f File, changes []skillChange) {
+func (h harness) planSkills(home, only string, on []string, files Notes, notes skillNotes, done map[string]State, grok grok) (f File, changes []skillChange) {
 	dirs := h.skillDirs(home)
+	if h.name == "grok" && grok.reads[skillCell] { // after the shared folder, so a skill there would hide the user's own
+		dirs = append(dirs, filepath.Join(home, claudeFolder, "skills"))
+	}
 	f = File{Harness: h.name, Title: h.title, Path: dirs[0]}
 	target, err := edit.Real(filepath.Join(dirs[0], skillFile))
 	if f.Target, f.Err = filepath.Dir(target), err; err != nil {
@@ -280,7 +283,7 @@ func (h harness) planSkills(home, only string, on []string, files Notes, notes s
 			state = Odd
 		case err != nil:
 			state = Taken
-		case now == nil && note == nil && taken(dirs[1:], name):
+		case now == nil && note == nil && notes.taken(dirs[1:], name):
 			state = Taken
 		case now == nil && (note == nil || anew || only != ""):
 			state = Add
@@ -316,11 +319,15 @@ func scripts(dir string, files content) (names []string) {
 	return names
 }
 
-// taken reports whether one of the folders has something with the skill's name.
-func taken(dirs []string, name string) bool {
+// taken reports whether one of the folders has something with the skill's name that pf did not put there.
+func (n skillNotes) taken(dirs []string, name string) bool {
 	return slices.ContainsFunc(dirs, func(dir string) bool {
-		_, err := os.Lstat(filepath.Join(dir, name))
-		return err == nil
+		at, err := edit.Real(filepath.Join(dir, name))
+		if err == nil && n[at] == nil {
+			_, err = os.Lstat(at)
+			return err == nil
+		}
+		return false
 	})
 }
 
@@ -333,14 +340,14 @@ func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
 
 // dropSkills works out how to take out the skills that the settings do not name any more, and adds
 // them to files.
-func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]State, files []File) ([]File, []skillChange) {
+func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]State, files []File, grok grok) ([]File, []skillChange) {
 	var changes []skillChange
 	auto := slices.Contains(cfg.Harnesses, config.Auto)
 	on := cfg.Skills.On()
 	for _, at := range slices.Sorted(maps.Keys(n)) {
 		note := n[at]
 		h := called(note.Harness)
-		wanted := slices.Contains(on, note.Name) && (auto || h.chosen(home, cfg))
+		wanted := slices.Contains(on, note.Name) && (auto || h.chosen(home, cfg)) && !grok.has(h, skillCell) || grok.skips(h)
 		if _, handled := done[at]; handled || wanted {
 			continue
 		}

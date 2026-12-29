@@ -103,7 +103,7 @@ func encode(value any) string {
 
 func (h *Hook) guard(e Event) Result {
 	project := ""
-	if h.agent == "" || h.agent == "claude" { // another harness can inherit the variable
+	if h.agent != "codex" { // it can inherit the variable. Grok sets it too
 		project = os.Getenv("CLAUDE_PROJECT_DIR")
 	}
 	g := &guard{cfg: h.cfg.Guard, home: h.home}
@@ -121,6 +121,7 @@ type Event struct {
 	Session string
 	Prompt  string
 	Input   map[string]any
+	Reason  string // why the turn ended; only Grok says so
 }
 
 func readEvent(r io.Reader) (Event, error) {
@@ -129,6 +130,7 @@ func readEvent(r io.Reader) (Event, error) {
 		Session string `json:"session_id"`
 		Prompt  any    `json:"prompt"`
 		Input   any    `json:"tool_input"`
+		Reason  any    `json:"reason"`
 	}
 	data, err := io.ReadAll(io.LimitReader(r, maxEvent+1))
 	if err == nil && len(data) > maxEvent {
@@ -145,6 +147,12 @@ func readEvent(r io.Reader) (Event, error) {
 	e := Event{Cwd: raw.Cwd, Session: raw.Session}
 	e.Prompt, _ = raw.Prompt.(string)
 	e.Input, _ = raw.Input.(map[string]any)
+	e.Reason, _ = raw.Reason.(string)
+	// Grok sends a call to an MCP tool as {"tool_name": NAME, "tool_input": what the tool gets}. With another field
+	// next to these, it is not that, and no call can hide the field this way.
+	if inner, ok := e.Input["tool_input"].(map[string]any); ok && len(e.Input) == 2 && e.Input["tool_name"] != nil {
+		e.Input = inner
+	}
 	if e.Cwd == "" {
 		e.Cwd, err = os.Getwd()
 	}
@@ -179,7 +187,7 @@ func (e Event) paths() (out []string) {
 			out = append(out, p)
 		}
 	}
-	for _, key := range []string{"file_path", "path", "notebook_path", "target_file", "target_notebook"} {
+	for _, key := range []string{"file_path", "path", "notebook_path", "target_file", "target_notebook", "target_directory"} {
 		p, _ := e.Input[key].(string)
 		add(p)
 	}

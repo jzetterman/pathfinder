@@ -132,7 +132,7 @@ func (h *Hook) turnStart(e Event) Result {
 // if the agent's shell is elsewhere by then. A failure keeps the agent working, twice at
 // most.
 func (h *Hook) stop(e Event) Result {
-	if !h.cfg.Hooks.Check || e.Session == "" {
+	if !h.cfg.Hooks.Check || e.Session == "" || e.Reason != "" && e.Reason != "end_turn" { // Grok also calls it as it closes
 		return Result{}
 	}
 	s := loadSession(h.home, e.Session)

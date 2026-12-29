@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,7 +59,7 @@ type list struct {
 // readers read the list that each harness keeps on disk. The harness refreshes it by itself, so pf
 // never uses the network. The files are private to the harness and can change. pf then has no
 // list, and keeps the models that it had.
-var readers = map[string]func(folder string) ([]model, time.Time, error){"claude": readClaude, "codex": readCodex}
+var readers = map[string]func(folder string) ([]model, time.Time, error){"claude": readClaude, "codex": readCodex, "grok": readGrok}
 
 func read(home string, place setup.Place) *list {
 	l := &list{place: place}
@@ -122,6 +123,22 @@ func readClaude(folder string) (models []model, saved time.Time, err error) {
 	return models, saved, err
 }
 
+// readCache reads the one file in which a harness keeps its list.
+func readCache(folder string, into any) error {
+	path := filepath.Join(folder, "models_cache.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return errNoList
+	}
+	if err == nil {
+		err = json.Unmarshal(data, into)
+	}
+	if err != nil {
+		return unreadable(path, err)
+	}
+	return nil
+}
+
 func readCodex(folder string) (models []model, saved time.Time, err error) {
 	var f struct {
 		FetchedAt time.Time `json:"fetched_at"`
@@ -135,16 +152,8 @@ func readCodex(folder string) (models []model, saved time.Time, err error) {
 			}
 		}
 	}
-	path := filepath.Join(folder, "models_cache.json")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, saved, errNoList
-	}
-	if err == nil {
-		err = json.Unmarshal(data, &f)
-	}
-	if err != nil {
-		return nil, saved, unreadable(path, err)
+	if err := readCache(folder, &f); err != nil {
+		return nil, saved, err
 	}
 	for _, m := range f.Models {
 		family, version := split(m.Slug)
@@ -160,6 +169,38 @@ func readCodex(folder string) (models []model, saved time.Time, err error) {
 			efforts = nil
 		}
 		models = append(models, model{m.Slug, family, version, efforts, m.Visibility != "list", gone, numbers(string(m.Needs))})
+	}
+	return models, f.FetchedAt, nil
+}
+
+func readGrok(folder string) (models []model, saved time.Time, err error) {
+	var f struct {
+		FetchedAt time.Time `json:"fetched_at"`
+		Models    map[string]struct {
+			Info struct {
+				Hidden  bool
+				Effort  *bool                    `json:"supports_reasoning_effort"`
+				Efforts []struct{ Value string } `json:"reasoning_efforts"`
+			}
+		}
+	}
+	if err := readCache(folder, &f); err != nil {
+		return nil, saved, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(f.Models)) {
+		info := f.Models[id].Info
+		family, version := split(id)
+		var efforts []string
+		if info.Effort != nil && !*info.Effort {
+			efforts = []string{}
+		}
+		for _, e := range info.Efforts {
+			efforts = append(efforts, e.Value)
+		}
+		if slices.Contains(efforts, "") { // it calls them something else now
+			efforts = nil
+		}
+		models = append(models, model{id: id, family: family, version: version, efforts: efforts, hidden: info.Hidden})
 	}
 	return models, f.FetchedAt, nil
 }

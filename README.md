@@ -1,11 +1,11 @@
 # pathfinder
 
-One setup for your coding agents: hooks, skills and rules for Claude Code, Codex and
+One setup for your coding agents: hooks, skills and rules for Claude Code, Codex, Grok and
 other harnesses, in one program called `pf`.
 
 **Not finished.** Version 2.0 is not out. Until then, any [release](https://github.com/jzetterman/pathfinder/releases)
 is a test version. So far `pf` adds its hooks, instructions and skills to Claude
-Code and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
+Code, Codex and Grok, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 
 ## Install
@@ -130,13 +130,18 @@ Each of them needs `--yes` when there is no terminal to ask in.
   for you, through Codex, as the `/hooks` screen does. It approves nothing else: a hook of yours keeps
   the approval it had, also when it moves up because one of `pf`'s goes. A hook that you turned off in
   Codex stays off. If Codex does not answer, `pf` says so, and you approve them in `/hooks`.
-- `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count, as they do for the harnesses. If your `codex` command is
+- Grok also reads the hooks, instructions and skills in `~/.claude`. So if `pf` sets up Claude Code there, it adds nothing
+  to Grok, and the plan says so. If you turned a part of that off in Grok, with `[compat.claude]` in its `config.toml` or
+  with a variable such as `GROK_CLAUDE_HOOKS_ENABLED`, `pf` gives Grok that part. After a change there, run `pf apply`.
+- In a folder that is new to Grok, it asks whether you trust it. Until you say yes, Grok runs no hooks there, so nothing
+  is guarded or checked. A run with `grok -p` does not wait for that.
+- `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` count, as they do for the harnesses. If your `codex` command is
   a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
 
 ## Instructions
 
 `pf` adds a short text to the file that a harness reads in every session: `CLAUDE.md` for Claude Code and
-`AGENTS.md` for Codex. It tells agents how to work with you: lead with the answer, check before they say that something
+`AGENTS.md` for Codex and Grok. It tells agents how to work with you: lead with the answer, check before they say that something
 works, ask before a merge or a deploy, keep secrets out of sight.
 
 ```sh
@@ -183,10 +188,10 @@ pf config set skills.enabled off        # none of them
 pf apply                                # add them, or take them out
 ```
 
-- They go to `~/.claude/skills` for Claude Code, and to `~/.agents/skills` for Codex. Other agents read that second
-  folder too.
+- They go to `~/.claude/skills` for Claude Code, and to `~/.agents/skills` for Codex and Grok. Other agents read that
+  second folder too.
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
-  older `~/.codex/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
+  older `~/.codex/skills`, and for Grok in `~/.grok/skills` and `~/.claude/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
 - A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
   `pf`'s back, and `pf rollback` undoes that. If you changed `pf`'s version by then, the
   rollback waits: move that one away, and run it again to get your older one.
@@ -207,7 +212,8 @@ pf config set models.quick none                # no model: agents do that work t
 ```
 
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews
-  and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why.
+  and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why. Grok
+  comes last.
 - A name without a version is a family, such as `opus` or `sol`. A job that names one
   stays in that family and that harness. `pf models` lists the families you have.
 - The harness decides which account pays. A new version can cost more than the old one. `pf models` shows what a job
@@ -215,7 +221,7 @@ pf config set models.quick none                # no model: agents do that work t
 - `pf` never goes back to an older version by itself, unless the harness retires the
   new one or cannot run it, or you ban it or ask for an effort that it does not have.
 - It never changes the model of your own session, and it never picks one in `guard.banned-models`.
-- `pf` reads the lists that Claude Code and Codex keep on your disk, and does not use the network. These
+- `pf` reads the lists that Claude Code, Codex and Grok keep on your disk, and does not use the network. These
   files are not a public format. If one changes, the jobs keep the models that they have.
 - Agents read the result in `~/.local/state/pathfinder/models.md`.
 
@@ -261,7 +267,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 `guard.deny` is the one setting that only the file can change. These are the defaults:
 
 ```toml
-harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex"
+harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex", "grok"
 
 [instructions]
 enabled = true         # add the text that agents read

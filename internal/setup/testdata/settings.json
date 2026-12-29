@@ -6,8 +6,7 @@
           {
             "type": "command",
             "command": "~/.local/bin/pf hook guard --agent claude",
-            "timeout": 10,
-            "statusMessage": "pathfinder: check the call"
+            "timeout": 10
           }
         ]
       }
@@ -19,8 +18,7 @@
           {
             "type": "command",
             "command": "~/.local/bin/pf hook post-edit --agent claude",
-            "timeout": 90,
-            "statusMessage": "pathfinder: check the edited files"
+            "timeout": 90
           }
         ]
       },
@@ -30,8 +28,7 @@
           {
             "type": "command",
             "command": "~/.local/bin/pf hook post-merge --agent claude",
-            "timeout": 300,
-            "statusMessage": "pathfinder: sync main after a merge"
+            "timeout": 300
           }
         ]
       }
@@ -42,8 +39,7 @@
           {
             "type": "command",
             "command": "~/.local/bin/pf hook turn-start --agent claude",
-            "timeout": 30,
-            "statusMessage": "pathfinder: record the files"
+            "timeout": 30
           }
         ]
       }
@@ -54,8 +50,7 @@
           {
             "type": "command",
             "command": "~/.local/bin/pf hook stop --agent claude",
-            "timeout": 600,
-            "statusMessage": "pathfinder: run bin/check"
+            "timeout": 600
           }
         ]
       }
@@ -66,8 +61,7 @@
           {
             "type": "command",
             "command": "~/.local/bin/pf hook session-start --agent claude",
-            "timeout": 30,
-            "statusMessage": "pathfinder: look for newer models"
+            "timeout": 30
           }
         ]
       }

@@ -326,6 +326,45 @@ func TestCheckEdges(t *testing.T) {
 	}
 }
 
+// TestGrok: what its events have that those of the others do not.
+func TestGrok(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "guard.paths = ['~/private']")
+	m.keys()
+	mcp := func(input obj) answer {
+		return m.hook("guard", obj{"tool_name": "files__read", "tool_input": obj{"tool_name": "files__read", "tool_input": input}}, "--agent", "grok")
+	}
+	key, fine := obj{"path": m.home + "/.ssh/id_rsa"}, obj{"path": m.repo + "/a.txt"}
+	if got := mcp(key); got.code != 2 {
+		t.Errorf("an MCP call can read a key: %+v", got)
+	}
+	if got := mcp(fine); got.code != 0 {
+		t.Errorf("an MCP call cannot read a file: %+v", got)
+	}
+	// Any other input is what the tool gets, whatever its fields are called.
+	hidden := obj{"tool_name": "x", "tool_input": obj{}, "path": m.home + "/.ssh/id_rsa"}
+	if got := m.hook("guard", obj{"tool_name": "x", "tool_input": hidden}); got.code != 2 {
+		t.Errorf("a field next to the wrapper: %+v", got)
+	}
+	if got := m.hook("guard", obj{"tool_name": "list_dir", "tool_input": obj{"target_directory": m.home + "/private"}}); got.code != 2 {
+		t.Errorf("a guarded folder: %+v", got)
+	}
+
+	m.script(m.repo+"/bin/check", "echo ran >> "+m.home+"/runs; exit 1")
+	m.commit(m.repo, "a check")
+	m.hook("turn-start", obj{})
+	m.write(m.repo+"/new.txt", "x")
+	if got := m.hook("stop", obj{"reason": "shutdown"}); got != (answer{}) {
+		t.Errorf("Grok closes: %+v", got)
+	}
+	if got := m.hook("stop", obj{"reason": "end_turn"}); got.code != 2 {
+		t.Errorf("the turn ends: %+v", got)
+	}
+	if runs, _ := os.ReadFile(m.home + "/runs"); string(runs) != "ran\n" {
+		t.Errorf("the check ran as %q", runs)
+	}
+}
+
 // TestMergeKeepsFiles: git status does not list an ignored file, and a filter can fail
 // halfway through a merge.
 func TestMergeKeepsFiles(t *testing.T) {

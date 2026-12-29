@@ -27,8 +27,10 @@ func newHome(t *testing.T, ready bool) string {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("CODEX_HOME", "")
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
+		"GROK_CLAUDE_SKILLS_ENABLED"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv("PATH", "")
 	os.Mkdir(home+"/.claude", 0o755)
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)

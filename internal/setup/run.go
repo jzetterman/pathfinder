@@ -306,6 +306,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	var files []File
 	calls := false
 	text, textErr := Instructions(home, cfg)
+	grok := grokNow(home, cfg)
 	done := map[string]File{} // what the run does with each real file that can have instructions
 	_, own, _, _ := edit.Read(ownRules(home))
 	var out []doc
@@ -313,7 +314,10 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != (part == block) || onlySkill) {
 			continue
 		}
-		if !h.chosen(home, cfg) {
+		if grok.skips(h.harness) {
+			continue
+		}
+		if !h.chosen(home, cfg) || grok.has(h.harness, h.cell()) {
 			out = append(out, h)
 			continue
 		}
@@ -346,8 +350,12 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			notes[f.Path] = c.NoteAfter
 		}
 	}
+	if f := grok.file(home, cfg); f != nil && only == "" {
+		files = append(files, *f)
+	}
 	for _, h := range out {
-		if only != "" || auto && (!h.block || cfg.Instructions.Enabled) { // auto that does not find a harness is no choice of the user
+		twice := h.harness.chosen(home, cfg) && grok.has(h.harness, h.cell())
+		if only != "" || auto && !twice && (!h.block || cfg.Instructions.Enabled) { // auto that does not find a harness is no choice of the user
 			continue
 		}
 		notes.settle(h)
@@ -358,7 +366,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 				continue
 			}
 			f, c := h.takeOut(path, h.wants(text), note)
-			f.Out = true
+			f.Out, f.Twice = !twice, twice
 			if h.block && f.Target != "" {
 				done[f.Target] = f
 			}
@@ -378,10 +386,10 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	states := map[string]State{}
 	for _, h := range harnesses {
-		if !h.chosen(home, cfg) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
+		if !h.chosen(home, cfg) || grok.skips(h) || grok.has(h, skillCell) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
 			continue
 		}
-		f, changes := h.planSkills(home, only, cfg.Skills.On(), old, skills, states)
+		f, changes := h.planSkills(home, only, cfg.Skills.On(), old, skills, states, grok)
 		r.Skills = append(r.Skills, changes...)
 		if len(f.Parts) > 0 || f.Err != nil && cfg.Skills.Enabled {
 			files = append(files, f)
@@ -389,7 +397,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	if only == "" {
 		var changes []skillChange
-		files, changes = skills.dropSkills(home, cfg, states, files)
+		files, changes = skills.dropSkills(home, cfg, states, files, grok)
 		r.Skills = append(r.Skills, changes...)
 	}
 	r.Notes, r.SkillNotes = notes, skills
