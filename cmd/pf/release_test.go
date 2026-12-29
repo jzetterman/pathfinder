@@ -56,7 +56,7 @@ func TestInstallScript(t *testing.T) {
 	}{
 		{name: "first install", args: []string{"--yes", "--harness", "claude"}, ok: true, pf: "new",
 			want: []string{"Installed ", "is not on your PATH", "Done."}},
-		{name: "without a terminal", pf: "new", want: []string{"Installed ", "needs --yes"}},
+		{name: "without a terminal", args: []string{"--harness", "claude"}, pf: "new", want: []string{"Installed ", "needs --yes"}},
 		{name: "an older pf is there", args: []string{"--dry-run"}, ok: true, pf: "new", before: func(home string) {
 			write(place(home), []byte("\x00path\tgithub.com/jzetterman/pathfinder/cmd/pf\n"), 0o755)
 		}},
