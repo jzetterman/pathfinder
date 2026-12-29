@@ -1,0 +1,88 @@
+#!/bin/sh
+# Installs pf, and starts `pf install`:
+#
+#   curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/install.sh | sh
+#
+# Options go to `pf install`:  curl ... | sh -s -- --yes --harness claude
+#
+# It puts one file in ~/.local/bin, and needs no root. Each release has its own copy of this script,
+# which installs that release.
+set -eu
+
+version= # bin/release fills this in
+
+fail() {
+  printf 'install.sh: %s\n' "$1" >&2
+  exit 1
+}
+
+# main holds everything, so half a download runs nothing.
+main() {
+  [ -n "$version" ] || fail "this copy has no version. Take the one from a release: https://github.com/jzetterman/pathfinder/releases"
+  [ -n "${HOME:-}" ] || fail "HOME is not set."
+
+  case "$(uname -s)" in
+    Linux) os=linux ;;
+    Darwin) os=darwin ;;
+    *) fail "pf runs on Linux and macOS. On Windows, run this in WSL2." ;;
+  esac
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) fail "there is no pf for this processor: $(uname -m)." ;;
+  esac
+  if [ "$os" = darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+    arch=arm64 # an Apple silicon Mac that runs this shell as an Intel program
+  fi
+
+  folder="$HOME/.local/bin"
+  pf="$folder/pf"
+  # Go writes this line in each program it builds, so there is no need to run a program that could be anything.
+  if [ -e "$pf" ] || [ -L "$pf" ]; then
+    if [ ! -f "$pf" ] || ! LC_ALL=C grep -a -q "path	github.com/jzetterman/pathfinder/cmd/pf" "$pf"; then
+      fail "$pf is another program. The hooks of your agents need that place. Move it away, and run this again."
+    fi
+  fi
+
+  from="${PF_RELEASES:-https://github.com/jzetterman/pathfinder/releases/download}/v$version" # a test sets the variable
+  file="pf-$os-$arch.gz"
+  temp="$(mktemp -d)"
+  new=
+  trap 'rm -rf "$temp" ${new:+"$new"}' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  printf 'Downloading pf %s for %s-%s\n' "$version" "$os" "$arch"
+  for name in "$file" checksums.txt; do
+    curl -fsSL --proto-redir '=https' -o "$temp/$name" "$from/$name" || fail "could not download $from/$name"
+  done
+  want="$(awk -v name="$file" '$2 == name { print $1 }' "$temp/checksums.txt")"
+  if command -v sha256sum >/dev/null 2>&1; then
+    have="$(sha256sum <"$temp/$file")"
+  else
+    have="$(shasum -a 256 <"$temp/$file")"
+  fi
+  if [ -z "$want" ] || [ "${have%% *}" != "$want" ]; then
+    fail "the download does not match its checksum, so nothing was installed. Try again."
+  fi
+
+  mkdir -p "$folder"
+  new="$(mktemp "$folder/.pf.XXXXXX")"
+  gzip -dc "$temp/$file" >"$new"
+  chmod 755 "$new"
+  "$new" version >/dev/null || fail "pf does not run on this computer, so nothing was installed."
+  mv -f "$new" "$pf" # in one step, so an open session never calls half a program
+  new=
+  rm -rf "$temp"
+  printf 'Installed %s\n' "$pf"
+
+  first="$(command -v pf || true)"
+  if [ -z "$first" ]; then
+    printf '%s is not on your PATH. Add it in the settings of your shell. Until then, use the full name.\n' "$folder"
+  elif [ "$first" != "$pf" ]; then
+    printf 'When you type pf, your shell runs another program, %s. Put %s earlier on your PATH.\n' "$first" "$folder"
+  fi
+  printf '\n'
+  exec "$pf" install "$@"
+}
+
+main "$@"

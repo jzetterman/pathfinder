@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Builds the files of a release into a folder:
+#   bin/release VERSION [FOLDER [OS/ARCH...]]
+# The folder is dist when you do not name one. The release workflow runs this, and so does a test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! command -v go >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
+  exec mise exec -- "$0" "$@" # mise.toml has the Go version
+fi
+
+version="${1:-}"
+out="${2:-dist}"
+shift $(($# < 2 ? $# : 2))
+targets=("$@")
+[ $# -gt 0 ] || targets=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64)
+
+number='(0|[1-9][0-9]*)'
+if ! [[ "$version" =~ ^$number\.$number\.$number(-(alpha|beta|rc)\.$number)?$ ]]; then
+  echo 'usage: bin/release VERSION [FOLDER [OS/ARCH...]], with a version such as 2.0.0 or 2.0.0-beta.1' >&2
+  exit 1
+fi
+if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
+  echo "$out is not empty. Remove it first." >&2
+  exit 1
+fi
+mkdir -p "$out"
+
+export CGO_ENABLED=0
+for target in "${targets[@]}"; do
+  export GOOS="${target%/*}" GOARCH="${target#*/}"
+  file="$out/pf-$GOOS-$GOARCH"
+  go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$file" ./cmd/pf
+  gzip -9 -n "$file"
+done
+
+# The licenses of all that is in the program ask for a copy of their text next to it.
+licenses() {
+  local module folder file found
+  printf 'pf\n\n'
+  cat LICENSE
+  printf '\n%s\n\nGo\n\n' "$line"
+  cat "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS"
+  for target in "${targets[@]}"; do
+    GOOS="${target%/*}" GOARCH="${target#*/}" go list -deps \
+      -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}' ./cmd/pf
+  done | sort -u | while IFS=$'\t' read -r module folder; do
+    [ -n "$module" ] || continue
+    printf '\n%s\n\n%s\n\n' "$line" "$module"
+    found=
+    for file in "$folder"/*; do
+      case "$(basename "$file" | tr '[:upper:]' '[:lower:]')" in
+        license* | licence* | copying* | notice* | patents*) cat "$file" && found=1 ;;
+      esac
+    done
+    [ -n "$found" ] || { echo "$module has no license file" >&2; exit 1; }
+  done
+}
+line='------------------------------------------------------------------------'
+licenses > "$out/licenses.txt"
+
+sed "s/^version=.*/version=$version/" install.sh > "$out/install.sh"
+
+cd "$out"
+sums="$(if command -v sha256sum >/dev/null 2>&1; then sha256sum -- *; else shasum -a 256 -- *; fi)"
+printf '%s\n' "$sums" > checksums.txt

@@ -6,6 +6,8 @@ paths and accounts of real people and companies out of it.
 | Path | What it is |
 |---|---|
 | `cmd/pf` | The command. `install.go` has the options of `pf install` and `pf configure`, `wizard.go` the questions |
+| `install.sh` | What people run to install a release. `TestInstallScript` runs it |
+| `bin/release` | Builds the files of a release |
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
@@ -40,5 +42,14 @@ Rules:
 
 Run `bin/check` before you finish.
 
-The Mac check on GitHub runs on an Intel Mac for now. Before a release, run `bin/check` and
-`go test -race ./...` on a Mac with Apple silicon too.
+The Mac check on GitHub runs on an Intel Mac for now.
+
+## Release
+
+1. Run `bin/check` and `go test -race ./...` on a Mac with Apple silicon.
+2. When the checks on `main` are green: `gh workflow run release.yml -f version=2.0.0-beta.1`. This makes a draft.
+3. Read the draft's notes and try its files.
+4. Publish it only when the maintainer says so: `gh release edit v2.0.0-beta.1 --draft=false --latest`. GitHub then makes the tag, and
+   locks the tag and the files. A number can never be used again, so a mistake needs a new one.
+
+Do not mark a beta as a pre-release before 2.0.0 is out: the address in `README.md` skips those.

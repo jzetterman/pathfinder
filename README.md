@@ -7,6 +7,26 @@ other harnesses, in one program called `pf`.
 Code and Codex, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 
+## Install
+
+This works from the first release on. It needs Linux or macOS, on Intel or ARM. On Windows, use WSL2.
+
+```sh
+curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/install.sh | sh
+```
+
+- The script puts one program in `~/.local/bin`, without root, and starts [`pf install`](#set-up). That shows its plan and
+  waits for your yes. If you say no, only the program is there.
+- Options go to `pf install`: `curl ... | sh -s -- --yes --harness claude`.
+- If another program called `pf` is in that place, the script stops. The hooks of your agents need the place, so move
+  the other one away first.
+- The script checks the download against the checksums of the release. That finds a damaged file, not a bad release.
+  GitHub also signs a record of the commit that built each file. To check it, download the file and
+  run `gh attestation verify FILE --repo jzetterman/pathfinder`.
+- Each release has its own copy of the script. For an older one, take the script from that release.
+- `pf version` shows which one you have. `licenses.txt` in the release has the licenses of the libraries in it.
+- To take it all out: `pf uninstall`, then delete `~/.local/bin/pf` and your settings in `~/.config/pathfinder`.
+
 ## Set up
 
 ```sh

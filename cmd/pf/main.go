@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -43,6 +44,7 @@ const usage = `usage: pf COMMAND
   instructions           show the text that pf adds to what your agents read
   config get [KEY]       show one setting, or all of them
   config set KEY VALUE   change one setting; a list takes commas
+  version                show which pf this is
   hook NAME              what the harnesses call; not for people
 
 install, configure, apply, rollback and uninstall show their plan and ask first. They also take:
@@ -54,6 +56,26 @@ install, configure, apply, rollback and uninstall show their plan and ask first.
 const configure = "configure"
 
 var lockLimit = 5 * time.Second
+
+// version is that of the release. bin/release fills it in, since Go itself ignores a v2 tag on a module path
+// without /v2.
+var version string
+
+// versionText tells which pf this is: the release, or the commit of a build from source.
+func versionText() string {
+	if version != "" {
+		return "pf " + version
+	}
+	commit := "an unknown commit"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				commit = s.Value[:min(12, len(s.Value))]
+			}
+		}
+	}
+	return "pf, built from source at " + commit
+}
 
 func main() {
 	args := os.Args[1:]
@@ -99,6 +121,9 @@ func (c cli) run(args []string) error {
 	switch {
 	case command == "help" || command == "-h" || command == "--help":
 		fmt.Fprint(c.out, usage)
+		return nil
+	case command == "version" || command == "--version":
+		fmt.Fprintln(c.out, versionText())
 		return nil
 	case command == "install" || command == configure:
 		return c.install(command, args[1:])
