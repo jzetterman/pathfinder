@@ -226,7 +226,7 @@ func (c cli) command(run request) {
 	case strings.HasPrefix(run.again, "pf "+configure):
 		fmt.Fprintf(c.out, "To make this change without questions:\n  %s\n", run.again)
 	case run.again != "":
-		fmt.Fprintf(c.out, "To set up another machine like this one:\n  %s\nTo change one part later: pf configure\n", run.again)
+		fmt.Fprintf(c.out, "To change one part later: pf configure\nTo set up another machine like this one:\n  %s\n", run.again)
 	}
 }
 
