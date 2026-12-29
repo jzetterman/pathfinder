@@ -11,6 +11,7 @@ settings.
 
 ```sh
 pf install            # ask, show the plan, and do it after your yes
+pf configure          # later: change one part of it
 ```
 
 The first question is whether you want the recommended setup or to choose each part: harnesses, skills, guard rules
@@ -23,7 +24,8 @@ pf install --yes                                       # the recommended setup
 pf install --harness claude --no-skill full-stop
 pf install --no-skill all --skill unslop,peer-review   # only these two; the order counts
 pf install --guard root=pkexec,signing=on --model review="codex/sol high"
-pf install --set instructions.name=Ada                 # any other setting
+pf install --name Ada --timezone Europe/Paris          # for agents to read; also --style
+pf install --set hooks.sync-main=on                    # any other setting
 ```
 
 - `pf install` keeps what you do not mention. So you can run it again to change something. The
@@ -33,13 +35,20 @@ pf install --set instructions.name=Ada                 # any other setting
 - If you leave the harnesses as `pf` found them, it also sets up one that you install later, at the next `pf apply`.
 - After the wizard, `pf` shows the command that makes the same choices on another machine. It leaves out
   what only the file can hold: `guard.deny`, and a list with a comma in one of its items.
+- `pf configure` shows a menu: harnesses, skills, guard rules, agent instructions and models. Choose one, and after its
+  questions you see the plan. `pf configure models` skips the menu. To change a
+  second part too, go back from the plan: that always leads to the menu.
+- `pf configure` takes the same options as `pf install`. After its questions, it shows the command that makes the same
+  change.
+- The wizard of `pf install` does not ask for your name, timezone and writing style. They are in `pf configure`, under
+  agent instructions.
 - `pf rollback` takes back what it did to the harnesses. Your settings stay.
 - Set `ACCESSIBLE=1` for plain questions that a screen reader can read. There is no way back to an earlier question
-  in that mode, other than from the plan.
+  in that mode, other than from the plan. An empty answer keeps your name as it is; to take it out, use `--name=`.
 
 ## Add the hooks, instructions and skills
 
-`pf install` does this for you. After a change to your settings, `pf apply` does it again.
+`pf install` and `pf configure` do this for you. After a change in the file, or with `pf config set`, use `pf apply`:
 
 ```sh
 pf apply --dry-run    # show the plan
@@ -87,12 +96,10 @@ Each of them needs `--yes` when there is no terminal to ask in.
 works, ask before a merge or a deploy, keep secrets out of sight.
 
 ```sh
-pf instructions                               # show the text
-pf config set instructions.name Ada           # agents know your name
-pf config set instructions.timezone "Europe/Paris"
-pf config set instructions.style "Write in British English."
-pf config set instructions.enabled off        # do without the text
-pf apply                                      # put a change in place
+pf instructions                         # show the text
+pf configure instructions               # answer questions about it: your name, timezone and writing style
+pf configure --name Ada --timezone Europe/Paris --style "Write in British English."
+pf configure --set instructions.enabled=off   # do without the text
 ```
 
 - The text is one block between two marked lines. Your own text around it stays as it is, and the block tells

@@ -5,7 +5,7 @@ paths and accounts of real people and companies out of it.
 
 | Path | What it is |
 |---|---|
-| `cmd/pf` | The command. `install.go` has the options, `wizard.go` the questions |
+| `cmd/pf` | The command. `install.go` has the options of `pf install` and `pf configure`, `wizard.go` the questions |
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
 | `internal/config` | The settings file, its defaults, and `pf config` |
@@ -34,8 +34,8 @@ Rules:
 - A skill goes to every user too: no names, paths or habits of one person, and no command that they may not have
   without saying so. A new one needs a field in `config.Skills` and a row in `README.md`. One that is adapted from
   other work keeps its license next to it.
-- The wizard only fills in settings that an option can set too. `TestEveryAnswerHasAnOption` checks it. A new skill
-  needs a line in `wizard.go`.
+- The wizard only fills in settings that an option can set too. `TestEveryAnswerHasAnOption` and
+  `TestSameChangeWithOptions` check it. A new skill needs a line in `wizard.go`.
 - A change to a setting, a skill or a hook changes `README.md` in the same pull request.
 
 Run `bin/check` before you finish.

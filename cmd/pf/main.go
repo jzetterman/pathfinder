@@ -30,7 +30,10 @@ const usage = `usage: pf COMMAND
       --no-skill LIST    turn these off
       --guard NAME=VALUE such as root=pkexec,signing=on
       --model JOB=MODEL  such as review="codex/sol high"
+      --name NAME        yours, for agents to read; also --timezone and --style, which is how they should write
       --set KEY=VALUE    any other setting; see pf config get
+  configure [PART]       change one part of that: harnesses, skills, guard, instructions or models. Without a part, it
+                         asks for one. It also takes the options of install
   apply                  add pf's hooks, instructions and skills to each harness
       --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply
@@ -42,10 +45,13 @@ const usage = `usage: pf COMMAND
   config set KEY VALUE   change one setting; a list takes commas
   hook NAME              what the harnesses call; not for people
 
-install, apply, rollback and uninstall show their plan and ask first. They also take:
+install, configure, apply, rollback and uninstall show their plan and ask first. They also take:
   --dry-run              only show the plan
   --yes                  do not ask
 `
+
+// configure is the command that changes one part of the settings.
+const configure = "configure"
 
 var lockLimit = 5 * time.Second
 
@@ -86,7 +92,7 @@ type cli struct {
 
 func (c cli) run(args []string) error {
 	command := strings.Join(args[:min(1, len(args))], "")
-	changes := slices.Contains([]string{"install", setup.Apply, setup.Rollback, setup.Uninstall}, command)
+	changes := slices.Contains([]string{"install", configure, setup.Apply, setup.Rollback, setup.Uninstall}, command)
 	if open, _ := setup.Cut(c.home); open != "" && !changes {
 		fmt.Fprintln(c.log, "pf: "+setup.Ways(open)+".")
 	}
@@ -94,8 +100,8 @@ func (c cli) run(args []string) error {
 	case command == "help" || command == "-h" || command == "--help":
 		fmt.Fprint(c.out, usage)
 		return nil
-	case command == "install":
-		return c.install(args[1:])
+	case command == "install" || command == configure:
+		return c.install(command, args[1:])
 	case changes:
 		return c.change(command, args[1:])
 	case command == "models" && len(args) == 1:
@@ -227,7 +233,8 @@ type request struct {
 	saves          bool
 	target         string // the real file, behind any link
 	file, settings string
-	back           bool // a person can go back to the wizard
+	back           bool   // a person can go back to the wizard
+	again          string // the command that makes the same choices
 }
 
 var errBack = errors.New("the user wants to go back")

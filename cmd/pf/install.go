@@ -13,10 +13,21 @@ import (
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
-// install takes the choices from the options, or from a person in the wizard. It shows them in the plan
-// of an apply, and after one yes it saves the settings and applies them.
-func (c cli) install(args []string) error {
+// install does "pf install", and "pf configure" too, which asks about one part. It takes the choices from the
+// options, or from a person in the wizard. It shows them in the plan of an apply, and after one yes it saves the
+// settings and applies them.
+func (c cli) install(command string, args []string) error {
 	run := request{command: setup.Apply, saves: true}
+	part := ""
+	if command == configure && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		part, args = args[0], args[1:]
+		if !slices.Contains(partNames(), part) {
+			return fmt.Errorf("there is no part %q. The parts are: %s", part, strings.Join(partNames(), ", "))
+		}
+		if len(args) > 0 {
+			return errors.New("give a part to answer questions about it, or options to do without questions, not both")
+		}
+	}
 	if open, err := setup.Cut(c.home); err != nil || open != "" {
 		if err == nil {
 			err = errors.New(setup.Ways(open))
@@ -35,6 +46,9 @@ func (c cli) install(args []string) error {
 		return err
 	}
 	wizard := len(args) == 0 && c.terminal
+	if command == configure && len(args) == 0 && !c.terminal {
+		return errors.New("there is no terminal to ask in. Choose with options, such as `pf configure --model review=none --yes`")
+	}
 	if wizard {
 		if err := setup.Ready(c.home); err != nil { // before a person answers all the questions
 			return err
@@ -44,7 +58,12 @@ func (c cli) install(args []string) error {
 	a := *start
 	for {
 		if wizard {
-			if err := c.ask(&a, before); errors.Is(err, errQuit) {
+			ask := func() error { return c.ask(&a, before) }
+			if command == configure {
+				a.each = true
+				ask = func() error { return c.askPart(&a, before, part) }
+			}
+			if err := ask(); errors.Is(err, errQuit) {
 				fmt.Fprintln(c.out, "Nothing changed.")
 				return nil
 			} else if err != nil {
@@ -64,10 +83,16 @@ func (c cli) install(args []string) error {
 		if run.settings, err = setAll(run.file, config.Diff(before, after)); err != nil {
 			return err
 		}
-		run.back = wizard
+		if run.back = wizard; wizard {
+			run.again = asOptions(command, config.Default(), after)
+			if command == configure {
+				run.again = asOptions(command, before, after)
+			}
+		}
 		if err := c.do(run); !errors.Is(err, errBack) {
 			return err
 		}
+		part = "" // from here on the menu, to change another part too
 	}
 }
 
@@ -142,6 +167,9 @@ func installOptions(args []string, enabled bool, run *request) (chosen []config.
 	flags.Func("guard", "", pairs("guard.", true))
 	flags.Func("model", "", pairs("models.", false))
 	flags.Func("set", "", pairs("", false))
+	for _, about := range []string{"name", "timezone", "style"} {
+		flags.Func(about, "", func(text string) error { set("instructions."+about, text); return nil })
+	}
 	if err := flags.Parse(args); err != nil {
 		return nil, fmt.Errorf("%w\n\n%s", err, usage)
 	}
@@ -151,12 +179,20 @@ func installOptions(args []string, enabled bool, run *request) (chosen []config.
 	return chosen, nil
 }
 
-// asOptions gives the command that makes these choices on a machine without settings.
-func asOptions(cfg config.Config) string {
+// asOptions gives the command that changes the settings from one to the other. For a configure that changes
+// nothing, it gives "".
+func asOptions(command string, from, to config.Config) string {
+	words := []string{"pf " + command}
 	var on, off, guard, rest []string
-	for _, s := range config.Diff(config.Default(), cfg) {
+	changes := config.Diff(from, to)
+	if len(changes) == 0 && command == configure {
+		return ""
+	}
+	for _, s := range changes {
 		area, name, _ := strings.Cut(s.Key, ".")
 		switch {
+		case s.Key == "skills.enabled" && s.Value == "on": // before "--skill", which leaves out the others while this is off
+			words = append(words, "--set", s.Key+"="+s.Value)
 		case s.Key == "harnesses":
 			rest = append(rest, "--harness", quote(s.Value))
 		case area == "skills" && name != "enabled" && s.Value == "on":
@@ -165,13 +201,14 @@ func asOptions(cfg config.Config) string {
 			off = append(off, name)
 		case area == "guard" && !strings.Contains(s.Value, ","):
 			guard = append(guard, name+"="+s.Value)
+		case area == "instructions" && name != "enabled":
+			rest = append(rest, "--"+name, quote(s.Value))
 		case area == "models":
 			rest = append(rest, "--model", quote(name+"="+s.Value))
 		default:
 			rest = append(rest, "--set", quote(s.Key+"="+s.Value))
 		}
 	}
-	words := []string{"pf install"}
 	if len(on) > 0 {
 		words = append(words, "--skill", strings.Join(on, ","))
 	}
@@ -186,8 +223,11 @@ func asOptions(cfg config.Config) string {
 
 // command shows how to make the choices of the wizard again.
 func (c cli) command(run request) {
-	if cfg, err := config.Parse(run.settings); run.back && err == nil {
-		fmt.Fprintf(c.out, "To set up another machine like this one:\n  %s\n", asOptions(cfg))
+	switch {
+	case strings.HasPrefix(run.again, "pf "+configure):
+		fmt.Fprintf(c.out, "To make this change without questions:\n  %s\n", run.again)
+	case run.again != "":
+		fmt.Fprintf(c.out, "To change one part later: pf configure\nTo set up another machine like this one:\n  %s\n", run.again)
 	}
 }
 

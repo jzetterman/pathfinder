@@ -148,7 +148,7 @@ func Set(text, key, value string) (string, error) {
 		}
 		v.SetBool(on)
 	case v.Kind() == reflect.String:
-		v.SetString(value)
+		v.SetString(strings.TrimSpace(value)) // as parse does with the lines of text
 	case v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.String:
 		items := []string{}
 		for item := range strings.SplitSeq(value, ",") {

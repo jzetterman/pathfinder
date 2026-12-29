@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,8 +87,12 @@ func (l *lines) Read(p []byte) (int, error) {
 
 // wizard types answers into the plain wizard for screen readers.
 func wizard(home, typed string) (string, error) {
+	return asked(home, strings.Split(typed, " "), "install")
+}
+
+func asked(home string, typed []string, args ...string) (string, error) {
 	var b strings.Builder
-	err := cli{home, &lines{left: strings.Split(typed, " ")}, &b, &b, true}.run([]string{"install"})
+	err := cli{home, &lines{left: typed}, &b, &b, true}.run(args)
 	return b.String(), err
 }
 
@@ -258,6 +263,144 @@ func TestWizardLeavesNextKey(t *testing.T) {
 	}
 }
 
+func TestConfigure(t *testing.T) {
+	home := newHome(t, true)
+	t.Setenv("ACCESSIBLE", "1")
+	tryAll(t, home, []try{
+		{"configure", "", "", "no terminal to ask in"},
+		{"configure models", "", "", "no terminal to ask in"},
+		{"configure nope", "", "", `no part "nope". The parts are: harnesses, skills, guard, instructions, models`},
+		{"configure models --yes", "", "", "not both"},
+		{"install models", "", "", `I do not know "models"`},
+		{"install --yes", "", "Done.", ""},
+		{"configure --dry-run", "", "This was a preview", ""},
+	})
+	// The menu, then the instructions. From the plan, go back and change the models too.
+	out, err := asked(home, []string{"4", "", " Ada O'Neil ", "Europe/Paris", "", "b", "5", "", "", "2", "y"}, "configure")
+	if err != nil || !strings.Contains(out, "Done.") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"What do you want to change?", "Skills              8 of 12", "on, without your name or timezone",
+		"Agent instructions  Ada O'Neil, Europe/Paris", "instructions.name = Ada O'Neil",
+		"To make this change without questions:", `pf configure --name 'Ada O'\''Neil' --timezone Europe/Paris --model quick=none --yes`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	want := config.Default()
+	want.Instructions.Name, want.Instructions.Timezone, want.Models.Quick = "Ada O'Neil", "Europe/Paris", config.NoModel
+	if cfg, err := config.Load(home); err != nil || len(config.Diff(want, cfg)) > 0 {
+		t.Errorf("%v %v", config.Diff(want, cfg), err)
+	}
+	if text, _ := os.ReadFile(home + "/.claude/CLAUDE.md"); !strings.Contains(string(text), "My name is Ada O'Neil.") {
+		t.Errorf("the agents do not read it:\n%s", text)
+	}
+	// One part without the menu. An answer that stays the same changes nothing.
+	if out, err := asked(home, []string{"", "", ""}, "configure", "models"); err != nil || strings.Contains(out, "What do you want") ||
+		!strings.Contains(out, "nothing to do") || strings.Contains(out, "without questions") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, err := asked(home, []string{"2", "", "", ""}, "configure", "instructions"); err != nil || !strings.Contains(out, "Nothing changed.") ||
+		!strings.Contains(out, "instructions.enabled = off") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, _ := asked(home, []string{"", "", "Ada", "", "", "n"}, "configure", "instructions"); !strings.Contains(out, "Your name (now Ada O'Neil; Enter keeps it)") {
+		t.Errorf("it does not say what the name is:\n%s", out)
+	}
+	// From the plan of one part, "b" leads to the menu.
+	if out, err := asked(home, []string{"2", "", "", "b", "2", "0", "n"}, "configure", "models"); err != nil ||
+		!strings.Contains(out, "What do you want to change?") || !strings.Contains(out, "Models              hard none") || strings.Contains(out, "\x1b") {
+		t.Errorf("%v\n%q", err, out)
+	}
+	// The field shows a tab as a space. That is no change.
+	old := config.Default()
+	old.Instructions.Name, old.Instructions.Style = "Ada", "Use\tshort sentences."
+	start := newAnswers(home, old)
+	a := *start
+	a.each, a.instructions.Name, a.instructions.Style = true, "", "Use short sentences."
+	if got := a.settings(old, start).Instructions; got.Style != old.Instructions.Style || got.Name != "" {
+		t.Errorf("%+v", got)
+	}
+	// The options do the same.
+	if _, err := asked(home, nil, "configure", "--name", " Ada ", "--yes"); err != nil || mustLoad(t, home).Instructions.Name != "Ada" {
+		t.Errorf("spaces around a name: %v", err)
+	}
+	tryAll(t, home, []try{{"configure --name= --timezone UTC --style Short. --yes", "", "Done.", ""}})
+	if got := mustLoad(t, home).Instructions; got != (config.Instructions{Enabled: true, Timezone: "UTC", Style: "Short."}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func mustLoad(t *testing.T, home string) config.Config {
+	t.Helper()
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// TestSameChangeWithOptions: the command after a configure makes the same change, whatever the settings were.
+func TestSameChangeWithOptions(t *testing.T) {
+	home := newHome(t, false)
+	r := rand.New(rand.NewPCG(1, 2))
+	pick := func(words ...string) string { return words[r.IntN(len(words))] }
+	some := func(all []string) (out []string) {
+		for _, one := range all {
+			if r.IntN(2) == 0 {
+				out = append(out, one)
+			}
+		}
+		return out
+	}
+	random := func() *answers {
+		a := &answers{each: true, harnesses: some([]string{"claude", "codex"}), root: config.Root(pick("allow", "pkexec", "block"))}
+		if a.skills = some(config.SkillNames()); r.IntN(4) == 0 {
+			a.skills = nil
+		}
+		for i := range rules {
+			if r.IntN(2) == 0 {
+				a.rules = append(a.rules, i)
+			}
+		}
+		text := func() string { return pick("", "Ada O'Neil", "-x", "a=b, \"c\" $d", "Zoë") }
+		a.instructions = config.Instructions{Enabled: r.IntN(2) == 0, Name: text(), Timezone: text(), Style: text()}
+		for _, job := range a.models.Jobs() {
+			*job.Model = config.Model(pick("auto", "none", "codex/sol high"))
+		}
+		return a
+	}
+	for range 500 {
+		from := random().settings(config.Default(), newAnswers(home, config.Default()))
+		if r.IntN(3) == 0 { // off, with a choice of skills left from before
+			from.Skills.Choose(some(config.SkillNames()))
+			from.Skills.Enabled = false
+		}
+		to := random().settings(from, newAnswers(home, from))
+		text, err := setAll("", config.Diff(config.Default(), from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := asOptions(configure, from, to)
+		if line != "" {
+			words, err := shell.Fields(line, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chosen, err := installOptions(words[2:], from.Skills.Enabled, new(request))
+			if err != nil {
+				t.Fatal(line, err)
+			}
+			if text, err = setAll(text, chosen); err != nil {
+				t.Fatal(line, err)
+			}
+		}
+		if got, err := config.Parse(text); err != nil || len(config.Diff(to, got)) > 0 {
+			t.Fatalf("%s\ngives %v, %v", line, config.Diff(to, got), err)
+		}
+	}
+}
+
 func TestWizardEnds(t *testing.T) {
 	home := newHome(t, true)
 	t.Setenv("ACCESSIBLE", "1")
@@ -305,8 +448,9 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 		t.Errorf("the wizard shows %d of %d skills", len(skillLines), len(all))
 	}
 	start := newAnswers(home, config.Default())
-	if got := (&answers{each: true, harnesses: start.harnesses, skills: start.skills, rules: start.rules, root: start.root,
-		models: start.models}).settings(config.Default(), start); got.String() != config.Default().String() {
+	every := *start
+	every.each = true
+	if got := every.settings(config.Default(), start); got.String() != config.Default().String() {
 		t.Errorf("no change changed %v", config.Diff(config.Default(), got))
 	}
 	for _, a := range []answers{
@@ -316,11 +460,12 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 			models: config.Models{Hard: "claude/opus high", Review: "codex/gpt-6.1-sol", Quick: config.NoModel}},
 		{each: true, harnesses: []string{"claude"}, skills: []string{"context7"}, rules: []int{2}, root: config.RootPkexec, models: start.models},
 	} {
+		a.instructions = start.instructions // "pf configure" asks for these
 		if a.root == "" {
 			a.root, a.models = start.root, start.models
 		}
 		want := a.settings(config.Default(), start)
-		words, err := shell.Fields(asOptions(want), nil)
+		words, err := shell.Fields(asOptions("install", config.Default(), want), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,7 +478,7 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 			}
 		}
 		if got, _ := config.Parse(text); err != nil || !run.yes || len(config.Diff(want, got)) > 0 {
-			t.Errorf("%s\ngives %v, %v", asOptions(want), config.Diff(want, got), err)
+			t.Errorf("%s\ngives %v, %v", asOptions("install", config.Default(), want), config.Diff(want, got), err)
 		}
 	}
 	some := *start
@@ -353,14 +498,14 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 	}
 	odd := config.Default()
 	odd.Instructions.Name, odd.Instructions.Style, odd.Guard.Paths = "Ada O'Neil", "British \"English\", $short", config.Names{"/a b", "~/c"}
-	words, _ := shell.Fields(asOptions(odd), nil)
+	words, _ := shell.Fields(asOptions("install", config.Default(), odd), nil)
 	chosen, err := installOptions(words[2:], true, new(request))
 	if want := config.Diff(config.Default(), odd); err != nil || !slices.Equal(chosen, want) {
-		t.Errorf("%s\ngives %v, %v, not %v", asOptions(odd), chosen, err, want)
+		t.Errorf("%s\ngives %v, %v, not %v", asOptions("install", config.Default(), odd), chosen, err, want)
 	}
 	odd = config.Default()
 	odd.Guard.Paths = config.Names{"/a,b"} // an option would split it
-	if text := asOptions(odd); text != "pf install --yes" {
+	if text := asOptions("install", config.Default(), odd); text != "pf install --yes" {
 		t.Error(text)
 	}
 }
