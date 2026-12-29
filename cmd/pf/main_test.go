@@ -127,7 +127,7 @@ func TestSkills(t *testing.T) {
 		{"config set skills.context7 on", "", "", ""},
 		{"apply --yes", "", "context7", ""},
 		{"config set skills.unslop off", "", hint, ""},
-		{"apply --yes", "", "unslop                     take out", ""},
+		{"apply --yes", "", "unslop         take out\n  8 others stay as they are\n\nNo change:\n  Claude Code: ~/.claude/settings.json\n", ""},
 		{"apply --yes --overwrite claude/unslop", "", "", "by your settings, pf does not add claude/unslop"},
 		{"apply --yes --overwrite claude/correct", "", "nothing to do", ""},
 		{"config set skills.nope on", "", "", "there is no setting"},
@@ -179,8 +179,8 @@ func TestApply(t *testing.T) {
 	// Any other program in pf's place stops an apply, and not a rollback.
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
-	tryAll(t, home, []try{{"apply --yes", "", "already there", "another program"},
-		{"apply --dry-run", "", "already there", "another program"}, {"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
+	tryAll(t, home, []try{{"apply --yes", "", "No change:\n  Claude Code: ~/.claude/settings.json\n", "another program"},
+		{"apply --dry-run", "", "No change:", "another program"}, {"rollback --yes", "", "Done.", ""}, {"apply --yes", "", "add", "another program"},
 		{"apply --dry-run", "", "preview", "another program"}})
 	unchanged("with another program")
 }
@@ -231,6 +231,22 @@ func TestChangeWhileAsking(t *testing.T) {
 	}
 }
 
+// TestRunWhileAsking: another pf does a whole run in the meantime, and a rollback would undo that one.
+func TestRunWhileAsking(t *testing.T) {
+	home := newHome(t, true)
+	name := func(name string) {
+		if out, err := pf(home, "install --yes --harness claude --name "+name, ""); err != nil {
+			t.Error(out, err)
+		}
+	}
+	name("Ada")
+	name("Bob")
+	err := cli{home, reader(func() { name("Carol") }), &bytes.Buffer{}, &bytes.Buffer{}, true}.run([]string{"rollback"})
+	if data, _ := os.ReadFile(home + "/.claude/CLAUDE.md"); err == nil || !strings.Contains(err.Error(), "changed since the plan") || !strings.Contains(string(data), "Carol") {
+		t.Errorf("%v\n%s", err, data)
+	}
+}
+
 // TestCutOff: the next command says that a run is not finished, and what to do.
 func TestCutOff(t *testing.T) {
 	home := newHome(t, true)
@@ -259,10 +275,10 @@ func TestCutOff(t *testing.T) {
 		{"rollback --yes", "", "no run to undo", ""},
 	})
 	os.WriteFile(settings, ours, 0o600)
-	tryAll(t, home, []try{{"apply --yes", "", "already there", ""}, {"apply --forget", "", "", "do not know those options"}})
+	tryAll(t, home, []try{{"apply --yes", "", "No change:\n  Claude Code: ~/.claude/settings.json\n", ""}, {"apply --forget", "", "", "do not know those options"}})
 	// Another program takes pf's place before the run is finished.
 	os.WriteFile(settings, []byte("{}"), 0o600)
-	tryAll(t, home, []try{{"uninstall --yes", "", "out already", ""}, {"apply --yes", "", "Done.", ""}})
+	tryAll(t, home, []try{{"uninstall --yes", "", "guard          out already", ""}, {"apply --yes", "", "Done.", ""}})
 	reopen()
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
 	tryAll(t, home, []try{{"apply --yes", "", "This finishes it", "another program"}, {"rollback --yes", "", "Done.", ""}})

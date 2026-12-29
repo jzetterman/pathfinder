@@ -357,7 +357,7 @@ func TestBlockFromElsewhere(t *testing.T) {
 	if j := apply(t, dir, full, "claude/stop"); strings.Contains(j.Text, "CLAUDE.md") {
 		t.Error(j.Text)
 	}
-	apply(t, dir, full, "").has(t, "CLAUDE.md\n  instructions   already there")
+	apply(t, dir, full, "").has(t, "No change:\n  Claude Code: ~/.claude/CLAUDE.md\n")
 	if uninstall(t, dir); text(dir+"/"+claudeRules) != "# Mine\n" {
 		t.Errorf("got %q", text(dir+"/"+claudeRules))
 	}

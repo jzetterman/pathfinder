@@ -160,14 +160,15 @@ func equal(a, b *string) bool { return a == b || a != nil && b != nil && *a == *
 
 // Job is a run that is worked out and not started.
 type Job struct {
-	Text    string // for a person
-	Changes int    // the parts it changes
-	Skipped bool   // it leaves out a file that it should change
-	Calls   bool   // it makes a harness call pf, or leaves one that does
-	Clears  bool   // it removes the records, with their copies of the user's files
-	More    bool   // after an uninstall: a file that it skipped still has our hooks
-	Forget  bool   // set it to give up on the files that a rollback cannot change
-	GaveUp  error  // why it gave up on files that the plan did not skip
+	Text      string // for a person: what it does
+	Unchanged string // for a person: the files that stay as they are
+	Changes   int    // the parts it changes
+	Skipped   bool   // it leaves out a file that it should change
+	Calls     bool   // it makes a harness call pf, or leaves one that does
+	Clears    bool   // it removes the records, with their copies of the user's files
+	More      bool   // after an uninstall: a file that it skipped still has our hooks
+	Forget    bool   // set it to give up on the files that a rollback cannot change
+	GaveUp    error  // why it gave up on files that the plan did not skip
 
 	home   string
 	files  []File
@@ -200,6 +201,29 @@ func newJob(home string, r record, files []File) *Job {
 		}
 	}
 	return j
+}
+
+// Same reports whether two plans are for the same work: an earlier run can be another one by now. The texts do not
+// tell. A user's file can have other changes in it, since a run keeps those.
+func (j *Job) Same(other *Job) bool {
+	type work struct {
+		Text, Unchanged string
+		Files           []File
+		Parts           [][]partChange
+		Skills          []skillChange
+		Program         *programChange
+	}
+	of := func(j *Job) (w work) {
+		w = work{j.Text, j.Unchanged, slices.Clone(j.files), nil, j.record.Skills, j.record.Program}
+		for i := range w.Files {
+			w.Files[i].Err = nil // it is in the text, and JSON cannot hold it
+		}
+		for _, c := range j.record.Files {
+			w.Parts = append(w.Parts, c.Parts)
+		}
+		return w
+	}
+	return sameJSON(of(j), of(other))
 }
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
@@ -370,7 +394,8 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	r.Notes, r.SkillNotes = notes, skills
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.only = show(home, files, true), calls, only != ""
+	j.Calls, j.only = calls, only != ""
+	j.Text, j.Unchanged = show(home, files, true)
 	j.noted = !sameJSON(notes, old) || !sameJSON(skills, oldSkills)
 	j.show(files)
 	return j, nil
@@ -426,7 +451,7 @@ func Remove(home string) (*Job, error) {
 	}
 	files = append(files, folders...)
 	j := newJob(home, r, files)
-	j.Text = show(home, files, false)
+	j.Text, j.Unchanged = show(home, files, false)
 	j.show(files)
 	for _, name := range []string{notesFile, lastFile, "models.json", "models.md"} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
@@ -531,7 +556,8 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	}
 	files = append(files, folders...)
 	j := newJob(home, r, files)
-	j.Text, j.Calls, j.saved, j.undo, j.skills = show(home, files, false), calls, saved, undo, skills
+	j.Calls, j.saved, j.undo, j.skills = calls, saved, undo, skills
+	j.Text, j.Unchanged = show(home, files, false)
 	for _, f := range files {
 		j.shown[f.Path] = f.Parts
 	}

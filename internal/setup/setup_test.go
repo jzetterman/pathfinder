@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,25 @@ func keys(m map[string]string) (out []string) {
 	return out
 }
 
+// count gives how many parts have a state in the plan. The text only names those that a person has to look at.
+func (j *Job) count(s State) (n int) {
+	for _, f := range j.files {
+		for _, p := range f.Parts {
+			if p.State == s {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// keeps reports whether a part, such as claude/stop, is there already.
+func (j *Job) keeps(name string) bool {
+	return slices.ContainsFunc(j.files, func(f File) bool {
+		return slices.ContainsFunc(f.Parts, func(p Part) bool { return f.Harness+"/"+p.Name == name && p.State == Present })
+	})
+}
+
 // do works out a job and carries it out.
 func do(t *testing.T, build func() (*Job, error)) *Job {
 	t.Helper()
@@ -196,8 +216,8 @@ func cut(t *testing.T, n int, build func() (*Job, error)) (stopped bool) {
 func (j *Job) has(t *testing.T, wants ...string) {
 	t.Helper()
 	for _, want := range wants {
-		if !strings.Contains(j.Text, want) {
-			t.Errorf("no %q in\n%s", want, j.Text)
+		if text := j.Text + j.Unchanged; !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
 		}
 	}
 }
@@ -221,7 +241,7 @@ func TestApplyAndUndo(t *testing.T) {
 	}
 	// A second run has nothing to do, and keeps the first one for a rollback.
 	after := tree(t, dir)
-	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || strings.Count(j.Text, "already there") != parts(full) {
+	if j := apply(t, dir, config.Default(), ""); j.Changes != 0 || j.count(Present) != parts(full) {
 		t.Errorf("again: %d changes\n%s", j.Changes, j.Text)
 	}
 	same(t, "again", tree(t, dir), after)
@@ -414,7 +434,7 @@ func TestYourChangeStays(t *testing.T) {
 			if j := apply(t, dir, config.Default(), "claude/"+c.hook); j.Changes != 1 {
 				t.Errorf("overwrite:\n%s", j.Text)
 			}
-			if j := apply(t, dir, config.Default(), ""); strings.Count(j.Text, "already there") != parts(full)/2 {
+			if j := apply(t, dir, config.Default(), ""); j.count(Present) != parts(full)/2 {
 				t.Errorf("after overwrite:\n%s", j.Text)
 			}
 			undo(t, dir)
@@ -492,7 +512,7 @@ func TestForget(t *testing.T) {
 		t.Fatal(err, open(t, dir))
 	}
 	write(t, dir+"/"+claudeFile, ours)
-	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || strings.Count(j.Text, string(Present)) != len(hooks) {
+	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || j.count(Present) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	uninstall(t, dir)
@@ -592,7 +612,9 @@ func TestUninstallAfterUpgrade(t *testing.T) {
 	hooks[4].timeout = 500
 	apply(t, dir, config.Default(), "").has(t, "stop           "+string(Changed))
 	hooks[4].timeout = 600
-	apply(t, dir, config.Default(), "").has(t, "stop           "+string(Present))
+	if j := apply(t, dir, config.Default(), ""); !j.keeps("claude/stop") {
+		t.Error(j.Text)
+	}
 	if j := uninstall(t, dir); text(dir+"/"+claudeFile) != mine || len(j.Left()) != 0 {
 		t.Errorf("got\n%s\n%s", j.Text, text(dir+"/"+claudeFile))
 	}
@@ -1204,7 +1226,7 @@ func TestSkippedResume(t *testing.T) {
 	write(t, dir+"/"+claudeFile, mine[1:])
 	do(t, func() (*Job, error) { return Resume(dir) }).has(t, "skipped")
 	write(t, dir+"/"+claudeFile, mine)
-	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || strings.Count(j.Text, string(Present)) != len(hooks) {
+	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || j.count(Present) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 }
@@ -1299,7 +1321,7 @@ func TestSharedGroup(t *testing.T) {
 	apply(t, dir, hooksOnly, "")
 	const other = `{"type": "command", "command": "other"}, `
 	write(t, dir+"/"+claudeFile, strings.Replace(text(dir+"/"+claudeFile), `"hooks": [`, `"hooks": [`+other, 1))
-	if j := apply(t, dir, hooksOnly, ""); j.Changes != 0 || strings.Count(j.Text, "already there") != len(hooks) {
+	if j := apply(t, dir, hooksOnly, ""); j.Changes != 0 || j.count(Present) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	hooks[0].timeout = 20 // a newer pf
@@ -1479,5 +1501,95 @@ func TestCodexHangs(t *testing.T) {
 	start := time.Now()
 	if a := j.Approvals(); a.err == nil || !strings.Contains(a.err.Error(), "did not answer") || time.Since(start) > 2*time.Second {
 		t.Errorf("after %v: %v", time.Since(start), a.err)
+	}
+}
+
+// TestShow: the plan names what a person has to look at, and only counts the rest.
+func TestShow(t *testing.T) {
+	parts := func(states ...State) (out []Part) {
+		for i, s := range states {
+			out = append(out, Part{string(rune('a' + i)), s})
+		}
+		return out
+	}
+	file := func(name string, p []Part) File {
+		return File{Harness: "claude", Title: "Claude Code", Path: "/h/" + name, Target: "/h/" + name, Parts: p}
+	}
+	same := file("same", parts(Present, Present))
+	linked := file("linked", parts(Present))
+	linked.Target = "/h/real"
+	noted := file("noted", parts(Present))
+	noted.Hint = "look here"
+	broken := file("broken", nil)
+	broken.Err = fs.ErrPermission
+	text, unchanged := show("/h", []File{
+		same, file("some", parts(Present, Update, Present, Changed)), file("one", parts(Add, Present)), file("out", parts(Out)), linked, noted, broken,
+		file("all", parts(Add)), file("twice", parts(Shared, Multiple, Gone, Taken)),
+	}, true)
+	want := `Claude Code: ~/some
+  b              update
+  d              you changed it, so pf leaves it
+                 (pf apply --overwrite claude/d puts pf's back)
+  2 others stay as they are
+
+Claude Code: ~/one
+  a              add
+  1 other stays as it is
+
+Claude Code: ~/out
+  a              out already
+
+Claude Code: ~/noted
+  nothing changes
+  note: look here
+
+Claude Code: ~/broken
+  skipped: permission denied
+
+Claude Code: ~/all
+  a              add
+
+Claude Code: ~/twice
+  a              there already, since another harness reads the same file
+  b              there more than once, so pf leaves it
+  c              you took it out, so pf leaves it
+                 (pf apply --overwrite claude/c puts pf's back)
+  d              you have a skill with this name, so pf leaves it
+
+No change:
+  Claude Code: ~/same
+  Claude Code: ~/linked (the real file is ~/real)
+
+`
+	if got := text + unchanged; got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestSame: the text of two plans can be the same although they do other work.
+func TestSame(t *testing.T) {
+	plan := func(path, target, part string, state State) *Job {
+		f := File{Harness: "claude", Title: "Claude Code", Path: "/h/skills", Target: target, Parts: []Part{{part, state}, {"other", Update}}}
+		j := newJob("/h", record{}, []File{f, {Title: "Claude Code", Path: path, Target: path}})
+		return j
+	}
+	first := plan("/h/a", "/h/skills", "unslop", Present)
+	if !first.Same(plan("/h/a", "/h/skills", "unslop", Present)) {
+		t.Error("a plan is not the same as itself")
+	}
+	skill, program := plan("/h/a", "/h/skills", "unslop", Present), plan("/h/a", "/h/skills", "unslop", Present)
+	skill.record.Skills = []skillChange{{Name: "unslop", Before: content{"SKILL.md": "an older text"}}}
+	program.record.Program = &programChange{}
+	for what, other := range map[string]*Job{
+		"another skill text": skill,
+		"another program":    program,
+		"another part":       plan("/h/a", "/h/skills", "correct", Present),
+		"another state":      plan("/h/a", "/h/skills", "unslop", Out),
+		"another file":       plan("/h/b", "/h/skills", "unslop", Present),
+		"another target":     plan("/h/a", "/h/real", "unslop", Present),
+	} {
+		if first.Same(other) {
+			t.Errorf("%s counts as the same", what)
+		}
 	}
 }
