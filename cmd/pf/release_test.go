@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -17,14 +19,14 @@ import (
 func TestInstallScript(t *testing.T) {
 	const version = "2.0.0-beta.9"
 	web := t.TempDir()
-	dist := filepath.Join(web, "v"+version)
+	dist := filepath.Join(web, "download/v"+version)
 	if out, err := exec.Command("../../bin/release", version, dist, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
 		t.Fatalf("bin/release: %v\n%s", err, out)
 	}
-	during := func() {}
+	var during atomic.Value // the server calls it
 	files := http.FileServer(http.Dir(web))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		during()
+		during.Load().(func())()
 		files.ServeHTTP(w, r)
 	}))
 	defer server.Close()
@@ -92,17 +94,17 @@ func TestInstallScript(t *testing.T) {
 			sums(t, dist)
 		}},
 		{name: "another program comes during the download", pf: "#!/bin/sh\n", want: []string{"is another program"}, before: func(home string) {
-			during = func() { write(place(home), []byte("#!/bin/sh\n"), 0o755) }
+			during.Store(func() { write(place(home), []byte("#!/bin/sh\n"), 0o755) })
 		}},
 		{name: "a folder comes during the download", pf: "none", want: []string{"is another program"}, before: func(home string) {
-			during = func() { os.MkdirAll(place(home), 0o755) }
+			during.Store(func() { os.MkdirAll(place(home), 0o755) })
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			write(packed, good, 0o644)
 			sums(t, dist)
 			home, temp := t.TempDir(), t.TempDir()
-			during = func() {}
+			during.Store(func() {})
 			if c.before != nil {
 				c.before(home)
 			}
@@ -176,6 +178,133 @@ func sums(t *testing.T, dist string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestUpgrade upgrades one built release to the next, goes back, and lets the old one meet an upgrade that was cut off.
+func TestUpgrade(t *testing.T) {
+	const old, new = "2.0.0-beta.8", "2.0.0-beta.9"
+	web := t.TempDir()
+	var newest atomic.Value // the server reads it
+	newest.Store(old)
+	for _, version := range []string{old, new} {
+		folder := filepath.Join(web, "releases/download/v"+version)
+		if out, err := exec.Command("../../bin/release", version, folder, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
+			t.Fatalf("bin/release: %v\n%s", err, out)
+		}
+	}
+	files := http.FileServer(http.Dir(web))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/latest" {
+			http.Redirect(w, r, "/o/r/releases/tag/v"+newest.Load().(string), http.StatusFound)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	home := newHome(t, false)
+	t.Setenv("PF_RELEASES", server.URL+"/releases")
+	place, state := filepath.Join(home, ".local/bin/pf"), filepath.Join(home, ".local/state/pathfinder")
+	settings := filepath.Join(home, ".claude/settings.json")
+	run := func(ok bool, args string, want ...string) {
+		t.Helper()
+		out, err := exec.Command(place, strings.Fields(args)...).CombinedOutput()
+		if (err == nil) != ok {
+			t.Errorf("pf %s: %v\n%s", args, err, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(out), w) {
+				t.Errorf("pf %s: no %q in\n%s", args, w, out)
+			}
+		}
+	}
+	is := func(version string) { t.Helper(); run(true, "version", "pf "+version+"\n") }
+	text := func(path string) string { data, _ := os.ReadFile(path); return string(data) }
+
+	if _, err := pf(home, "upgrade", ""); err == nil || !strings.Contains(err.Error(), "not there yet") {
+		t.Errorf("without a pf: %v", err)
+	}
+	install := exec.Command("/bin/sh", filepath.Join(web, "releases/download/v"+old, "install.sh"), "--yes", "--harness", "claude")
+	install.Env = append(os.Environ(), "PATH=/usr/bin:/bin:/usr/sbin:/sbin")
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	is(old)
+	os.WriteFile(web+"/old", []byte(text(place)), 0o700)
+	run(true, "upgrade --yes", "there is nothing to do")
+	newest.Store(new)
+	run(true, "upgrade --check", "pf "+new+" is out. You have "+old+".", "/releases/tag/v"+new, "pf upgrade")
+	run(true, "upgrade --dry-run", old+" becomes "+new, "Nothing changed.")
+	run(false, "upgrade", "needs --yes")
+	is(old)
+	if left, _ := os.ReadDir(state + "/programs"); len(left) != 0 {
+		t.Errorf("a download stayed: %v", left)
+	}
+	before := text(settings)
+	run(true, "upgrade --yes", old+" becomes "+new, "Done.")
+	is(new)
+	record := text(state + "/last.json")
+	run(true, "upgrade", "there is nothing to do")
+	run(true, "rollback --yes", new+" becomes "+old)
+	is(old)
+	if text(settings) != before {
+		t.Errorf("the settings of Claude Code are now\n%s", text(settings))
+	}
+
+	// As if the power went right before the last step: the old pf is still there, and the record is open.
+	again := func() {
+		run(true, "upgrade --yes")
+		if err := os.Rename(state+"/last.json", state+"/run.json"); err != nil {
+			t.Fatal(err)
+		}
+		var kept struct {
+			Program struct{ Old struct{ Hash string } }
+		}
+		if err := json.Unmarshal([]byte(record), &kept); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(state+"/programs/"+kept.Program.Old.Hash, place+".new"); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(state+"/programs/"+kept.Program.Old.Hash, []byte(text(place+".new")), 0o700)
+		os.Rename(place+".new", place)
+		is(old)
+	}
+	again()
+	run(false, "upgrade --yes", "the last apply is not finished")
+	run(false, "apply --program --yes", "the last apply is not finished") // from an upgrade that waited for its yes
+	run(true, "apply --yes", "pf "+new+" started the upgrade", "This finishes it", old+" becomes "+new, "Done.")
+	is(new)
+	run(true, "rollback --yes")
+	again()
+	run(true, "rollback --yes", "pf "+new+" started the upgrade", "This undoes it", old+" is there already", "Done.")
+	is(old)
+	if text(settings) != before {
+		t.Errorf("undone, the settings of Claude Code are now\n%s", text(settings))
+	}
+
+	// Without the setup, an upgrade does not add it.
+	run(true, "uninstall --yes")
+	before = text(settings)
+	run(true, "upgrade --yes", old+" becomes "+new, "Done.")
+	is(new)
+	if left, _ := os.ReadDir(home + "/.claude/skills"); text(settings) != before || len(left) > 0 {
+		t.Errorf("the upgrade set up Claude Code: %v\n%s", left, text(settings))
+	}
+	run(true, "rollback --yes")
+	again()
+	run(true, "apply --yes", "Done.")
+	if _, err := os.Stat(state + "/models.json"); err == nil {
+		t.Error("the rest of an upgrade without the setup picked models")
+	}
+
+	// A download that was slow, while another upgrade went further.
+	slow := filepath.Join(home, "slow")
+	os.WriteFile(slow, []byte(text(web+"/old")), 0o700)
+	if out, err := exec.Command(slow, "apply", "--program", "--yes").CombinedOutput(); err == nil || !strings.Contains(string(out), "it is newer than "+old) {
+		t.Errorf("an older one: %v\n%s", err, out)
+	}
+	is(new)
+	run(true, "rollback --yes")
 }
 
 func TestReleaseVersion(t *testing.T) {

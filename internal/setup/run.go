@@ -48,6 +48,8 @@ type record struct {
 	SkillNotes skillNotes    `json:"skillNotes"`
 	Files      []change      `json:"files"`
 	Skills     []skillChange `json:"skills"` // after the files, so an empty folder goes with the last one
+
+	Program *programChange `json:"program,omitempty"` // an upgrade. It goes last
 }
 
 // change is what a run does to one file. A nil text is a file that is not there.
@@ -178,6 +180,10 @@ type Job struct {
 	skip   map[string]bool  // files that the plan said it cannot change
 	remove map[string]bool  // files that the plan said it deletes
 	skills map[string]State // what the plan said about each skill
+
+	from     string // for a new upgrade: where the new program is
+	replaces bool   // the plan said that it replaces the program
+	cleaned  bool   // an uninstall removed the lock too, so all that is there now is of another run
 }
 
 // newJob makes the job for a record from what its files look like now.
@@ -529,7 +535,7 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	for _, f := range files {
 		j.shown[f.Path] = f.Parts
 	}
-	return j, nil
+	return j, j.planProgram()
 }
 
 // label names what a way back does to a part.
@@ -560,6 +566,14 @@ var step = func() {}
 
 // Do carries out the job. The caller holds the lock.
 func (j *Job) Do() error {
+	err := j.do()
+	if err == nil && !j.cleaned {
+		dropPrograms(j.home)
+	}
+	return err
+}
+
+func (j *Job) do() error {
 	path := func(name string) string { return state(j.home, name) }
 	do := func(err error) error {
 		if err == nil {
@@ -569,7 +583,7 @@ func (j *Job) Do() error {
 	}
 	r := &j.record
 	if !j.saved {
-		if len(r.Files)+len(r.Skills) == 0 && r.Kind == Apply { // keep the last run for a rollback
+		if len(r.Files)+len(r.Skills) == 0 && r.Program == nil && r.Kind == Apply { // keep the last run for a rollback
 			if !j.noted {
 				return nil
 			}
@@ -577,6 +591,9 @@ func (j *Job) Do() error {
 		}
 		if r.Kind == Uninstall && j.Skipped && j.Changes == 0 { // the last run can hold a hook that is nowhere else
 			return nil
+		}
+		if err := j.keepPrograms(do); err != nil {
+			return err
 		}
 		if err := do(save(path(runFile), r)); err != nil {
 			return err
@@ -656,6 +673,11 @@ func (j *Job) Do() error {
 	if err := do(saveNotes(j.home, notes, skills)); err != nil {
 		return err
 	}
+	if r.Kind != Rollback || !open { // the new pf finishes a rollback that waits for a file
+		if err := j.replace(do); err != nil {
+			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+		}
+	}
 	switch {
 	case j.undo: // last.json is that of an older run
 	case r.Kind == Apply:
@@ -700,7 +722,14 @@ func (j *Job) clean(do func(error) error) error {
 	if err := do(os.RemoveAll(state(j.home, "hooks"))); err != nil { // the hooks' own notes on open sessions
 		return err
 	}
-	for _, name := range []string{"models.md", "models.json", notesFile, runFile, lastFile, "lock"} {
+	defer func() { j.cleaned = true }()
+	for _, name := range []string{"models.md", "models.json", notesFile, runFile, lastFile, programs, "lock"} {
+		if name == programs {
+			if err := do(os.RemoveAll(state(j.home, name))); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := do(edit.Remove(state(j.home, name))); err != nil {
 			return err
 		}

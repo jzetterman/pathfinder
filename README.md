@@ -26,7 +26,27 @@ curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/ins
   run `gh attestation verify FILE --repo jzetterman/pathfinder`.
 - Each release has its own copy of the script. For an older one, take the script from that release.
 - `pf version` shows which one you have. `licenses.txt` in the release has the licenses of the libraries in it.
+- To get a newer version, use [`pf upgrade`](#upgrade). The script can replace an older `pf` too, but `pf rollback` does
+  not take that back.
 - To take it all out: `pf uninstall`, then delete `~/.local/bin/pf` and your settings in `~/.config/pathfinder`.
+
+## Upgrade
+
+```sh
+pf upgrade            # get the newest release, show its plan, and do it after your yes
+pf upgrade --check    # only say whether there is one
+pf rollback           # bring the old one back
+```
+
+- `pf` downloads the new version and checks it against the checksums of the release. The new version then shows what
+  it changes: its hooks, instructions and skills, and the program itself, which goes last.
+- `pf rollback` brings back the old program and all that the upgrade changed. It undoes the last run, so do it before
+  another `pf apply` that changes something.
+- If an upgrade is cut off, `pf apply` finishes it and `pf rollback` undoes it. Until then, your agents keep a `pf` that
+  works.
+- If you did not set up `pf`, an upgrade changes only the program.
+- It also takes `--dry-run`, which downloads the new version to show the plan, and `--yes`.
+- `pf` looks for a new version only when you run `pf upgrade`.
 
 ## Set up
 

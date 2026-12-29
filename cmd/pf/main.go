@@ -20,6 +20,7 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/hook"
 	"github.com/jzetterman/pathfinder/internal/models"
+	"github.com/jzetterman/pathfinder/internal/release"
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -40,6 +41,8 @@ const usage = `usage: pf COMMAND
   rollback               undo the last apply
       --forget           give up on a file that it cannot change
   uninstall              take out all that pf added
+  upgrade                get the newest release of pf, and apply it. pf rollback brings the old one back
+      --check            only say whether there is one
   models                 pick the newest models again, and show them
   instructions           show the text that pf adds to what your agents read
   config get [KEY]       show one setting, or all of them
@@ -47,7 +50,7 @@ const usage = `usage: pf COMMAND
   version                show which pf this is
   hook NAME              what the harnesses call; not for people
 
-install, configure, apply, rollback and uninstall show their plan and ask first. They also take:
+install, configure, apply, rollback, uninstall and upgrade show their plan and ask first. They also take:
   --dry-run              only show the plan
   --yes                  do not ask
 `
@@ -74,7 +77,7 @@ func versionText() string {
 			}
 		}
 	}
-	return "pf, built from source at " + commit
+	return "pf (built from source at " + commit + ")"
 }
 
 func main() {
@@ -96,10 +99,14 @@ func main() {
 			}
 		}
 		c := cli{home, in, os.Stdout, os.Stderr, term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))}
-		err = c.run(args)
+		if err = c.handOver(args); err == nil {
+			err = c.run(args)
+		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "pf: "+err.Error())
+		if err != errToldAlready {
+			fmt.Fprintln(os.Stderr, "pf: "+err.Error())
+		}
 		os.Exit(1) // never 2: a harness reads that as "deny"
 	}
 }
@@ -125,6 +132,8 @@ func (c cli) run(args []string) error {
 	case command == "version" || command == "--version":
 		fmt.Fprintln(c.out, versionText())
 		return nil
+	case command == "upgrade":
+		return c.upgrade(args[1:])
 	case command == "install" || command == configure:
 		return c.install(command, args[1:])
 	case changes:
@@ -236,11 +245,15 @@ func (c cli) change(command string, args []string) error {
 	switch command {
 	case setup.Apply:
 		flags.StringVar(&run.only, "overwrite", "", "")
+		flags.BoolVar(&run.program, "program", false, "") // for `pf upgrade`; not in the usage
 	case setup.Rollback:
 		flags.BoolVar(&run.forget, "forget", false, "")
 	}
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		return errors.New("I do not know those options\n\n" + usage)
+	}
+	if run.only != "" && run.program {
+		return errors.New("--overwrite and --program do not go together")
 	}
 	if run.only != "" && !slices.Contains(setup.Parts(), run.only) {
 		return fmt.Errorf("there is no part %q. The parts are: %s", run.only, strings.Join(setup.Parts(), ", "))
@@ -253,6 +266,7 @@ type request struct {
 	command              string
 	preview, yes, forget bool
 	only                 string // the one part to put back
+	program              bool   // this pf also takes the place of the one that is there
 
 	// For an install: the text of the settings file before, and the text to save.
 	saves          bool
@@ -271,7 +285,7 @@ func (c cli) do(run request) error {
 	if err != nil {
 		return err
 	}
-	if open != "" && (only != "" || run.saves || command != open && command != setup.Rollback) {
+	if open != "" && (only != "" || run.saves || run.program || command != open && command != setup.Rollback) {
 		return errors.New(setup.Ways(open))
 	}
 	build := func() (*setup.Job, error) {
@@ -290,7 +304,32 @@ func (c cli) do(run request) error {
 		if err != nil {
 			return nil, err // a plan from half the settings would mislead
 		}
-		return setup.Plan(c.home, cfg, only)
+		plan := func() (*setup.Job, error) { return setup.Plan(c.home, cfg, only) }
+		if !run.program {
+			return plan()
+		}
+		if !setup.Applied(c.home) { // a person who did not want the setup gets only the program
+			plan = func() (*setup.Job, error) { return setup.Nothing(c.home) }
+		}
+		self, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		if have, err := setup.Version(c.home); err != nil {
+			return nil, err
+		} else if release.Newer(have, version) { // two upgrades at the same time
+			return nil, fmt.Errorf("pf %s is there by now, and it is newer than %s", have, version)
+		}
+		job, err := plan()
+		if err == nil {
+			err = job.Upgrade(self)
+		}
+		return job, err
+	}
+	if run.program {
+		if err := setup.Ready(c.home); err != nil {
+			return err
+		}
 	}
 	job, err := build()
 	if err != nil {
@@ -425,7 +464,7 @@ func (c cli) do(run request) error {
 		if err := picks.Save(c.home); err != nil { // what the plan showed, also if a harness has a newer one by now
 			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
 		}
-	} else if command == setup.Apply {
+	} else if command == setup.Apply && (!now.Upgrades() || setup.Applied(c.home)) {
 		if report, err := c.models(); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
 		} else if report.Changed {
