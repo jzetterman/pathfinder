@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -22,10 +23,10 @@ func TestInstallScript(t *testing.T) {
 	if out, err := exec.Command("../../bin/release", version, dist, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
 		t.Fatalf("bin/release: %v\n%s", err, out)
 	}
-	during := func() {}
+	var during atomic.Value // the server calls it
 	files := http.FileServer(http.Dir(web))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		during()
+		during.Load().(func())()
 		files.ServeHTTP(w, r)
 	}))
 	defer server.Close()
@@ -93,17 +94,17 @@ func TestInstallScript(t *testing.T) {
 			sums(t, dist)
 		}},
 		{name: "another program comes during the download", pf: "#!/bin/sh\n", want: []string{"is another program"}, before: func(home string) {
-			during = func() { write(place(home), []byte("#!/bin/sh\n"), 0o755) }
+			during.Store(func() { write(place(home), []byte("#!/bin/sh\n"), 0o755) })
 		}},
 		{name: "a folder comes during the download", pf: "none", want: []string{"is another program"}, before: func(home string) {
-			during = func() { os.MkdirAll(place(home), 0o755) }
+			during.Store(func() { os.MkdirAll(place(home), 0o755) })
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			write(packed, good, 0o644)
 			sums(t, dist)
 			home, temp := t.TempDir(), t.TempDir()
-			during = func() {}
+			during.Store(func() {})
 			if c.before != nil {
 				c.before(home)
 			}
@@ -182,7 +183,9 @@ func sums(t *testing.T, dist string) {
 // TestUpgrade upgrades one built release to the next, goes back, and lets the old one meet an upgrade that was cut off.
 func TestUpgrade(t *testing.T) {
 	const old, new = "2.0.0-beta.8", "2.0.0-beta.9"
-	web, newest := t.TempDir(), old
+	web := t.TempDir()
+	var newest atomic.Value // the server reads it
+	newest.Store(old)
 	for _, version := range []string{old, new} {
 		folder := filepath.Join(web, "releases/download/v"+version)
 		if out, err := exec.Command("../../bin/release", version, folder, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
@@ -192,7 +195,7 @@ func TestUpgrade(t *testing.T) {
 	files := http.FileServer(http.Dir(web))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/releases/latest" {
-			http.Redirect(w, r, "/o/r/releases/tag/v"+newest, http.StatusFound)
+			http.Redirect(w, r, "/o/r/releases/tag/v"+newest.Load().(string), http.StatusFound)
 			return
 		}
 		files.ServeHTTP(w, r)
@@ -227,7 +230,7 @@ func TestUpgrade(t *testing.T) {
 	}
 	is(old)
 	run(true, "upgrade --yes", "there is nothing to do")
-	newest = new
+	newest.Store(new)
 	run(true, "upgrade --check", "pf "+new+" is out. You have "+old+".", "/releases/tag/v"+new, "pf upgrade")
 	run(true, "upgrade --dry-run", old+" becomes "+new, "Nothing changed.")
 	run(false, "upgrade", "needs --yes")
