@@ -18,7 +18,7 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
-// A skill is a folder of text files. Unlike a file with hooks, all of it is pf's or none of it is:
+// A skill is a folder of text files, and so is the extension for Pi. Unlike a file with hooks, all of it is pf's or none of it is:
 // pf adds, updates and takes out a skill only when each file is as pf wrote it. So there is
 // nothing to merge, and one change holds the whole skill as it was and as it will be.
 
@@ -61,6 +61,9 @@ func paths(trees ...content) (all []string) {
 
 // shipped gives a skill as this pf writes it.
 func shipped(name string) content {
+	if name == extension {
+		return content{"index.ts": piExtension}
+	}
 	files := content{}
 	root := path.Join("skills", name)
 	_ = fs.WalkDir(skillFiles, root, func(at string, d fs.DirEntry, err error) error {
@@ -248,10 +251,24 @@ func (h harness) skillDirs(home string) []string {
 	return []string{own}
 }
 
-// planSkills works out the changes that give a harness the skills that are on. only is the one part
+// shelf is a place for folders of pf's, such as skills.
+type shelf struct {
+	dirs  []string // where the harness looks. pf writes to the first one
+	names []string // the folders that pf can put there
+}
+
+// shelves gives the places of a harness, for these skills.
+func (h harness) shelves(home string, skills []string) (all []shelf) {
+	if h.name == "pi" {
+		all = append(all, shelf{[]string{filepath.Join(h.root(home), "extensions")}, []string{extension}})
+	}
+	return append(all, shelf{h.skillDirs(home), skills})
+}
+
+// planSkills works out the changes that give a harness the folders of a shelf. only is the one part
 // to put back, or "". done has what the run does with each folder so far.
-func (h harness) planSkills(home, only string, cfg config.Config, files Notes, notes skillNotes, done map[string]State, grok grok) (f File, changes []skillChange) {
-	dirs := h.skillDirs(home)
+func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, files Notes, notes skillNotes, done map[string]State, grok grok) (f File, changes []skillChange) {
+	dirs := shelf.dirs
 	f = File{Harness: h.name, Title: h.title, Path: dirs[0]}
 	target, err := edit.Real(filepath.Join(dirs[0], skillFile))
 	if f.Target, f.Err = filepath.Dir(target), err; err != nil {
@@ -260,7 +277,7 @@ func (h harness) planSkills(home, only string, cfg config.Config, files Notes, n
 	}
 	_, err = os.Stat(filepath.Dir(f.Target))
 	anew := errors.Is(err, fs.ErrNotExist) // the user deleted all that the harness had
-	for _, name := range cfg.Skills.On() {
+	for _, name := range shelf.names {
 		if only != "" && only != h.name+"/"+name {
 			continue
 		}
@@ -350,9 +367,9 @@ func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
 	return c, state
 }
 
-// wanted reports whether the settings still name the skill and its harness.
+// wanted reports whether the settings still name the skill and its harness. Pi's extension is always on.
 func (note *skillNote) wanted(home string, cfg config.Config) bool {
-	return slices.Contains(cfg.Skills.On(), note.Name) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
+	return (note.Name == extension || slices.Contains(cfg.Skills.On(), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
 }
 
 // stays reports whether a folder has a skill after the run, and whether that is pf's, or was before the user changed

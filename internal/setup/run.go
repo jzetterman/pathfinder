@@ -277,13 +277,16 @@ func (r *record) load(home, name string) (ok bool, err error) {
 
 // Parts are the names that Plan's only can have, such as claude/stop.
 func Parts() (names []string) {
-	for _, h := range harnesses {
-		for _, hook := range hooks {
-			names = append(names, h.name+"/"+hook.name)
+	for _, d := range docs() {
+		for _, want := range d.wants("") {
+			names = append(names, d.name+"/"+want.name)
 		}
-		names = append(names, h.name+"/"+block)
-		for _, skill := range config.SkillNames() {
-			names = append(names, h.name+"/"+skill)
+	}
+	for _, h := range harnesses {
+		for _, shelf := range h.shelves("", config.SkillNames()) {
+			for _, name := range shelf.names {
+				names = append(names, h.name+"/"+name)
+			}
 		}
 	}
 	return names
@@ -300,7 +303,7 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	notes, skills := maps.Clone(old), maps.Clone(oldSkills)
 	skills.settle()
 	_, part, _ := strings.Cut(only, "/")
-	onlySkill := slices.Contains(config.SkillNames(), part)
+	onlySkill := slices.Contains(config.SkillNames(), part) || part == extension
 	r := record{Version: fileVersion, Kind: Apply}
 	auto := slices.Contains(cfg.Harnesses, config.Auto)
 	var files []File
@@ -416,10 +419,13 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		if !h.chosen(home, cfg) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
 			continue
 		}
-		f, changes := h.planSkills(home, only, cfg, old, skills, states, grok)
-		r.Skills = append(r.Skills, changes...)
-		if len(f.Parts) > 0 || f.Err != nil && cfg.Skills.Enabled {
-			files = append(files, f)
+		for _, shelf := range h.shelves(home, cfg.Skills.On()) {
+			f, changes := h.planSkills(home, only, shelf, cfg, old, skills, states, grok)
+			r.Skills = append(r.Skills, changes...)
+			if len(f.Parts) > 0 || f.Err != nil && len(shelf.names) > 0 {
+				files = append(files, f)
+			}
+			calls = calls || slices.Contains(shelf.names, extension)
 		}
 	}
 	if only == "" {
@@ -473,10 +479,12 @@ func Remove(home string) (*Job, error) {
 	}
 	all := maps.Clone(skills)
 	for _, h := range harnesses { // a skill can be there without a note too
-		for _, name := range config.SkillNames() {
-			at, err := edit.Real(filepath.Join(h.skillDirs(home)[0], name))
-			if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(shipped(name)) {
-				all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
+		for _, shelf := range h.shelves(home, config.SkillNames()) {
+			for _, name := range shelf.names {
+				at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
+				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(shipped(name)) {
+					all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
+				}
 			}
 		}
 	}
@@ -584,6 +592,7 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 			c = c.turned()
 		}
 		_, state := c.on()
+		calls = calls || c.Name == extension && c.After != nil && (state == Add || r.Kind == Apply && !undo)
 		state = r.label(state, undo)
 		skills[c.Target] = state
 		if err := c.keeps(state); err != nil && (undo || r.Kind == Rollback) {
@@ -770,11 +779,20 @@ func (j *Job) Left() (paths []string) {
 	for _, c := range j.record.Files {
 		paths = append(paths, c.Path)
 	}
+	for _, c := range j.record.Skills {
+		if c.Name == extension {
+			paths = append(paths, c.Target)
+		}
+	}
 	for _, h := range harnesses {
 		paths = append(paths, h.path(j.home))
 	}
 	slices.Sort(paths)
 	return slices.DeleteFunc(slices.Compact(paths), func(path string) bool {
+		if filepath.Base(path) == extension {
+			now, err := look(path)
+			return now == nil && err == nil
+		}
 		text, _, _, err := edit.Read(path)
 		return err != nil || len(find(text, "")) == 0
 	})

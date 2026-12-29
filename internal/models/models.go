@@ -109,7 +109,9 @@ func (r *Report) Choices() (all []string) {
 func Preview(home string, cfg config.Config) *Report {
 	r := &Report{picks: map[string]Pick{}, guard: cfg.Guard}
 	for _, place := range setup.Places(home, cfg) {
-		r.lists = append(r.lists, read(home, place))
+		if slices.Contains(config.ModelHarnesses, place.Name) {
+			r.lists = append(r.lists, read(home, place))
+		}
 	}
 	var old memory
 	if data, err := os.ReadFile(state(home, "models.json")); err == nil {
@@ -216,7 +218,7 @@ func (r *Report) job(job config.Job, old Pick) Pick {
 		skipped = append(skipped, fmt.Sprintf("not %s: %s", choice.Family, pick.Note))
 	}
 	if harness == "" {
-		return Pick{Note: "pf sets up no harness that it could use"}
+		return Pick{Note: "pf sets up no harness that it picks models for: Claude Code, Codex or Grok"}
 	}
 	return Pick{Harness: harness, Note: strings.Join(skipped, "; ")}
 }
