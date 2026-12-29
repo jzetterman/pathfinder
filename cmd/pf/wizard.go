@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 
 	"github.com/jzetterman/pathfinder/internal/config"
@@ -47,18 +49,42 @@ var rules = []struct {
 	{"Update local main after a merge", func(c *config.Config) *bool { return &c.Hooks.SyncMain }},
 }
 
+// parts are what "pf configure" can change, one at a time.
+var parts = []struct {
+	name, title string
+	now         func(c cli, a *answers) string // the choices so far, for the menu
+	page        func(c cli, a *answers, cfg config.Config) *huh.Group
+}{
+	{"harnesses", "Harnesses", harnessesNow, harnessPage},
+	{"skills", "Skills", func(_ cli, a *answers) string { return fmt.Sprintf("%d of %d", len(a.skills), len(skillLines)) }, skillPage},
+	{"guard", "Guard rules", func(_ cli, a *answers) string {
+		return fmt.Sprintf("%d of %d, root: %s", len(a.rules), len(rules), a.root)
+	}, guardPage},
+	{"instructions", "Agent instructions", instructionsNow, instructionPage},
+	{"models", "Models", func(_ cli, a *answers) string { return modelsNow(a.models) }, modelPage},
+}
+
+func partNames() (names []string) {
+	for _, part := range parts {
+		names = append(names, part.name)
+	}
+	return names
+}
+
 // answers holds what a person chose in the wizard. It stays when they go back from the plan.
 type answers struct {
-	each      bool // choose each part, instead of going straight to the plan
-	harnesses []string
-	skills    []string
-	rules     []int
-	root      config.Root
-	models    config.Models
+	each         bool   // choose each part, instead of going straight to the plan
+	part         string // the part to change, in "pf configure"
+	harnesses    []string
+	skills       []string
+	rules        []int
+	root         config.Root
+	instructions config.Instructions
+	models       config.Models
 }
 
 func newAnswers(home string, cfg config.Config) *answers {
-	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, models: cfg.Models}
+	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models}
 	for _, place := range setup.Places(home, cfg) {
 		if place.Chosen {
 			a.harnesses = append(a.harnesses, place.Name)
@@ -87,7 +113,7 @@ func (a *answers) settings(cfg config.Config, was *answers) config.Config {
 	for i, rule := range rules {
 		*rule.of(&cfg) = slices.Contains(a.rules, i)
 	}
-	cfg.Guard.Root, cfg.Models = a.root, a.models
+	cfg.Guard.Root, cfg.Instructions, cfg.Models = a.root, a.instructions, a.models
 	return cfg
 }
 
@@ -101,18 +127,13 @@ func same[T ~string](a, b []T) bool {
 
 var errQuit = errors.New("the user left the wizard")
 
-// ask shows the wizard, and puts what the person chose in a. cfg is what they start from.
+// ask shows the questions of an install, and puts what the person chose in a. cfg is what they start from.
 func (c cli) ask(a *answers, cfg config.Config) error {
-	places := setup.Places(c.home, cfg)
 	var found []string
-	harnesses := []huh.Option[string]{}
-	for _, p := range places {
-		label := p.Title + " (not on this machine)"
+	for _, p := range setup.Places(c.home, cfg) {
 		if p.Found {
-			label = p.Title
 			found = append(found, p.Title)
 		}
-		harnesses = append(harnesses, huh.NewOption(label, p.Name))
 	}
 	here := "pf found no harness here."
 	if len(found) > 0 {
@@ -122,56 +143,174 @@ func (c cli) ask(a *answers, cfg config.Config) error {
 	if len(config.Diff(config.Default(), cfg)) > 0 {
 		quick = "Keep your settings: go straight to the plan"
 	}
-	width := 0
-	for _, s := range skillLines {
-		width = max(width, len(s.name))
-	}
-	var skills []huh.Option[string]
-	for _, s := range skillLines {
-		skills = append(skills, huh.NewOption(c.fit(fmt.Sprintf("%-*s  %s", width, s.name, s.line)), s.name))
-	}
-	var switches []huh.Option[int]
-	for i, rule := range rules {
-		switches = append(switches, huh.NewOption(c.fit(rule.line), i))
-	}
 	first := huh.NewGroup(huh.NewSelect[bool]().
 		Title("How do you want to set up pf?").
 		Description(here+"\nNothing is written before you say yes to the plan.\n"+summary(cfg)).
 		Options(huh.NewOption(quick, false), huh.NewOption("Choose each part: harnesses, skills, guard rules, models", true)).
 		Value(&a.each))
-	// Each list needs a height: without one, huh leaves out as many rows as the title and the description have.
-	parts := []*huh.Group{
-		huh.NewGroup(huh.NewMultiSelect[string]().
-			Title("Harnesses").
-			Description("Which coding agents should pf set up?").
-			Options(harnesses...).Height(2 + len(harnesses)).Filterable(false).Value(&a.harnesses)),
-		huh.NewGroup(huh.NewMultiSelect[string]().
-			Title("Skills").
-			Description("Instructions that your agents load when a task needs them.").
-			Options(skills...).Height(2 + len(skills)).Filterable(false).Value(&a.skills)),
-		huh.NewGroup(huh.NewMultiSelect[int]().
-			Title("Guard rules").
-			Description("These prevent accidents. They are not a security boundary.").
-			Options(switches...).Height(2+len(switches)).Filterable(false).Value(&a.rules),
-			huh.NewSelect[config.Root]().
-				Title("Commands that take root, such as sudo").
-				Options(huh.NewOption("allow", config.RootAllow), huh.NewOption("only pkexec, which asks you in a dialog", config.RootPkexec),
-					huh.NewOption("block", config.RootBlock)).
-				Value(&a.root)),
-		huh.NewGroup(c.modelFields(a, cfg)...).
-			Title("Models").
-			Description("Which model does the work that one agent hands to another?\nWith auto, pf chooses. It follows new versions of a family."),
+	var pages []*huh.Group
+	for _, part := range parts {
+		if part.name != "instructions" { // a first install does without; "pf configure" has it
+			pages = append(pages, part.page(c, a, cfg))
+		}
 	}
 	if plain() { // huh has no hidden pages there
 		if err := c.show(first); err != nil || !a.each {
 			return err
 		}
-		return c.show(parts...)
+		return c.show(pages...)
 	}
-	for _, g := range parts {
+	for _, g := range pages {
 		g.WithHideFunc(func() bool { return !a.each })
 	}
-	return c.show(append([]*huh.Group{first}, parts...)...)
+	return c.show(append([]*huh.Group{first}, pages...)...)
+}
+
+// askPart shows one part of the settings. If none is given, a menu asks which one.
+func (c cli) askPart(a *answers, cfg config.Config, given string) error {
+	pages := []*huh.Group{}
+	add := func(name string) {
+		for _, part := range parts {
+			if name == "" || name == part.name {
+				pages = append(pages, part.page(c, a, cfg).WithHideFunc(func() bool { return part.name != a.part }))
+			}
+		}
+	}
+	if given != "" {
+		a.part = given
+		add(given)
+		return c.show(pages...)
+	}
+	menu := huh.NewSelect[string]().
+		Title("What do you want to change?").
+		Description("Nothing is written before you say yes to the plan.").
+		Value(&a.part)
+	rows := func() bool {
+		var options []huh.Option[string]
+		for _, part := range parts {
+			options = append(options, huh.NewOption(c.fit(fmt.Sprintf("%-18s  %s", part.title, part.now(c, a))), part.name))
+		}
+		menu.Options(options...)
+		return false
+	}
+	rows()
+	first := huh.NewGroup(menu)
+	if plain() {
+		if err := c.show(first); err != nil {
+			return err
+		}
+		add(a.part)
+		return c.show(pages...)
+	}
+	add("")
+	// huh asks this when a person goes back to the menu, so the rows show what they chose by then.
+	first.WithHideFunc(rows)
+	return c.show(append([]*huh.Group{first}, pages...)...)
+}
+
+// Each list on a page needs a height: without one, huh leaves out as many rows as the title and the description have.
+
+func harnessPage(c cli, a *answers, cfg config.Config) *huh.Group {
+	var options []huh.Option[string]
+	for _, p := range setup.Places(c.home, cfg) {
+		label := p.Title + " (not on this machine)"
+		if p.Found {
+			label = p.Title
+		}
+		options = append(options, huh.NewOption(label, p.Name))
+	}
+	return huh.NewGroup(huh.NewMultiSelect[string]().
+		Title("Harnesses").
+		Description("Which coding agents should pf set up?").
+		Options(options...).Height(2 + len(options)).Filterable(false).Value(&a.harnesses))
+}
+
+func harnessesNow(c cli, a *answers) string {
+	var titles []string
+	for _, p := range setup.Places(c.home, config.Config{}) {
+		if slices.Contains(a.harnesses, p.Name) {
+			titles = append(titles, p.Title)
+		}
+	}
+	return cmp.Or(strings.Join(titles, ", "), "none")
+}
+
+func skillPage(c cli, a *answers, _ config.Config) *huh.Group {
+	width := 0
+	for _, s := range skillLines {
+		width = max(width, len(s.name))
+	}
+	var options []huh.Option[string]
+	for _, s := range skillLines {
+		options = append(options, huh.NewOption(c.fit(fmt.Sprintf("%-*s  %s", width, s.name, s.line)), s.name))
+	}
+	return huh.NewGroup(huh.NewMultiSelect[string]().
+		Title("Skills").
+		Description("Instructions that your agents load when a task needs them.").
+		Options(options...).Height(2 + len(options)).Filterable(false).Value(&a.skills))
+}
+
+func guardPage(c cli, a *answers, _ config.Config) *huh.Group {
+	var options []huh.Option[int]
+	for i, rule := range rules {
+		options = append(options, huh.NewOption(c.fit(rule.line), i))
+	}
+	return huh.NewGroup(huh.NewMultiSelect[int]().
+		Title("Guard rules").
+		Description("These prevent accidents. They are not a security boundary.").
+		Options(options...).Height(2+len(options)).Filterable(false).Value(&a.rules),
+		huh.NewSelect[config.Root]().
+			Title("Commands that take root, such as sudo").
+			Options(huh.NewOption("allow", config.RootAllow), huh.NewOption("only pkexec, which asks you in a dialog", config.RootPkexec),
+				huh.NewOption("block", config.RootBlock)).
+			Value(&a.root))
+}
+
+func instructionPage(_ cli, a *answers, _ config.Config) *huh.Group {
+	about := &a.instructions
+	line := func(title string, value *string) huh.Field {
+		if plain() && *value != "" { // huh does not show it there
+			title += " (now " + *value + "; Enter keeps it)"
+		}
+		return huh.NewInput().Title(title).Value(value)
+	}
+	return huh.NewGroup(
+		huh.NewSelect[bool]().
+			Title("Add pf's text to what your agents read? ").
+			Options(huh.NewOption("yes", true), huh.NewOption("no", false)).Inline(true).Value(&about.Enabled),
+		line("Your name", &about.Name),
+		line("Your timezone, such as Europe/Paris", &about.Timezone),
+		line("How agents should write, in one line", &about.Style)).
+		Title("Agent instructions").
+		Description("To see the text: pf instructions. A line that you leave empty stays out.")
+}
+
+func instructionsNow(_ cli, a *answers) string {
+	if !a.instructions.Enabled {
+		return "off"
+	}
+	var set []string
+	for _, line := range []string{a.instructions.Name, a.instructions.Timezone, a.instructions.Style} {
+		if line = strings.TrimSpace(line); line != "" {
+			set = append(set, line)
+		}
+	}
+	return cmp.Or(strings.Join(set, ", "), "on, without your name or timezone")
+}
+
+func modelPage(c cli, a *answers, cfg config.Config) *huh.Group {
+	return huh.NewGroup(c.modelFields(a, cfg)...).
+		Title("Models").
+		Description("Which model does the work that one agent hands to another?\nWith auto, pf chooses. It follows new versions of a family.")
+}
+
+// modelsNow gives the model of each job in one line.
+func modelsNow(m config.Models) string {
+	var jobs []string
+	for _, job := range m.Jobs() {
+		jobs = append(jobs, job.Name+" "+string(*job.Model))
+	}
+	return strings.Join(jobs, ", ")
 }
 
 // modelFields asks for the model of each job. It offers the families that the harnesses here list.
@@ -198,8 +337,8 @@ func (c cli) modelFields(a *answers, cfg config.Config) (fields []huh.Field) {
 func (c cli) fit(row string) string {
 	const around = 8 // the border, the cursor and the box
 	if out, ok := c.out.(*os.File); ok && !plain() {
-		if width, _, err := term.GetSize(int(out.Fd())); err == nil && width > around && len(row) > width-around {
-			return strings.TrimRight(row[:width-around-1], " ") + "…"
+		if width, _, err := term.GetSize(int(out.Fd())); err == nil && width > around {
+			return ansi.Truncate(row, width-around, "…")
 		}
 	}
 	return row
@@ -218,9 +357,9 @@ func (c cli) show(pages ...*huh.Group) (err error) {
 	keys := huh.NewDefaultKeyMap()
 	back := key.NewBinding(key.WithKeys("esc", "shift+tab"), key.WithHelp("esc", "back"))
 	next := key.NewBinding(key.WithKeys("enter", "tab"), key.WithHelp("enter", "next"))
-	keys.Select.Prev, keys.MultiSelect.Prev = back, back
-	keys.Select.Next, keys.MultiSelect.Next = next, next
-	keys.Select.Submit, keys.MultiSelect.Submit = next, next
+	keys.Select.Prev, keys.MultiSelect.Prev, keys.Input.Prev = back, back, back
+	keys.Select.Next, keys.MultiSelect.Next, keys.Input.Next = next, next, next
+	keys.Select.Submit, keys.MultiSelect.Submit, keys.Input.Submit = next, next, next
 	keys.Select.Filter = key.NewBinding() // without a key, huh cannot turn it on again
 	keys.MultiSelect.Toggle = key.NewBinding(key.WithKeys("space", "x"), key.WithHelp("space", "choose"))
 	err = huh.NewForm(pages...).WithKeyMap(keys).WithTheme(huh.ThemeFunc(huh.ThemeBase16)).
@@ -263,9 +402,5 @@ func summary(cfg config.Config) string {
 	if len(guard) > 0 {
 		lines = append(lines, "Guard   "+strings.Join(guard, ", "))
 	}
-	jobs := []string{}
-	for _, job := range cfg.Models.Jobs() {
-		jobs = append(jobs, job.Name+" "+string(*job.Model))
-	}
-	return strings.Join(append(lines, "Models  "+strings.Join(jobs, ", ")), "\n")
+	return strings.Join(append(lines, "Models  "+modelsNow(cfg.Models)), "\n")
 }
