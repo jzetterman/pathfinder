@@ -48,7 +48,7 @@ The Mac check on GitHub runs on an Intel Mac for now.
 
 1. Run `bin/check` and `go test -race ./...` on a Mac with Apple silicon.
 2. When the checks on `main` are green: `gh workflow run release.yml -f version=2.0.0-beta.1`. This makes a draft.
-   If the run fails, there must be no draft: delete one that is left.
+   If the step "Make the draft" fails, it can leave a draft without all files. Look at it, delete it, and run again.
 3. See that the draft has seven files: four programs, `checksums.txt`, `licenses.txt` and `install.sh`. Read its notes,
    and try the files.
 4. Publish it only when the maintainer says so: `gh release edit v2.0.0-beta.1 --draft=false --latest`. GitHub then makes the tag, and
