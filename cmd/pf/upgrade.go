@@ -66,7 +66,8 @@ func (c cli) upgrade(args []string) error {
 	if err != nil {
 		return err
 	}
-	next := exec.Command(program, "apply", "--program")
+	next := exec.CommandContext(ctx, program, "apply", "--program")
+	next.Cancel = func() error { return next.Process.Signal(syscall.SIGTERM) } // a signal can be for this one only
 	if preview {
 		next.Args = append(next.Args, "--dry-run")
 	}

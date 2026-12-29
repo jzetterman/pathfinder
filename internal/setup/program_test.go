@@ -1,10 +1,12 @@
 package setup
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 )
@@ -168,6 +170,21 @@ func TestUpgradeAlone(t *testing.T) {
 	undo(t, dir)
 	hasPf(t, "gone", dir, "1", 0)
 
+	// It is gone, and each write of a new file is a program from its first moment.
+	dir = start()
+	do(t, alone(dir, "2"))
+	os.Remove(dir + at)
+	step = func() {
+		for _, path := range []string{dir + at, state(dir, programs+"/"+sum(fakePf("1"))), state(dir, programs+"/"+sum(fakePf("2")))} {
+			if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o100 == 0 {
+				t.Errorf("%s has mode %v", path, info.Mode())
+			}
+		}
+	}
+	undo(t, dir)
+	do(t, alone(dir, "2"))
+	step = func() {}
+
 	// A link stays a link.
 	dir = start()
 	os.Rename(dir+at, dir+"/real")
@@ -219,6 +236,50 @@ func TestUpgradeAlone(t *testing.T) {
 	if _, err := os.Stat(state(dir, "")); err == nil {
 		t.Error("the state folder stayed")
 	}
+}
+
+func sum(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+
+// TestUpgradeMeetsOthers: another run of pf is busy at the same time.
+func TestUpgradeMeetsOthers(t *testing.T) {
+	dir := home(t, map[string]string{claudeFile: mine, ".local/bin/pf": fakePf("1")})
+	apply(t, dir, full, "")
+	download, err := NewFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := NewFolder(dir)
+	os.Chtimes(old, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
+	apply(t, dir, hooksOnly, "")
+	if _, err := os.Stat(download); err != nil {
+		t.Errorf("an apply removed a download that is busy: %v", err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("an old download stayed")
+	}
+
+	// As soon as an uninstall gives up the lock, an upgrade does all of its work.
+	j, err := Remove(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded := false
+	step = func() {
+		if _, err := os.Stat(state(dir, "lock")); err != nil && !upgraded && text(state(dir, lastFile)) == "" && open(t, dir) == "" {
+			upgraded = true
+			do(t, upgradeTo(t, dir, full, "2"))
+			write(t, state(dir, programs+"/next"), "") // and the next one saves a copy, before its record
+		}
+	}
+	defer func() { step = func() {} }()
+	write(t, state(dir, "lock"), "")
+	if err := j.Do(); err != nil || !upgraded {
+		t.Fatal(err, upgraded)
+	}
+	step = func() {}
+	hasPf(t, "after the uninstall", dir, "2", 3)
+	undo(t, dir)
+	hasPf(t, "undone", dir, "1", 0)
 }
 
 // TestUpgradeSkips: an upgrade that has to skip a file still brings the program.

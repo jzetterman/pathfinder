@@ -20,6 +20,7 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/hook"
 	"github.com/jzetterman/pathfinder/internal/models"
+	"github.com/jzetterman/pathfinder/internal/release"
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -314,6 +315,11 @@ func (c cli) do(run request) error {
 		if err != nil {
 			return nil, err
 		}
+		if have, err := setup.Version(c.home); err != nil {
+			return nil, err
+		} else if release.Newer(have, version) { // two upgrades at the same time
+			return nil, fmt.Errorf("pf %s is there by now, and it is newer than %s", have, version)
+		}
 		job, err := plan()
 		if err == nil {
 			err = job.Upgrade(self)
@@ -458,7 +464,7 @@ func (c cli) do(run request) error {
 		if err := picks.Save(c.home); err != nil { // what the plan showed, also if a harness has a newer one by now
 			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
 		}
-	} else if command == setup.Apply && (!run.program || setup.Applied(c.home)) {
+	} else if command == setup.Apply && (!now.Upgrades() || setup.Applied(c.home)) {
 		if report, err := c.models(); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
 		} else if report.Changed {

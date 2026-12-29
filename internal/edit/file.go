@@ -47,8 +47,10 @@ func Real(path string) (string, error) {
 // Write replaces a file in one step, so no program reads half of it. target is the real file
 // that Read gave, so a link stays a link, and one that moved since then changes nothing. The
 // mode and any access list stay; a new file is the user's alone.
-func Write(target, text string) error {
-	mode := fs.FileMode(0o600)
+func Write(target, text string) error { return WriteNew(target, text, 0o600) }
+
+// WriteNew is Write with another mode for a new file, which it has from the first moment.
+func WriteNew(target, text string, mode fs.FileMode) error {
 	info, err := os.Lstat(target)
 	exists := err == nil
 	if exists && !info.Mode().IsRegular() {

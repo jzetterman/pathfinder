@@ -229,6 +229,7 @@ func TestUpgrade(t *testing.T) {
 		t.Fatalf("install.sh: %v\n%s", err, out)
 	}
 	is(old)
+	os.WriteFile(web+"/old", []byte(text(place)), 0o700)
 	run(true, "upgrade --yes", "there is nothing to do")
 	newest.Store(new)
 	run(true, "upgrade --check", "pf "+new+" is out. You have "+old+".", "/releases/tag/v"+new, "pf upgrade")
@@ -289,6 +290,21 @@ func TestUpgrade(t *testing.T) {
 	if left, _ := os.ReadDir(home + "/.claude/skills"); text(settings) != before || len(left) > 0 {
 		t.Errorf("the upgrade set up Claude Code: %v\n%s", left, text(settings))
 	}
+	run(true, "rollback --yes")
+	again()
+	run(true, "apply --yes", "Done.")
+	if _, err := os.Stat(state + "/models.json"); err == nil {
+		t.Error("the rest of an upgrade without the setup picked models")
+	}
+
+	// A download that was slow, while another upgrade went further.
+	slow := filepath.Join(home, "slow")
+	os.WriteFile(slow, []byte(text(web+"/old")), 0o700)
+	if out, err := exec.Command(slow, "apply", "--program", "--yes").CombinedOutput(); err == nil || !strings.Contains(string(out), "it is newer than "+old) {
+		t.Errorf("an older one: %v\n%s", err, out)
+	}
+	is(new)
+	run(true, "rollback --yes")
 }
 
 func TestReleaseVersion(t *testing.T) {

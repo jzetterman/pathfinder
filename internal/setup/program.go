@@ -38,7 +38,7 @@ type programChange struct {
 
 func programPath(home string) string { return filepath.Join(home, strings.TrimPrefix(Program, "~/")) }
 
-// NewFolder makes a folder for a download. The next run removes one that stays behind.
+// NewFolder makes a folder for a download. A run on a later day removes one that stays behind.
 func NewFolder(home string) (string, error) {
 	if err := os.MkdirAll(state(home, programs), 0o700); err != nil {
 		return "", err
@@ -94,6 +94,9 @@ func (j *Job) Upgrade(from string) (err error) {
 	j.record.Program, j.from = &c, from
 	return j.planProgram()
 }
+
+// Upgrades reports whether the job is an upgrade, or takes one back.
+func (j *Job) Upgrades() bool { return j.record.Program != nil }
 
 // goal gives the program that a run should leave at Program, and the one it takes away.
 func (j *Job) goal() (goal, other program) {
@@ -181,17 +184,10 @@ func copyProgram(from, to string, p program, mode fs.FileMode) error {
 	if fmt.Sprintf("%x", sha256.Sum256(data)) != p.Hash {
 		return fmt.Errorf("%s changed while pf ran", from)
 	}
-	_, err = os.Lstat(to)
-	if err := edit.Write(to, string(data)); err != nil {
-		return err
-	}
-	if err != nil { // a new file is not a program yet
-		return os.Chmod(to, mode)
-	}
-	return nil
+	return edit.WriteNew(to, string(data), mode)
 }
 
-// dropPrograms removes each copy that no record names, and what is left of old downloads.
+// dropPrograms removes each copy that no record names, and downloads that something killed. A new one can still be busy.
 func dropPrograms(home string) {
 	keep := map[string]bool{}
 	for _, name := range []string{runFile, lastFile} {
@@ -205,7 +201,8 @@ func dropPrograms(home string) {
 	}
 	files, _ := os.ReadDir(state(home, programs))
 	for _, f := range files {
-		if !keep[f.Name()] {
+		info, err := f.Info()
+		if busy := f.IsDir() && err == nil && time.Since(info.ModTime()) < 24*time.Hour; !busy && !keep[f.Name()] {
 			_ = os.RemoveAll(state(home, programs+"/"+f.Name()))
 		}
 	}

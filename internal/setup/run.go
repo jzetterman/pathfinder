@@ -183,6 +183,7 @@ type Job struct {
 
 	from     string // for a new upgrade: where the new program is
 	replaces bool   // the plan said that it replaces the program
+	cleaned  bool   // an uninstall removed the lock too, so all that is there now is of another run
 }
 
 // newJob makes the job for a record from what its files look like now.
@@ -566,7 +567,7 @@ var step = func() {}
 // Do carries out the job. The caller holds the lock.
 func (j *Job) Do() error {
 	err := j.do()
-	if err == nil {
+	if err == nil && !j.cleaned {
 		dropPrograms(j.home)
 	}
 	return err
@@ -721,13 +722,17 @@ func (j *Job) clean(do func(error) error) error {
 	if err := do(os.RemoveAll(state(j.home, "hooks"))); err != nil { // the hooks' own notes on open sessions
 		return err
 	}
-	for _, name := range []string{"models.md", "models.json", notesFile, runFile, lastFile, "lock"} {
+	defer func() { j.cleaned = true }()
+	for _, name := range []string{"models.md", "models.json", notesFile, runFile, lastFile, programs, "lock"} {
+		if name == programs {
+			if err := do(os.RemoveAll(state(j.home, name))); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := do(edit.Remove(state(j.home, name))); err != nil {
 			return err
 		}
-	}
-	if err := do(os.RemoveAll(state(j.home, programs))); err != nil {
-		return err
 	}
 	_ = edit.Remove(filepath.Dir(state(j.home, runFile)))
 	return nil
