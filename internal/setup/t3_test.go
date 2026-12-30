@@ -127,6 +127,13 @@ func TestT3Skills(t *testing.T) {
 	if got := skills(); len(got) > 0 {
 		t.Error(got)
 	}
+	// Codex brings a skill to the shared folder. The user's own in ~/.gemini still counts for Antigravity.
+	both := cfg
+	both.Harnesses = config.Names{"antigravity", "codex"}
+	apply(t, dir, both, "").has(t, "correct")
+	if apply(t, dir, both, ""); text(dir+"/.agents/skills/correct/SKILL.md") == "" || len(skills()) > 0 {
+		t.Error(skills())
+	}
 	// Your change in one of T3's folders stays, and --overwrite puts pf's back in it with the same skills.
 	at := dir + "/.t3/userdata/providers/antigravity"
 	found, _ := filepath.Glob(at + "/*/config/plugins/pathfinder/hooks.json")
@@ -145,6 +152,23 @@ func TestT3Skills(t *testing.T) {
 	write(t, found[0], antigravityHooks+" ")
 	if j := uninstall(t, dir); !slices.Equal(j.Left(), []string{filepath.Dir(found[0])}) {
 		t.Errorf("left %v", j.Left())
+	}
+}
+
+// TestT3Reset: T3 Code can make a folder anew, and then the plugin comes back. The skills in it that a user took out do not.
+func TestT3Reset(t *testing.T) {
+	dir := home(t, map[string]string{t3Settings[1:]: agyOn, ".t3/userdata/providers/antigravity/" + t3Account + "/config/config.json": "{}"})
+	apply(t, dir, agyInT3(), "")
+	account := dir + "/.t3/userdata/providers/antigravity/" + t3Account
+	os.RemoveAll(account)
+	apply(t, dir, agyInT3(), "")
+	write(t, account+"/config/plugins/theirs/plugin.json", "{}")
+	if apply(t, dir, agyInT3(), ""); text(account+"/config/plugins/pathfinder/hooks.json") != antigravityHooks {
+		t.Error("no plugin in the new folder")
+	}
+	os.RemoveAll(account + "/config/plugins/pathfinder/skills")
+	if j := apply(t, dir, agyInT3(), ""); len(t3Plugins(t, dir)["0a0a"]) != 2 || j.Changes != 0 {
+		t.Errorf("%d changes, %v", j.Changes, slices.Sorted(maps.Keys(t3Plugins(t, dir)["0a0a"])))
 	}
 }
 

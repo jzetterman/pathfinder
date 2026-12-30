@@ -148,6 +148,9 @@ func TestWizardAsksAboutT3(t *testing.T) {
 	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 n"); err != nil || strings.Contains(out, question) {
 		t.Errorf("each part, without Antigravity: %v\n%s", err, out)
 	}
+	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 b 1 2 n"); err != nil || strings.Count(out, question) != 1 {
+		t.Errorf("back, and then the recommended setup: %v\n%s", err, out)
+	}
 	out, err := wizard(home, "1 1 y")
 	if err != nil || !strings.Contains(out, plugin) || !strings.Contains(out, "pf install --t3 --yes") || !mustLoad(t, home).T3 {
 		t.Errorf("yes: %v\n%s", err, out)
@@ -155,7 +158,16 @@ func TestWizardAsksAboutT3(t *testing.T) {
 	if out, err := asked(home, []string{"2", "y"}, "configure", "t3"); err != nil || !strings.Contains(out, "pf configure --no-t3 --yes") || mustLoad(t, home).T3 {
 		t.Errorf("configure: %v\n%s", err, out)
 	}
-	tryAll(t, home, []try{{"install --t3 --yes", "", plugin, ""}, {"install --no-t3 --yes", "", plugin, ""}})
+	tryAll(t, home, []try{{"install --t3 --yes", "", plugin, ""}, {"install --no-t3 --yes", "", plugin, ""},
+		{"install --t3=perhaps --yes", "", "", "perhaps"}, {"install --no-t3=perhaps --yes", "", "", "perhaps"}})
+	for _, c := range []struct {
+		option string
+		want   bool
+	}{{"--t3=true", true}, {"--t3=false", false}, {"--no-t3=false", true}, {"--no-t3=true", false}} {
+		if tryAll(t, home, []try{{"install --yes " + c.option, "", "Done.", ""}}); mustLoad(t, home).T3 != c.want {
+			t.Errorf("%s gives %v", c.option, !c.want)
+		}
+	}
 	os.RemoveAll(home + "/.t3")
 	if out, err := wizard(home, "1"); err != nil || strings.Contains(out, question) {
 		t.Errorf("without T3 Code: %v\n%s", err, out)

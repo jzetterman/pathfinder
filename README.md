@@ -182,6 +182,7 @@ it when T3 Code and Antigravity are both here.
 - A skill that you changed, or have your own version of, stays out of the plugin. T3 Code itself passes on those
   in `~/.gemini/config/skills`.
 - An entry in T3 Code with another home folder, such as a second Claude Code account, does not get `pf`'s parts yet.
+- If the plugin is gone from such a folder, `pf apply` puts it back, since T3 Code can make the folder anew.
 - `pf install --no-t3` takes the plugin out again. `T3CODE_HOME` counts, as it does for T3 Code.
 - It is tested with T3 Code 0.1.16 on Linux.
 

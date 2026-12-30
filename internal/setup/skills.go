@@ -349,13 +349,13 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			state = Taken
 		case now == nil && note == nil && taken(dirs[1:], name):
 			state = Taken
-		case now == nil && (note == nil || anew || only != ""):
+		case now == nil && (note == nil || anew || only != "" || shelf.t3): // that folder is T3 Code's, which can make it anew
 			state = Add
 		case now == nil:
 			state = Gone
 		case now.same(want):
 			state = Present
-		case notes.wrote(name, now) || only != "" && note != nil:
+		case note != nil && note.Files.same(now) || note == nil && notes.wrote(name, now) || only != "" && note != nil:
 			state = Update
 		case note == nil:
 			state = Taken

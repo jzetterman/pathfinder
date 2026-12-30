@@ -177,7 +177,13 @@ func (c cli) ask(a *answers, cfg config.Config) error {
 		}
 	}
 	last := t3Page(c, a, cfg)
-	asks := func() bool { return setup.T3(c.home) && slices.Contains(a.harnesses, "antigravity") }
+	asks := func() bool {
+		chosen := a.harnesses
+		if !a.each { // they can have gone back from other choices
+			chosen = newAnswers(c.home, cfg).harnesses
+		}
+		return setup.T3(c.home) && slices.Contains(chosen, "antigravity")
+	}
 	if plain() { // huh has no hidden pages there
 		if err := c.show(first); err != nil {
 			return err

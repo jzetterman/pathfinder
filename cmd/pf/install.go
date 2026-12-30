@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jzetterman/pathfinder/internal/config"
@@ -162,8 +163,12 @@ func installOptions(args []string, enabled bool, run *request) (chosen []config.
 	flags.BoolVar(&run.preview, "dry-run", false, "")
 	flags.BoolVar(&run.yes, "yes", false, "")
 	flags.Func("harness", "", func(names string) error { set("harnesses", names); return nil })
-	flags.BoolFunc("t3", "", func(string) error { set("t3", "on"); return nil })
-	flags.BoolFunc("no-t3", "", func(string) error { set("t3", "off"); return nil })
+	flags.BoolFunc("t3", "", func(yes string) error { set(t3, yes); return nil })
+	flags.BoolFunc("no-t3", "", func(yes string) error {
+		no, err := strconv.ParseBool(yes)
+		set(t3, strconv.FormatBool(!no))
+		return err
+	})
 	flags.Func("skill", "", skills("on"))
 	flags.Func("no-skill", "", skills("off"))
 	flags.Func("guard", "", pairs("guard.", true))
@@ -195,9 +200,9 @@ func asOptions(command string, from, to config.Config) string {
 		switch {
 		case s.Key == "skills.enabled" && s.Value == "on": // before "--skill", which leaves out the others while this is off
 			words = append(words, "--set", s.Key+"="+s.Value)
-		case s.Key == "t3" && s.Value == "on":
+		case s.Key == t3 && s.Value == "on":
 			rest = append(rest, "--t3")
-		case s.Key == "t3":
+		case s.Key == t3:
 			rest = append(rest, "--no-t3")
 		case s.Key == "harnesses":
 			rest = append(rest, "--harness", quote(s.Value))

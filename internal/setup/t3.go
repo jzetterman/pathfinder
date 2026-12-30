@@ -66,7 +66,7 @@ func (h harness) t3Shelves(home string, skills []string) (all []shelf) {
 func (h harness) t3Skills(home string, cfg config.Config, files Notes, notes skillNotes) (names []string) {
 	f, _ := h.planSkills(home, "", shelf{dirs: h.skillDirs(home), names: cfg.Skills.On()}, cfg, files, maps.Clone(notes), map[string]State{}, grok{})
 	for _, p := range f.Parts {
-		if p.State == Add || p.State == Update || p.State == Present {
+		if (p.State == Add || p.State == Update || p.State == Present) && !taken(h.skillDirs(home)[1:], p.Name) {
 			names = append(names, p.Name)
 		}
 	}
