@@ -151,6 +151,9 @@ func TestWizardAsksAboutT3(t *testing.T) {
 	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 b 1 2 n"); err != nil || strings.Count(out, question) != 1 {
 		t.Errorf("back, and then the recommended setup: %v\n%s", err, out)
 	}
+	if out, err := wizard(home, "2 0 0 0 1 1 1 1 1 b 2 5 0 0 0 1 1 1 1 n"); err != nil || strings.Count(out, "t3 = on\n") != 1 {
+		t.Errorf("yes, back, and then without Antigravity: %v\n%s", err, out)
+	}
 	out, err := wizard(home, "1 1 y")
 	if err != nil || !strings.Contains(out, plugin) || !strings.Contains(out, "pf install --t3 --yes") || !mustLoad(t, home).T3 {
 		t.Errorf("yes: %v\n%s", err, out)

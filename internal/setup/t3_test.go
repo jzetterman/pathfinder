@@ -172,6 +172,25 @@ func TestT3Reset(t *testing.T) {
 	}
 }
 
+// TestT3Only: with Antigravity in T3 Code alone, its program can be anywhere, and there is nothing in ~/.gemini.
+func TestT3Only(t *testing.T) {
+	cfg := agyInT3()
+	cfg.Harnesses = config.Names{config.Auto}
+	dir := home(t, map[string]string{t3Settings[1:]: agyOn})
+	if apply(t, dir, cfg, ""); len(t3Plugins(t, dir)) > 0 {
+		t.Error("Antigravity is not here")
+	}
+	os.MkdirAll(dir+"/.t3/userdata/providers/antigravity/"+t3Account, 0o700)
+	apply(t, dir, cfg, "").has(t, "Antigravity in T3 Code: ~/.t3", "Antigravity: ~/.gemini/config/plugins")
+	if len(t3Plugins(t, dir)) != 2 {
+		t.Error("no plugin")
+	}
+	uninstall(t, dir)
+	if j := apply(t, dir, cfg, ""); len(t3Plugins(t, dir)) != 2 {
+		t.Error(j.Text)
+	}
+}
+
 func TestT3Notes(t *testing.T) {
 	const off, missing = "is off in T3 Code", "does not find T3 Code"
 	pi := only("pi", "unslop")

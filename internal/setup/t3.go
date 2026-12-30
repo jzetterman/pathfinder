@@ -18,8 +18,10 @@ import (
 // is the exception. It gets a folder of its own for each account in T3, to which T3 links the user's instructions, but
 // no plugins, and not the shared folder with skills. So there pf adds its plugin once more, with the skills in it.
 
-// inT3 follows the name of a harness in the plan.
-const inT3 = " in T3 Code"
+const (
+	inT3          = " in T3 Code" // follows the name of a harness in the plan
+	t3Antigravity = "providers/antigravity"
+)
 
 // t3Data is the folder in which T3 Code keeps its settings.
 func t3Data(home string) string {
@@ -45,20 +47,24 @@ func (h harness) t3Shelves(home string, skills []string) (all []shelf) {
 	if h.name != "antigravity" || !T3(home) {
 		return nil
 	}
-	accounts := filepath.Join(t3Data(home), "providers/antigravity")
 	first := sha256.Sum256([]byte(h.name))
-	names := []string{hex.EncodeToString(first[:])}
-	there, _ := os.ReadDir(accounts)
+	names := append(t3Accounts(home), hex.EncodeToString(first[:]))
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		all = append(all, shelf{[]string{filepath.Join(t3Data(home), t3Antigravity, name, "config/plugins")}, []string{extension}, true, skills})
+	}
+	return all
+}
+
+// t3Accounts gives the names of T3's folders for Antigravity that are there. Each is a hash of the account's id.
+func t3Accounts(home string) (names []string) {
+	there, _ := os.ReadDir(filepath.Join(t3Data(home), t3Antigravity))
 	for _, account := range there {
-		if _, err := hex.DecodeString(account.Name()); err == nil && len(account.Name()) == len(names[0]) && account.IsDir() {
+		if id, err := hex.DecodeString(account.Name()); err == nil && len(id) == sha256.Size && account.IsDir() {
 			names = append(names, account.Name())
 		}
 	}
-	slices.Sort(names)
-	for _, name := range slices.Compact(names) {
-		all = append(all, shelf{[]string{filepath.Join(accounts, name, "config/plugins")}, []string{extension}, true, skills})
-	}
-	return all
+	return names
 }
 
 // t3Skills gives the skills for the plugin there: those that pf has for the harness, and not one that the user

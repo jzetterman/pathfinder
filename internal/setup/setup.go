@@ -59,6 +59,9 @@ func (h harness) found(home string) bool {
 	if info, err := os.Stat(h.root(home)); err == nil && info.IsDir() {
 		return true
 	}
+	if h.name == "antigravity" && len(t3Accounts(home)) > 0 { // it can run only there, with a program that is not on PATH
+		return true
+	}
 	_, err := wsl.LookPath(h.program)
 	return err == nil
 }

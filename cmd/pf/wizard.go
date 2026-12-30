@@ -184,6 +184,11 @@ func (c cli) ask(a *answers, cfg config.Config) error {
 		}
 		return setup.T3(c.home) && slices.Contains(chosen, "antigravity")
 	}
+	defer func() {
+		if !asks() { // an answer from before they went back
+			a.t3 = cfg.T3
+		}
+	}()
 	if plain() { // huh has no hidden pages there
 		if err := c.show(first); err != nil {
 			return err
