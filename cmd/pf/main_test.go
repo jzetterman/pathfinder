@@ -560,4 +560,18 @@ func TestSessionStart(t *testing.T) {
 	}
 	os.WriteFile(file, good, 0o600)
 	want("hard now uses gpt-6.3-sol")
+
+	// Antigravity shows nothing at the start of a session, so the turn that starts right after it has the message.
+	offer(one("gpt-6.4-sol"))
+	var out []byte
+	for _, name := range []string{"session-start", "turn-start"} {
+		cmd := exec.Command(home+"/.local/bin/pf", "hook", name, "--agent", "antigravity")
+		cmd.Stdin = strings.NewReader(`{"conversationId": "s", "rootConversationId": "s", "cwd": "` + home + `"}`)
+		if out, err = cmd.CombinedOutput(); err != nil || (len(out) > 0) != (name == "turn-start") {
+			t.Errorf("%s: %v: %s", name, err, out)
+		}
+	}
+	if !strings.Contains(string(out), "hard now uses gpt-6.4-sol") {
+		t.Errorf("got %s", out)
+	}
 }

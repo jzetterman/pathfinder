@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 	if err != nil {
 		return failed(err)
 	}
-	event, err := readEvent(stdin)
+	data, err := readAll(stdin)
 	if err != nil {
 		return failed(err)
 	}
@@ -81,6 +82,13 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		if a == "--agent" && i+1 < len(args) {
 			h.agent = args[i+1]
 		}
+	}
+	if h.agent == "antigravity" {
+		return h.antigravityHook(name, run, data, broken)
+	}
+	event, err := readEvent(data)
+	if err != nil {
+		return failed(err)
 	}
 	result = run(h, event)
 	if broken != nil && result == (Result{}) { // a message from the hook itself goes first
@@ -106,7 +114,7 @@ func encode(value any) string {
 
 func (h *Hook) guard(e Event) Result {
 	project := ""
-	if h.agent != "codex" && h.agent != "pi" && h.agent != "hermes" { // these can inherit the variable. Grok sets it too
+	if !slices.Contains([]string{"antigravity", "codex", "hermes", "pi"}, h.agent) { // these can inherit the variable. Grok sets it too
 		project = os.Getenv("CLAUDE_PROJECT_DIR")
 	}
 	g := &guard{cfg: h.cfg.Guard, home: h.home}
@@ -124,10 +132,20 @@ type Event struct {
 	Session string
 	Prompt  string
 	Input   map[string]any
-	Reason  string // why the turn ended; only Grok says so
+	Reason  string // why the turn ended; only Grok and Antigravity say so
+	Working bool   // something still works for the agent, which goes on after it; only Antigravity says so
 }
 
-func readEvent(r io.Reader) (Event, error) {
+// readAll reads the JSON that a harness sends.
+func readAll(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxEvent+1))
+	if err == nil && len(data) > maxEvent {
+		err = fmt.Errorf("the event is larger than %d MiB", maxEvent>>20)
+	}
+	return data, err
+}
+
+func readEvent(data []byte) (e Event, err error) {
 	var raw struct {
 		Cwd     string `json:"cwd"`
 		Session string `json:"session_id"`
@@ -135,19 +153,12 @@ func readEvent(r io.Reader) (Event, error) {
 		Input   any    `json:"tool_input"`
 		Reason  any    `json:"reason"`
 	}
-	data, err := io.ReadAll(io.LimitReader(r, maxEvent+1))
-	if err == nil && len(data) > maxEvent {
-		err = fmt.Errorf("the event is larger than %d MiB", maxEvent>>20)
-	}
-	if err != nil {
-		return Event{}, err
-	}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return Event{}, fmt.Errorf("cannot read the event: %w", err)
 		}
 	}
-	e := Event{Cwd: raw.Cwd, Session: raw.Session}
+	e = Event{Cwd: raw.Cwd, Session: raw.Session}
 	e.Prompt, _ = raw.Prompt.(string)
 	e.Input, _ = raw.Input.(map[string]any)
 	e.Reason, _ = raw.Reason.(string)

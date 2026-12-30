@@ -1,0 +1,29 @@
+{
+  "pathfinder": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": "~/.local/bin/pf hook guard --agent antigravity", "timeout": 10}]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|(multi_)?replace_file_content",
+        "hooks": [{"type": "command", "command": "~/.local/bin/pf hook post-edit --agent antigravity", "timeout": 90}]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [{"type": "command", "command": "~/.local/bin/pf hook post-merge --agent antigravity", "timeout": 300}]
+      }
+    ],
+    "PreInvocation": [
+      {"type": "command", "command": "~/.local/bin/pf hook turn-start --agent antigravity", "timeout": 30}
+    ],
+    "Stop": [
+      {"type": "command", "command": "~/.local/bin/pf hook stop --agent antigravity", "timeout": 600}
+    ],
+    "SessionStart": [
+      {"type": "command", "command": "~/.local/bin/pf hook session-start --agent antigravity", "timeout": 30}
+    ]
+  }
+}

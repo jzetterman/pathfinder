@@ -9,10 +9,10 @@ paths and accounts of real people and companies out of it.
 | `install.sh` | What people run to install a release. `TestInstallScript` runs it |
 | `bin/release` | Builds the files of a release |
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
-| `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules |
+| `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules. `antigravity.go` translates the events and answers of Antigravity |
 | `internal/config` | The settings file, its defaults, and `pf config` |
 | `internal/release` | Finds and downloads a release, for `pf upgrade` |
-| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `grok.go` knows what Grok already reads of Claude Code's; `pi.ts` is the extension that calls the hooks in Pi; `hermes.py` is the plugin that does so in Hermes, and `hermes.go` puts its name in `config.yaml`; `skills.go` adds the folders in `skills/`; `program.go` replaces `pf` itself in an upgrade |
+| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `grok.go` knows what Grok already reads of Claude Code's; `pi.ts` is the extension that calls the hooks in Pi; `hermes.py` is the plugin that does so in Hermes, and `hermes.go` puts its name in `config.yaml`; `antigravity.json` is the plugin for Antigravity; `skills.go` adds the folders in `skills/`; `program.go` replaces `pf` itself in an upgrade |
 | `internal/models` | Picks the model for each job of delegated work. `list.go` reads the list that each harness keeps on disk |
 | `internal/edit` | Changes one part of a user's file |
 | `internal/wsl` | Finds programs in WSL without those for Windows, and knows where Windows keeps its keys |

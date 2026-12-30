@@ -16,7 +16,7 @@ import (
 //go:embed pi.ts
 var piExtension string
 
-// extension is the name of the part, and of its folder among the extensions of Pi or the plugins of Hermes.
+// extension is the name of the part, and of its folder among the extensions of Pi or the plugins of Hermes and Antigravity.
 const extension = "pathfinder"
 
 // extensionDir is the folder with the extension, or "" for a harness with settings for hooks.
@@ -29,7 +29,7 @@ func (h harness) extensionDir(home string) string {
 
 // callsPf reports whether the extension in this folder still runs our hooks. A user can have changed it.
 func callsPf(dir string) bool {
-	return slices.ContainsFunc([]string{"index.ts", "__init__.py"}, func(name string) bool {
+	return slices.ContainsFunc([]string{"index.ts", "__init__.py", "hooks.json"}, func(name string) bool {
 		text, _, _, _ := edit.Read(filepath.Join(dir, name))
 		return strings.Contains(text, ".local/bin/pf")
 	})

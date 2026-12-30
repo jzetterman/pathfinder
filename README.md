@@ -1,10 +1,10 @@
 # pathfinder
 
-One setup for your coding agents: hooks, skills and rules for Claude Code, Codex, Grok, Hermes, Pi
-and other harnesses, in one program called `pf`.
+One setup for your coding agents: hooks, skills and rules for Antigravity, Claude Code, Codex, Grok, Hermes
+and Pi, in one program called `pf`.
 
 **Not finished.** Version 2.0 is not out. Until then, any [release](https://github.com/jzetterman/pathfinder/releases)
-is a test version. So far `pf` adds its hooks, instructions and skills to Claude
+is a test version. So far `pf` adds its hooks, instructions and skills to Antigravity, Claude
 Code, Codex, Grok, Hermes and Pi, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 
@@ -155,13 +155,22 @@ Each of them needs `--yes` when there is no terminal to ask in.
   - `hermes --safe-mode` and `--ignore-user-config` run without the hooks. So does another profile, until you run
     `HERMES_HOME=~/.hermes/profiles/NAME pf apply`. Leave `plugins.isolation` at `in_process`: in another process, the
     guard does not know the folder of your session.
+- For Antigravity, `pf` adds a plugin, `~/.gemini/config/plugins/pathfinder`, that calls the hooks. Your own `hooks.json` stays
+  as it is.
+  - It is tested with the command line, `agy` 1.6.3 and 1.6.5. The app and the IDE read the same folder, and are not tested.
+  - Start a new session after `pf` adds the plugin.
+  - If you turn it off with `agy plugin disable pathfinder`, it stays off, and `pf` says so.
+  - While a subagent or a command in the background still works, `bin/check` waits for it. A server that the agent does not
+    start as a daemon can hold the check back for as long as it runs.
+  - Antigravity shows no messages of a hook. The agent gets them when your next turn starts, and is told to pass them on.
+  - The guard does not check what a `run_workflow` script does.
 - `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `HERMES_HOME` and `PI_CODING_AGENT_DIR` count, as they do for the harnesses. If your `codex` command is
   a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
 
 ## Instructions
 
 `pf` adds a short text to the file that a harness reads in every session: `CLAUDE.md` for Claude Code and
-`AGENTS.md` for Codex, Grok and Pi, and `SOUL.md` for Hermes. It tells agents how to work with you: lead with the answer, check before they say that something
+`AGENTS.md` for Codex, Grok and Pi, `SOUL.md` for Hermes, and `~/.gemini/GEMINI.md` for Antigravity. It tells agents how to work with you: lead with the answer, check before they say that something
 works, ask before a merge or a deploy, keep secrets out of sight.
 
 ```sh
@@ -184,6 +193,7 @@ pf configure --set instructions.enabled=off   # do without the text
 - Codex and Pi ignore `AGENTS.md` when they find an `AGENTS.override.md` next to it. The plan says so.
 - Pi reads one file of its own: `CLAUDE.md` if there is no `AGENTS.md`. If you have only that one, the block goes in there.
 - Hermes gives its subagents no `SOUL.md`, so the plugin gives them the block.
+- The Gemini CLI also reads `~/.gemini/GEMINI.md`, so it gets the block too.
 
 ## Skills
 
@@ -211,12 +221,12 @@ pf config set skills.enabled off        # none of them
 pf apply                                # add them, or take them out
 ```
 
-- They go to `~/.claude/skills` for Claude Code, to `~/.hermes/skills` for Hermes, and to `~/.agents/skills` for Codex, Grok and Pi. Other agents read
+- They go to `~/.claude/skills` for Claude Code, to `~/.hermes/skills` for Hermes, and to `~/.agents/skills` for Antigravity, Codex, Grok and Pi. Other agents read
   that last folder too.
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
-  older `~/.codex/skills`, for Grok in `~/.grok/skills` and `~/.claude/skills`, and for Pi in
-  `~/.pi/agent/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
-- Codex, Grok and Pi share `~/.agents/skills`. So if `pf` sets up Codex or Pi, Grok uses `pf`'s skill there, and not one
+  older `~/.codex/skills`, for Grok in `~/.grok/skills` and `~/.claude/skills`, for Pi in
+  `~/.pi/agent/skills`, and for Antigravity in `~/.gemini/config/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
+- Antigravity, Codex, Grok and Pi share `~/.agents/skills`. So if `pf` sets up one of the others, Grok uses `pf`'s skill there, and not one
   of yours with the same name in `~/.claude/skills`.
 - A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
   `pf`'s back, and `pf rollback` undoes that. If you changed `pf`'s version by then, the
@@ -239,7 +249,8 @@ pf config set models.quick none                # no model: agents do that work t
 
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews
   and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why. Grok
-  comes last. Hermes and Pi get no jobs, since they can reach one model through several accounts.
+  comes last. Hermes and Pi get no jobs, since they can reach one model through several accounts. Antigravity gets none
+  yet.
 - A name without a version is a family, such as `opus` or `sol`. A job that names one
   stays in that family and that harness. `pf models` lists the families you have.
 - The harness decides which account pays. A new version can cost more than the old one. `pf models` shows what a job
@@ -293,7 +304,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 `guard.deny` is the one setting that only the file can change. These are the defaults:
 
 ```toml
-harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex", "grok", "hermes", "pi"
+harnesses = ["auto"]   # each one that pf finds; or name them: "antigravity", "claude", "codex", "grok", "hermes", "pi"
 
 [instructions]
 enabled = true         # add the text that agents read

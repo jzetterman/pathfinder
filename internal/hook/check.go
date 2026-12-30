@@ -37,7 +37,10 @@ type session struct {
 	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
-	Told     bool   `json:"told,omitempty"` // the agent runs the check itself in this turn, see hermesLimit
+	Told     bool   `json:"told,omitempty"`    // no further check in this turn, also when another plugin's hook keeps the agent going
+	Working  bool   `json:"working,omitempty"` // the turn goes on when a subagent or a command is done
+
+	News []string `json:"news,omitempty"` // for the user, see antigravity.go
 }
 
 func stateDir(home string) string { return filepath.Join(home, ".local/state/pathfinder/hooks") }
@@ -123,6 +126,10 @@ func (h *Hook) turnStart(e Event) Result {
 	if s.Pending && strings.Contains(e.Prompt, failedMark) {
 		return Result{}
 	}
+	if s.Working { // Antigravity wakes the agent as if a turn starts. What the subagent changed counts
+		s.Working, s.Told = false, false
+		return failed(s.save())
+	}
 	root, files := repoRoot(e.Cwd), ""
 	if root != "" && executable(filepath.Join(root, "bin/check")) { // else nothing would use it
 		files, _ = fingerprint(root) // when git fails, this turn has no check
@@ -130,7 +137,7 @@ func (h *Hook) turnStart(e Event) Result {
 	if files == "" && s.Baseline == "" {
 		return Result{}
 	}
-	return failed((&session{path: s.path, Root: root, Baseline: files}).save())
+	return failed((&session{path: s.path, Root: root, Baseline: files, News: s.News}).save())
 }
 
 // stop runs bin/check when the turn changed files in the checkout it started in, even
@@ -143,6 +150,15 @@ func (h *Hook) stop(e Event) Result {
 	s := loadSession(h.home, e.Session)
 	script := filepath.Join(s.Root, "bin/check")
 	if s.Baseline == "" || !executable(script) {
+		return Result{}
+	}
+	if s.Working != e.Working {
+		s.Working = e.Working
+		if err := s.save(); err != nil {
+			return failed(err)
+		}
+	}
+	if s.Working {
 		return Result{}
 	}
 	files, err := fingerprint(s.Root)
@@ -173,10 +189,10 @@ func (h *Hook) stop(e Event) Result {
 		s.Passed, s.Pending, s.Blocks = files, false, 0
 		return failed(s.save())
 	case code < 0:
-		s.Pending = false
+		s.Told, s.Pending = true, false
 		return s.tell("bin/check did not finish: " + output + ". The changes were not checked.")
 	case s.Blocks >= maxBlocks:
-		s.Pending, s.Blocks = false, 0
+		s.Told, s.Pending = true, false
 		return s.tell(fmt.Sprintf("bin/check still fails after %d retries. The agent was told to report it.", maxBlocks))
 	}
 	s.Blocks++

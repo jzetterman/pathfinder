@@ -65,6 +65,8 @@ func (h harness) shipped(name string) content {
 	switch {
 	case name == extension && h.name == "hermes":
 		return content{"__init__.py": hermesPlugin, "plugin.yaml": hermesManifest}
+	case name == extension && h.name == "antigravity":
+		return content{"plugin.json": antigravityManifest, "hooks.json": antigravityHooks}
 	case name == extension:
 		return content{"index.ts": piExtension}
 	}
@@ -344,6 +346,9 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 		}
 		done[at] = state
 		f.Parts = append(f.Parts, Part{name, state})
+		if name == extension && (state == Add || state == Present || state == Update) {
+			f.Hint = h.turnedOff(home)
+		}
 		after := &skillNote{h.name, name, want, notes.made(at, files)}
 		switch state {
 		case Add, Update:
