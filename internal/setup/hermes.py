@@ -12,10 +12,7 @@ import threading
 
 PROGRAM = os.path.expanduser('~/.local/bin/pf')
 SOUL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'SOUL.md')
-LIMIT = 27  # seconds: Hermes gives up on a plugin after 30, and the guard may not get that far
 EDITS = ('write_file', 'patch')
-LATE = ('pathfinder is still looking at this merge, and may sync the default branch. Check the pull request and that '
-        'branch before you build on them.')
 
 logger = logging.getLogger(__name__)
 lock = threading.Lock()
@@ -26,14 +23,17 @@ told = set()
 def place(task):
     """The folder of the session, and whether it is on this machine. A session runs in a background service with a
     folder of its own, so ask Hermes. These lookups are internal to Hermes, and can be gone in another version."""
-    recorded, config = None, {}
+    recorded, config, backend = None, {}, ''
     try:
         import tools.terminal_tool as terminal
         config = terminal._get_env_config()
+        backend = config.get('env_type')
         recorded = terminal.tool_session_cwd(task)  # where its last command left it
+        from terminal_backends.workspace_paths import _terminal_env_type_for_task
+        backend = _terminal_env_type_for_task(task or 'default')  # a task can have another one than the settings say
     except Exception:
         pass
-    here = config.get('env_type', 'local') == 'local'
+    here = backend in ('local', '', None)
     for cwd in (recorded, config.get('cwd')):  # the second one is where the session started
         if isinstance(cwd, str) and os.path.isabs(cwd):
             return cwd, here
@@ -62,8 +62,6 @@ def call(hook, seconds, session, task, **event):
         try:
             out, err = child.communicate(json.dumps(event, default=str), timeout=seconds)
         except subprocess.TimeoutExpired:
-            if hook == 'post-merge':  # GitHub or git can take long, and pf goes on with it
-                return LATE, False
             child.terminate()  # pf then stops the check that it runs
             raise
         if child.returncode == 2:
@@ -84,19 +82,26 @@ def before_tool(tool_name=None, args=None, task_id=None, session_id=None, **_):
     return {'action': 'block', 'message': text} if no else None
 
 
-def after_tool(tool_name=None, args=None, result=None, task_id=None, session_id=None, status=None, **_):
-    if tool_name in EDITS and status != 'error':
-        text, _ = call('post-edit', LIMIT, session_id, task_id, tool_name=tool_name, tool_input=args)
+def around_tool(tool_name=None, args=None, next_call=None, task_id=None, session_id=None, **_):
+    """Runs the tool, and adds what a hook says to its result. What another plugin changed in the result stays."""
+    result = next_call(args)
+    if not isinstance(result, str) or not isinstance(args, dict) or args.get('device') == 'user':  # that is another computer
+        return result
+    try:
+        data = json.loads(result)
+    except ValueError:
+        data = None
+    if tool_name in EDITS and not (isinstance(data, dict) and data.get('error')):
+        text, _ = call('post-edit', 90, session_id, task_id, tool_name=tool_name, tool_input=args)
     elif tool_name == 'terminal':
-        text, _ = call('post-merge', LIMIT, session_id, task_id, tool_name=tool_name, tool_input=args)
+        text, _ = call('post-merge', 300, session_id, task_id, tool_name=tool_name, tool_input=args)
     else:
-        return None
-    if not text or not isinstance(result, str):
-        return None
-    try:  # Hermes reads in the JSON of a result which files changed, so it has to stay JSON
-        return json.dumps({**json.loads(result), 'pathfinder': text}, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return '%s\n\n%s' % (result, text)
+        return result
+    if not text:
+        return result
+    if isinstance(data, dict):  # Hermes reads in it which files changed, so it has to stay JSON
+        return json.dumps({**data, 'pathfinder': text}, ensure_ascii=False)
+    return '%s\n\n%s' % (result, text)
 
 
 def before_turn(user_message=None, platform=None, is_first_turn=False, task_id=None, session_id=None, **_):
@@ -125,12 +130,12 @@ def rules():
 def before_end(platform=None, task_id=None, session_id=None, **_):
     if platform == 'subagent':
         return None
-    text, no = call('stop', LIMIT, session_id, task_id)
+    text, no = call('stop', 28, session_id, task_id)  # Hermes gives up after 30, and pf after 25
     return {'action': 'continue', 'message': text} if no else None
 
 
 def register(ctx):
     ctx.register_hook('pre_tool_call', before_tool)
-    ctx.register_hook('transform_tool_result', after_tool)
+    ctx.register_middleware('tool_execution', around_tool)
     ctx.register_hook('pre_llm_call', before_turn)
     ctx.register_hook('pre_verify', before_end)

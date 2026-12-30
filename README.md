@@ -148,8 +148,8 @@ Each of them needs `--yes` when there is no terminal to ask in.
     If Hermes gives up on the guard, it blocks the call. The guard gets 10 seconds, so keep `plugins.hook_callback_timeout`
     above that.
   - Hermes asks for a check only after the agent changed a file with its file tools, not with a command.
-  - If `terminal.backend` is not `local`, only the guard runs. The checks would run on this machine, and your files are
-    somewhere else.
+  - Only the guard runs when Hermes works on another machine or in a container: with a `terminal.backend` that is not
+    `local`, or through **Execution on this computer** in Hermes Desktop. The checks would look at the wrong files.
   - The guard sees the tools that an `execute_code` script calls, and nothing else that the script does.
   - A plugin cannot show you a message. The agent gets it with your next prompt, and is told to pass it on.
   - `hermes --safe-mode` and `--ignore-user-config` run without the hooks. So does another profile, until you run

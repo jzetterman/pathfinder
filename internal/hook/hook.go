@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 )
@@ -34,6 +35,7 @@ type Hook struct {
 	cfg   config.Config
 	home  string
 	agent string // from --agent; "" when the harness did not say
+	start time.Time
 }
 
 // names are the hooks. A name is permanent, because a session that is open keeps calling
@@ -60,6 +62,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 			result = failed(fmt.Errorf("internal error: %v", p))
 		}
 	}()
+	start := time.Now()
 	run, ok := names[name]
 	if !ok {
 		return Result{}
@@ -73,7 +76,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		return failed(err)
 	}
 	cfg, broken := config.Load(home)
-	h := &Hook{cfg: cfg, home: home}
+	h := &Hook{cfg: cfg, home: home, start: start}
 	for i, a := range args {
 		if a == "--agent" && i+1 < len(args) {
 			h.agent = args[i+1]

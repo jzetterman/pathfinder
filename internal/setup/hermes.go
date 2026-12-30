@@ -124,7 +124,7 @@ func putListed(text string, want *Hook, goal string) (string, error) {
 		}
 		after, err := unlist(text, at.hook.Event, goal)
 		if err = checkList(text, after, at.hook.Event, false, err); err != nil {
-			return "", fmt.Errorf("%w. Run `hermes plugins disable %s` to do it with Hermes", err, extension)
+			return "", fmt.Errorf("%w. Take %s out of %s in it yourself", err, extension, "plugins."+at.hook.Event)
 		}
 		text = after
 	}
@@ -237,13 +237,16 @@ func unlist(text, list, goal string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, plugins := member(root, "plugins")
+	_, plugins := member(root, "plugins")
 	at, names := member(plugins, list)
 	if names == nil || names.Kind != yaml.SequenceNode {
 		return "", errList
 	}
 	if names.Style&yaml.FlowStyle != 0 {
-		return inline(lines, names, without)
+		if text, err = inline(lines, names, without); err != nil || len(names.Content) > 1 {
+			return text, err
+		}
+		return emptied(lines, root, list, goal), nil
 	}
 	i := slices.IndexFunc(names.Content, isOurs)
 	if i < 0 {
@@ -261,22 +264,30 @@ func unlist(text, list, goal string) (string, error) {
 	if len(names.Content) > 1 {
 		return strings.Join(lines, ""), nil
 	}
+	line = lines[at.Line-1]
+	head, rest, _ := strings.Cut(line, ":")
+	lines[at.Line-1] = head + ": []" + rest // without a value, the key would have no list
+	return emptied(lines, root, list, goal), nil
+}
+
+// emptied gives the text after our name was the last one in a list. The list goes if it is not in goal.
+func emptied(lines []string, root *yaml.Node, list, goal string) string {
+	key, plugins := member(root, "plugins")
+	at, _ := member(plugins, list)
 	was, _ := parseYAML(goal)
 	hadKey, had := member(was, "plugins")
 	hadList, value := member(had, list)
-	line = lines[at.Line-1]
-	head, rest, _ := strings.Cut(line, ":")
-	switch bare := strings.TrimSpace(rest) == ""; {
-	case hadList != nil && value.Tag == "!!null": // it had no list, and so it stays
+	head, rest, _ := strings.Cut(lines[at.Line-1], ": []")
+	switch bare := strings.TrimSpace(rest) == "" && head != lines[at.Line-1]; {
+	case hadList != nil && value.Tag == "!!null":
+		lines[at.Line-1] = head + ":" + rest
 	case hadList == nil && bare:
 		lines[at.Line-1] = ""
 		if _, rest, _ := strings.Cut(lines[key.Line-1], ":"); hadKey == nil && len(plugins.Content) == 2 && strings.TrimSpace(rest) == "" {
 			lines[key.Line-1] = ""
 		}
-	default: // without a value, the key would have no list
-		lines[at.Line-1] = head + ": []" + rest
 	}
-	return strings.Join(lines, ""), nil
+	return strings.Join(lines, "")
 }
 
 // inline changes the text between the brackets of a list such as [a, b], if that is on one line.

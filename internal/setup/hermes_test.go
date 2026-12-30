@@ -159,12 +159,19 @@ func TestHermesListComment(t *testing.T) {
 
 // TestHermesListLater: a change of the user's after the install keeps the list that pf made, and no longer than needed.
 func TestHermesListLater(t *testing.T) {
+	oneLine := regexp.MustCompile(`enabled:\n +- pathfinder`)
 	for _, list := range []string{"model: a\n", "plugins:\n  timeout: 3\nmodel: a\n", "plugins:\nmodel: a\n", "plugins:\n  enabled:\nmodel: a\n"} {
 		dir := hermesHome(t, list)
 		apply(t, dir, hermesOnly(), "")
 		write(t, dir+hermesList, strings.Replace(text(dir+hermesList), "model: a", "model: b", 1))
 		if uninstall(t, dir); text(dir+hermesList) != strings.Replace(list, "model: a", "model: b", 1) {
 			t.Errorf("%q became %q", list, text(dir+hermesList))
+		}
+		dir = hermesHome(t, list) // and with the list on one line
+		apply(t, dir, hermesOnly(), "")
+		write(t, dir+hermesList, oneLine.ReplaceAllString(text(dir+hermesList), "enabled: [pathfinder]"))
+		if uninstall(t, dir); text(dir+hermesList) != list {
+			t.Errorf("on one line: %q became %q", list, text(dir+hermesList))
 		}
 		dir = hermesHome(t, list)
 		apply(t, dir, hermesOnly(), "")
@@ -185,7 +192,7 @@ func TestHermesListAlias(t *testing.T) {
 	if apply(t, dir, hermesOnly(), "").has(t, string(Changed)); text(dir+hermesList) != off {
 		t.Error(text(dir + hermesList))
 	}
-	if j, err := Plan(dir, hermesOnly(), "hermes/plugins.enabled"); err != nil || !strings.Contains(j.Text, "hermes plugins disable pathfinder") {
+	if j, err := Plan(dir, hermesOnly(), "hermes/plugins.enabled"); err != nil || !strings.Contains(j.Text, "Take pathfinder out of plugins.disabled in it yourself") {
 		t.Errorf("%v\n%s", err, j.Text)
 	}
 }
@@ -318,14 +325,15 @@ func TestHermesPlugin(t *testing.T) {
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('p', sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
 on = {}
-class C: register_hook = staticmethod(on.__setitem__)
+class C: register_hook = register_middleware = staticmethod(on.__setitem__)
 p.register(C)
 def show(name, **kw): print(name, json.dumps(on[name](**kw)))
 show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='s')
-show('transform_tool_result', tool_name='patch', args={}, result='{"files_modified": ["é"]}', status='ok', new='field')
-show('transform_tool_result', tool_name='write_file', args={}, result='text', status='error')
-show('transform_tool_result', tool_name='terminal', args={}, result='text')
-show('transform_tool_result', tool_name='read_file', args={}, result='text')
+show('tool_execution', tool_name='patch', args={}, next_call=lambda args: '{"files_modified": ["é"]}', new='field')
+show('tool_execution', tool_name='patch', args={'device': 'user'}, next_call=lambda args: '{}')
+show('tool_execution', tool_name='write_file', args={}, next_call=lambda args: '{"error": "no"}')
+show('tool_execution', tool_name='terminal', args={}, next_call=lambda args: 'text')
+show('tool_execution', tool_name='read_file', args={}, next_call=lambda args: 'text')
 show('pre_llm_call', user_message='hi', is_first_turn=True, session_id='s')
 show('pre_llm_call', platform='subagent')
 show('pre_verify', session_id='s')
@@ -334,12 +342,16 @@ import types
 sys.modules['tools'] = types.ModuleType('tools'); far = sys.modules['tools.terminal_tool'] = types.ModuleType('tools.terminal_tool')
 sys.modules['tools'].terminal_tool = far
 far._get_env_config = lambda: {'env_type': 'ssh', 'cwd': '/far'}; far.tool_session_cwd = lambda task: None
-show('transform_tool_result', tool_name='patch', args={}, result='{}', status='ok')
+show('tool_execution', tool_name='patch', args={}, next_call=lambda args: '{}')
 show('pre_verify', session_id='s')
 show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='s')
 far._get_env_config = lambda: {'env_type': 'local', 'cwd': '/far'}
-p.PROGRAM = sys.argv[2]; p.LIMIT = .5
-show('transform_tool_result', tool_name='terminal', args={}, result='text', session_id='u')
+w = sys.modules['terminal_backends'] = types.ModuleType('terminal_backends'); w = w.workspace_paths = sys.modules['terminal_backends.workspace_paths'] = types.ModuleType('w')
+w._terminal_env_type_for_task = lambda task: 'docker' if task == 'far' else 'local'
+show('tool_execution', tool_name='patch', args={}, next_call=lambda args: '{}', task_id='far')
+show('tool_execution', tool_name='patch', args={}, next_call=lambda args: '{}', task_id='near')
+p.PROGRAM = sys.argv[2]
+print(p.call('stop', .5, 'u', 'near')[1], 'timed out' in p.news.pop('u')[0])
 p.PROGRAM = '/none'
 show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='t')
 show('pre_tool_call', tool_name='terminal', args=None, session_id='t')
@@ -350,18 +362,21 @@ print(p.news)
 	block = strings.TrimSpace(block[strings.Index(block, "<!--"):])
 	quoted := strings.NewReplacer("\\", `\\`, "\n", `\n`, `"`, `\"`).Replace(block)
 	want := `pre_tool_call {"action": "block", "message": "not that"}
-transform_tool_result "{\"files_modified\": [\"\u00e9\"], \"pathfinder\": \"bad file\"}"
-transform_tool_result null
-transform_tool_result "text\n\nmerged"
-transform_tool_result null
+tool_execution "{\"files_modified\": [\"\u00e9\"], \"pathfinder\": \"bad file\"}"
+tool_execution "{}"
+tool_execution "{\"error\": \"no\"}"
+tool_execution "text\n\nmerged"
+tool_execution "text"
 pre_llm_call {"context": "Tell the user this before you go on:\nbroken\nnews"}
 pre_llm_call {"context": "` + quoted + `"}
 pre_verify {"action": "continue", "message": "fix it"}
 pre_verify null
-transform_tool_result null
+tool_execution "{}"
 pre_verify null
 pre_tool_call {"action": "block", "message": "not that"}
-transform_tool_result "text\n\npathfinder is still looking at this merge, and may sync the default branch. Check the pull request and that branch before you build on them."
+tool_execution "{}"
+tool_execution "{\"pathfinder\": \"bad file\"}"
+False True
 pre_tool_call null
 pre_tool_call null
 {'t': ["pathfinder: a hook did not run: [Errno 2] No such file or directory: '/none'"]}

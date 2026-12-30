@@ -25,16 +25,9 @@ const (
 	failedMark     = "bin/check failed"
 )
 
-// hermesLimit is for both checks in Hermes, which gives up on a plugin after 30 seconds.
+// hermesLimit is for the check at the end of a turn in Hermes, which gives up on it after 30 seconds. It counts from the
+// start of the hook, since looking at the files can take long too.
 var hermesLimit = 25 * time.Second
-
-// limit gives the time that a check can take in this harness.
-func (h *Hook) limit(usual time.Duration) time.Duration {
-	if h.agent == "hermes" {
-		return min(usual, hermesLimit)
-	}
-	return usual
-}
 
 // session is what the hooks remember about the current turn of one session.
 type session struct {
@@ -163,7 +156,11 @@ func (h *Hook) stop(e Event) Result {
 	if s.Told {
 		return Result{}
 	}
-	code, output := runScript(s.Root, h.limit(checkLimit), script)
+	limit := checkLimit
+	if h.agent == "hermes" {
+		limit = hermesLimit - time.Since(h.start)
+	}
+	code, output := runScript(s.Root, limit, script)
 	switch {
 	case code < 0 && h.agent == "hermes" && strings.HasPrefix(output, tookLonger):
 		s.Told, s.Pending = true, true
@@ -224,7 +221,7 @@ func (h *Hook) postEdit(e Event) Result {
 	if len(files) == 0 {
 		return Result{}
 	}
-	code, output := runScript(root, h.limit(fileCheckLimit), append([]string{script}, files...)...)
+	code, output := runScript(root, fileCheckLimit, append([]string{script}, files...)...)
 	if code <= 0 {
 		return Result{}
 	}
