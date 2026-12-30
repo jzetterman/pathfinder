@@ -91,7 +91,9 @@ def around_tool(tool_name=None, args=None, next_call=None, task_id=None, session
         data = json.loads(result)
     except ValueError:
         data = None
-    if tool_name in EDITS and not (isinstance(data, dict) and data.get('error')):
+    if isinstance(data, dict) and data.get('error'):  # it failed, or was refused and never ran
+        return result
+    if tool_name in EDITS:
         text, _ = call('post-edit', 90, session_id, task_id, tool_name=tool_name, tool_input=args)
     elif tool_name == 'terminal':
         text, _ = call('post-merge', 300, session_id, task_id, tool_name=tool_name, tool_input=args)

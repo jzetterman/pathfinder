@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -270,6 +271,9 @@ func unlist(text, list, goal string) (string, error) {
 	return emptied(lines, root, list, goal), nil
 }
 
+// emptyList is a line with a key and an empty list: the key, and what comes after the list.
+var emptyList = regexp.MustCompile(`(?s)^([^:]*):[ \t]*\[[ \t]*\](.*)$`)
+
 // emptied gives the text after our name was the last one in a list. The list goes if it is not in goal.
 func emptied(lines []string, root *yaml.Node, list, goal string) string {
 	key, plugins := member(root, "plugins")
@@ -277,11 +281,12 @@ func emptied(lines []string, root *yaml.Node, list, goal string) string {
 	was, _ := parseYAML(goal)
 	hadKey, had := member(was, "plugins")
 	hadList, value := member(had, list)
-	head, rest, _ := strings.Cut(lines[at.Line-1], ": []")
-	switch bare := strings.TrimSpace(rest) == "" && head != lines[at.Line-1]; {
+	parts := emptyList.FindStringSubmatch(lines[at.Line-1])
+	switch {
+	case parts == nil: // the user wrote it in another way, so it stays
 	case hadList != nil && value.Tag == "!!null":
-		lines[at.Line-1] = head + ":" + rest
-	case hadList == nil && bare:
+		lines[at.Line-1] = parts[1] + ":" + parts[2]
+	case hadList == nil && strings.TrimSpace(parts[2]) == "":
 		lines[at.Line-1] = ""
 		if _, rest, _ := strings.Cut(lines[key.Line-1], ":"); hadKey == nil && len(plugins.Content) == 2 && strings.TrimSpace(rest) == "" {
 			lines[key.Line-1] = ""

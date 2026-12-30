@@ -167,11 +167,19 @@ func TestHermesListLater(t *testing.T) {
 		if uninstall(t, dir); text(dir+hermesList) != strings.Replace(list, "model: a", "model: b", 1) {
 			t.Errorf("%q became %q", list, text(dir+hermesList))
 		}
-		dir = hermesHome(t, list) // and with the list on one line
-		apply(t, dir, hermesOnly(), "")
-		write(t, dir+hermesList, oneLine.ReplaceAllString(text(dir+hermesList), "enabled: [pathfinder]"))
-		if uninstall(t, dir); text(dir+hermesList) != list {
-			t.Errorf("on one line: %q became %q", list, text(dir+hermesList))
+		for _, form := range []string{"enabled: [pathfinder]", "enabled:  [ pathfinder ]"} { // and with the list on one line
+			dir = hermesHome(t, list)
+			apply(t, dir, hermesOnly(), "")
+			write(t, dir+hermesList, oneLine.ReplaceAllString(text(dir+hermesList), form))
+			if uninstall(t, dir); text(dir+hermesList) != list {
+				t.Errorf("%s: %q became %q", form, list, text(dir+hermesList))
+			}
+			dir = hermesHome(t, list) // a comment of the user's stays, whatever it says
+			apply(t, dir, hermesOnly(), "")
+			write(t, dir+hermesList, oneLine.ReplaceAllString(text(dir+hermesList), form+" # keep: []"))
+			if uninstall(t, dir); !strings.Contains(text(dir+hermesList), " # keep: []\n") {
+				t.Errorf("%s with a comment: %q became %q", form, list, text(dir+hermesList))
+			}
 		}
 		dir = hermesHome(t, list)
 		apply(t, dir, hermesOnly(), "")
@@ -332,6 +340,8 @@ show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='s
 show('tool_execution', tool_name='patch', args={}, next_call=lambda args: '{"files_modified": ["é"]}', new='field')
 show('tool_execution', tool_name='patch', args={'device': 'user'}, next_call=lambda args: '{}')
 show('tool_execution', tool_name='write_file', args={}, next_call=lambda args: '{"error": "no"}')
+show('tool_execution', tool_name='terminal', args={}, next_call=lambda args: '{"error": "refused"}')
+show('tool_execution', tool_name='terminal', args={}, next_call=lambda args: '{"exit_code": 1, "error": null}')
 show('tool_execution', tool_name='terminal', args={}, next_call=lambda args: 'text')
 show('tool_execution', tool_name='read_file', args={}, next_call=lambda args: 'text')
 show('pre_llm_call', user_message='hi', is_first_turn=True, session_id='s')
@@ -365,6 +375,8 @@ print(p.news)
 tool_execution "{\"files_modified\": [\"\u00e9\"], \"pathfinder\": \"bad file\"}"
 tool_execution "{}"
 tool_execution "{\"error\": \"no\"}"
+tool_execution "{\"error\": \"refused\"}"
+tool_execution "{\"exit_code\": 1, \"error\": null, \"pathfinder\": \"merged\"}"
 tool_execution "text\n\nmerged"
 tool_execution "text"
 pre_llm_call {"context": "Tell the user this before you go on:\nbroken\nnews"}
