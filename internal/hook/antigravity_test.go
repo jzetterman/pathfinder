@@ -2,7 +2,9 @@ package hook_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"os"
 	"strings"
 	"testing"
 )
@@ -160,6 +162,35 @@ func TestAntigravityStop(t *testing.T) {
 	m.agy("turn-start", nil)
 	if got := stop(nil); got["decision"] != "continue" {
 		t.Errorf("what the subagent changed was not checked: %v", got)
+	}
+
+	// The hook of another plugin keeps the agent going, so the work in the background is done in the same turn.
+	for _, idle := range []bool{true, false} { // whether all of it is done as the user types the next prompt
+		m.agy("turn-start", nil)
+		m.write(m.repo+"/a.txt", fmt.Sprintln("one", idle))
+		stop(obj{"fullyIdle": false})
+		for range 3 {
+			stop(nil)
+		}
+		stop(obj{"fullyIdle": idle})
+		m.agy("turn-start", nil)
+		m.write(m.repo+"/a.txt", fmt.Sprintln("two", idle))
+		if got := stop(nil); idle && got["decision"] != "continue" {
+			t.Errorf("the next turn was not checked: %v", got)
+		} else if news := messages(m.agy("turn-start", nil)); !idle && !strings.Contains(news, "still fails") {
+			t.Errorf("the next turn was not checked, with work in the background: %q", news)
+		}
+	}
+
+	m.script(m.repo+"/bin/check", "echo ran >> ran; kill -9 $$")
+	m.write(m.repo+"/.git/info/exclude", "ran\n")
+	m.agy("turn-start", nil)
+	m.write(m.repo+"/a.txt", "cut off\n")
+	for range 3 {
+		stop(nil)
+	}
+	if got, _ := os.ReadFile(m.repo + "/ran"); string(got) != "ran\n" {
+		t.Errorf("a check that does not finish ran again in the turn: %q", got)
 	}
 }
 

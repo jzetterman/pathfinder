@@ -37,7 +37,7 @@ type session struct {
 	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
-	Told     bool   `json:"told,omitempty"`    // this turn has no further check: the agent runs it, see hermesLimit, or pf gave up
+	Told     bool   `json:"told,omitempty"`    // no further check in this turn, also when another plugin's hook keeps the agent going
 	Working  bool   `json:"working,omitempty"` // the turn goes on when a subagent or a command is done
 
 	News []string `json:"news,omitempty"` // for the user, see antigravity.go
@@ -127,7 +127,7 @@ func (h *Hook) turnStart(e Event) Result {
 		return Result{}
 	}
 	if s.Working { // Antigravity wakes the agent as if a turn starts. What the subagent changed counts
-		s.Working = false
+		s.Working, s.Told = false, false
 		return failed(s.save())
 	}
 	root, files := repoRoot(e.Cwd), ""
@@ -152,9 +152,14 @@ func (h *Hook) stop(e Event) Result {
 	if s.Baseline == "" || !executable(script) {
 		return Result{}
 	}
-	if e.Working {
-		s.Working = true
-		return failed(s.save())
+	if s.Working != e.Working {
+		s.Working = e.Working
+		if err := s.save(); err != nil {
+			return failed(err)
+		}
+	}
+	if s.Working {
+		return Result{}
 	}
 	files, err := fingerprint(s.Root)
 	if err != nil {
@@ -184,10 +189,10 @@ func (h *Hook) stop(e Event) Result {
 		s.Passed, s.Pending, s.Blocks = files, false, 0
 		return failed(s.save())
 	case code < 0:
-		s.Pending = false
+		s.Told, s.Pending = true, false
 		return s.tell("bin/check did not finish: " + output + ". The changes were not checked.")
 	case s.Blocks >= maxBlocks:
-		s.Told, s.Pending = true, false // the hook of another plugin can keep the agent going
+		s.Told, s.Pending = true, false
 		return s.tell(fmt.Sprintf("bin/check still fails after %d retries. The agent was told to report it.", maxBlocks))
 	}
 	s.Blocks++
