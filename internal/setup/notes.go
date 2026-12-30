@@ -86,7 +86,7 @@ func (n Notes) of(h doc) (paths []string) {
 // without takes the hooks in the note out of a file's text. If the text is still as pf left
 // it, the result is the exact text that the user had.
 func (n *Note) without(text *string) (parts []Part, result *string, err error) {
-	c := change{Block: n.Block, Before: n.With, After: n.Without}
+	c := change{Harness: n.Harness, Block: n.Block, Before: n.With, After: n.Without}
 	for _, name := range n.names() {
 		c.Parts = append(c.Parts, partChange{name, n.Hooks[name], nil})
 	}

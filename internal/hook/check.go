@@ -25,6 +25,10 @@ const (
 	failedMark     = "bin/check failed"
 )
 
+// hermesLimit is for the check at the end of a turn in Hermes, which gives up on it after 30 seconds. It counts from the
+// start of the hook, since looking at the files can take long too.
+var hermesLimit = 25 * time.Second
+
 // session is what the hooks remember about the current turn of one session.
 type session struct {
 	path     string
@@ -33,6 +37,7 @@ type session struct {
 	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
+	Told     bool   `json:"told,omitempty"` // the agent runs the check itself in this turn, see hermesLimit
 }
 
 func stateDir(home string) string { return filepath.Join(home, ".local/state/pathfinder/hooks") }
@@ -148,8 +153,22 @@ func (h *Hook) stop(e Event) Result {
 		s.Pending = false
 		return failed(s.save())
 	}
-	code, output := runScript(s.Root, checkLimit, script)
+	if s.Told {
+		return Result{}
+	}
+	limit := checkLimit
+	if h.agent == "hermes" {
+		limit = hermesLimit - time.Since(h.start)
+	}
+	code, output := runScript(s.Root, limit, script)
 	switch {
+	case code < 0 && h.agent == "hermes" && strings.HasPrefix(output, tookLonger):
+		s.Told, s.Pending = true, true
+		if err := s.save(); err != nil {
+			return failed(err)
+		}
+		return Result{Exit: exitBlock, Stderr: "bin/check takes longer than Hermes lets a hook run. Run ./bin/check in " + s.Root +
+			" yourself, wait for its result, and finish only when it passes. If you cannot make it pass, tell the user."}
 	case code == 0:
 		s.Passed, s.Pending, s.Blocks = files, false, 0
 		return failed(s.save())
@@ -214,6 +233,8 @@ func executable(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }
 
+const tookLonger = "it took longer than "
+
 // runScript runs a repo's check. The code is -1 when it could not start or took too
 // long, and the output then says which. At the limit, or when the harness stops pf, it
 // stops the whole process group, since a check can leave its test runner behind.
@@ -232,7 +253,7 @@ func runScript(root string, limit time.Duration, argv ...string) (int, string) {
 		return -1, "it was interrupted"
 	}
 	if ctx.Err() != nil {
-		return -1, "it took longer than " + limit.String()
+		return -1, tookLonger + limit.String()
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

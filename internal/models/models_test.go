@@ -22,7 +22,7 @@ type machine struct {
 
 func newMachine(t *testing.T) *machine {
 	home := t.TempDir()
-	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "HERMES_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
 		"GROK_CLAUDE_SKILLS_ENABLED"} {
 		t.Setenv(name, "")
 	}

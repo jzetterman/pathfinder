@@ -4,6 +4,7 @@
 package setup
 
 import (
+	"cmp"
 	"debug/buildinfo"
 	"encoding/json"
 	"errors"
@@ -26,22 +27,24 @@ type harness struct {
 	program     string
 	folder      string // under the home folder
 	folderVar   string // the variable with which the harness finds its folder elsewhere
-	hooks       string // the JSON file that holds its hooks, or "" for Pi, see pi.go
+	hooks       string // the file that makes it call the hooks, or "" for Pi, see pi.go
+	extensions  string // the folder with extensions or plugins, for a harness that calls the hooks from one
 	rules       string // the Markdown file that it reads in every session
 	instead     string // a file that it reads in place of rules, when that one is there
 }
 
 // harnesses are in the order in which pf plans for them. Grok goes last, since what it needs depends on the others.
 var harnesses = []harness{
-	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", "CLAUDE.md", ""},
-	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "AGENTS.md", "AGENTS.override.md"},
-	{"pi", "Pi", "pi", ".pi/agent", "PI_CODING_AGENT_DIR", "", "AGENTS.md", "AGENTS.override.md"},
-	{"grok", "Grok", "grok", ".grok", "GROK_HOME", "hooks/pathfinder.json", "AGENTS.md", ""}, // see grok.go
+	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", "", "CLAUDE.md", ""},
+	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "", "AGENTS.md", "AGENTS.override.md"},
+	{"pi", "Pi", "pi", ".pi/agent", "PI_CODING_AGENT_DIR", "", "extensions", "AGENTS.md", "AGENTS.override.md"},
+	{"hermes", "Hermes", "hermes", ".hermes", "HERMES_HOME", "config.yaml", "plugins", "SOUL.md", ""}, // see hermes.go
+	{"grok", "Grok", "grok", ".grok", "GROK_HOME", "hooks/pathfinder.json", "", "AGENTS.md", ""},      // see grok.go
 }
 
 func (h harness) root(home string) string {
 	dir := os.Getenv(h.folderVar)
-	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.name == "pi" { // Pi reads the ~ itself
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.extensions != "" { // Pi and Hermes read the ~ themselves
 		dir = filepath.Join(home, rest)
 	}
 	if filepath.IsAbs(dir) {
@@ -85,7 +88,7 @@ func (d doc) path(home string) string {
 	if d.block {
 		return d.rulesPath(home)
 	}
-	return d.harness.path(home)
+	return filepath.Join(d.root(home), d.hooks)
 }
 
 // chosen reports whether pf adds to the file.
@@ -193,7 +196,7 @@ const (
 	Odd      State = "it has files that pf cannot keep a copy of, so pf leaves it"
 )
 
-// Part is one hook in a file, the block with the instructions, a skill, or Pi's extension.
+// Part is one hook in a file, the block with the instructions, a skill, an extension, or its name in a list.
 type Part struct {
 	Name  string
 	State State
@@ -239,6 +242,9 @@ func (d doc) wants(text string) (all []want) {
 	if d.block {
 		return []want{{block, blockHook(text)}}
 	}
+	if d.name == "hermes" {
+		return []want{{listed, listedHook()}}
+	}
 	for i, hook := range hooks {
 		all = append(all, want{hook.name, d.want(i)})
 	}
@@ -260,21 +266,16 @@ func (h harness) want(i int) *Hook {
 	return &Hook{hook.event, group}
 }
 
-// path is the file with the hooks, or the folder with Pi's extension.
-func (h harness) path(home string) string {
-	if h.hooks == "" {
-		return filepath.Join(h.root(home), "extensions", extension)
-	}
-	return filepath.Join(h.root(home), h.hooks)
-}
-
 // plan works out the changes that give one file our parts. only is the one part to put
 // back, or "". notes are those from the last run.
 func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c change) {
 	f = File{Harness: h.name, Title: h.title, Path: h.path(home)}
 	before, target, exists, err := edit.Read(f.Path)
 	if err == nil {
-		err = valid(before, h.block)
+		err = valid(before, h.name, h.block)
+	}
+	if err == nil {
+		err = h.unmade(before)
 	}
 	f.Target, f.New, f.Err = target, !exists && err == nil, err
 	if err != nil {
@@ -285,7 +286,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	}
 	old := notes.at(h, f.Path, target)
 	if old == nil {
-		if old = (&Note{Block: h.block}); exists { // pf did not make this file, so it stays when the hooks go
+		if old = (&Note{Harness: h.name, Block: h.block}); exists { // pf did not make this file, so it stays when the hooks go
 			old.Without = empty(h.block)
 		}
 	}
@@ -354,6 +355,9 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	if h.name == "grok" && !h.block && len(c.Parts) > 0 {
 		f.Hint = grokTrust
 	}
+	if !h.block {
+		f.Hint = cmp.Or(f.Hint, h.otherProfile(home))
+	}
 	note.NewFolder = c.NewFolder || old.NewFolder || notes.made(filepath.Dir(target))
 	if old.Hooks != nil {
 		c.NoteBefore = old
@@ -378,7 +382,7 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 		c.Before = &before
 	}
 	if note == nil {
-		note = &Note{Block: h.block, Without: empty(h.block)}
+		note = &Note{Harness: h.name, Block: h.block, Without: empty(h.block)}
 	}
 	now, err := note.now(wants, c.Before)
 	if err != nil {

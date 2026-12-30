@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -18,7 +19,7 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
-// A skill is a folder of text files, and so is the extension for Pi. Unlike a file with hooks, all of it is pf's or none of it is:
+// A skill is a folder of text files, and so is the extension for Pi or Hermes. Unlike a file with hooks, all of it is pf's or none of it is:
 // pf adds, updates and takes out a skill only when each file is as pf wrote it. So there is
 // nothing to merge, and one change holds the whole skill as it was and as it will be.
 
@@ -60,8 +61,11 @@ func paths(trees ...content) (all []string) {
 }
 
 // shipped gives a skill as this pf writes it.
-func shipped(name string) content {
-	if name == extension {
+func (h harness) shipped(name string) content {
+	switch {
+	case name == extension && h.name == "hermes":
+		return content{"__init__.py": hermesPlugin, "plugin.yaml": hermesManifest}
+	case name == extension:
 		return content{"index.ts": piExtension}
 	}
 	files := content{}
@@ -82,6 +86,12 @@ const (
 	maxSize  = 1 << 20
 )
 
+// pythonCache is a folder that Python makes next to a file that it loads, as Hermes does with our plugin.
+const pythonCache = "__pycache__"
+
+// cacheFile has the name that Python gives such a file, as in __init__.cpython-314.pyc.
+var cacheFile = regexp.MustCompile(`^([^.]+)\.[a-z]+-?[0-9]+(?:\.opt-[0-9a-z]+)?\.pyc$`)
+
 // look reads the skill in a folder. The error is for a folder that pf cannot have written, or whose
 // files its records cannot hold.
 func look(dir string) (content, error) {
@@ -97,6 +107,9 @@ func look(dir string) (content, error) {
 	}
 	files := content{}
 	err = filepath.WalkDir(dir, func(at string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == pythonCache {
+			return fs.SkipDir
+		}
 		if err != nil || d.IsDir() || d.Name() == ".DS_Store" || edit.Leftover(d.Name()) {
 			return err
 		}
@@ -245,7 +258,7 @@ func (c skillChange) on() (now content, state State) {
 // skillDirs gives the folders in which a harness looks for a user's skills. pf writes to the first one.
 func (h harness) skillDirs(home string) []string {
 	own := filepath.Join(h.root(home), "skills")
-	if h.name != "claude" { // the other ones read the shared folder too, and Codex's documentation names only that one
+	if h.name != "claude" && h.name != "hermes" { // the other ones read the shared folder too, and Codex's documentation names only that one
 		return []string{filepath.Join(home, ".agents/skills"), own}
 	}
 	return []string{own}
@@ -259,8 +272,8 @@ type shelf struct {
 
 // shelves gives the places of a harness, for these skills.
 func (h harness) shelves(home string, skills []string) (all []shelf) {
-	if h.name == "pi" {
-		all = append(all, shelf{[]string{filepath.Dir(h.path(home))}, []string{extension}})
+	if dir := h.extensionDir(home); dir != "" {
+		all = append(all, shelf{[]string{filepath.Dir(dir)}, []string{extension}})
 	}
 	return append(all, shelf{h.skillDirs(home), skills})
 }
@@ -308,7 +321,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			f.Parts = append(f.Parts, Part{name, state})
 			continue
 		}
-		note, want := notes[at], shipped(name)
+		note, want := notes[at], h.shipped(name)
 		now, err := look(at)
 		state := Changed
 		switch {
@@ -367,7 +380,7 @@ func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
 	return c, state
 }
 
-// wanted reports whether the settings still name the skill and its harness. Pi's extension is always on.
+// wanted reports whether the settings still name the skill and its harness. An extension is always on.
 func (note *skillNote) wanted(home string, cfg config.Config) bool {
 	return (note.Name == extension || slices.Contains(cfg.Skills.On(), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
 }
@@ -384,7 +397,7 @@ func (n skillNotes) stays(at, name, home string, cfg config.Config, done map[str
 		}
 	}
 	now, err := look(at)
-	return now != nil || err != nil, n[at] != nil || now != nil && now.same(shipped(name))
+	return now != nil || err != nil, n[at] != nil || now != nil && now.same(called("claude").shipped(name))
 }
 
 // dropSkills works out how to take out the skills that the settings do not name any more, and adds
@@ -509,6 +522,12 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 	_ = filepath.WalkDir(c.Target, func(at string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			dirs = append(dirs, at)
+		}
+		if err == nil && c.After == nil && filepath.Base(filepath.Dir(at)) == pythonCache && cacheFile.MatchString(d.Name()) {
+			source, _ := filepath.Rel(c.Target, filepath.Join(filepath.Dir(filepath.Dir(at)), cacheFile.ReplaceAllString(d.Name(), "$1.py")))
+			if _, ours := c.Before[filepath.ToSlash(source)]; ours { // Python made it from a file that goes too
+				_ = edit.Remove(at)
+			}
 		}
 		return nil
 	})

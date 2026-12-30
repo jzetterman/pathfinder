@@ -44,8 +44,11 @@ type spot struct {
 
 // find gives each place where a file calls our hook called name, or any of ours with "".
 func find(text, name string) (spots []spot) {
-	if name == block {
+	switch name {
+	case block:
 		return findBlock(text)
+	case listed:
+		return findListed(text)
 	}
 	var events map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(edit.GetJSON(text, "hooks")), &events) // AppendJSON reports a wrong shape
@@ -80,8 +83,11 @@ func find(text, name string) (spots []spot) {
 // object that is empty after that goes too, unless goal has it: the text that the file
 // should end up with when nobody else changes it.
 func put(text, name string, want *Hook, goal string) (string, error) {
-	if name == block {
+	switch name {
+	case block:
 		return putBlock(text, want)
+	case listed:
+		return putListed(text, want, goal)
 	}
 	spots := find(text, name)
 	if len(spots) > 1 {
