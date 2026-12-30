@@ -26,19 +26,25 @@ type harness struct {
 	program     string
 	folder      string // under the home folder
 	folderVar   string // the variable with which the harness finds its folder elsewhere
-	hooks       string // the JSON file that holds its hooks
+	hooks       string // the JSON file that holds its hooks, or "" for Pi, see pi.go
 	rules       string // the Markdown file that it reads in every session
 	instead     string // a file that it reads in place of rules, when that one is there
 }
 
+// harnesses are in the order in which pf plans for them. Grok goes last, since what it needs depends on the others.
 var harnesses = []harness{
 	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", "CLAUDE.md", ""},
 	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "AGENTS.md", "AGENTS.override.md"},
+	{"pi", "Pi", "pi", ".pi/agent", "PI_CODING_AGENT_DIR", "", "AGENTS.md", "AGENTS.override.md"},
 	{"grok", "Grok", "grok", ".grok", "GROK_HOME", "hooks/pathfinder.json", "AGENTS.md", ""}, // see grok.go
 }
 
 func (h harness) root(home string) string {
-	if dir := os.Getenv(h.folderVar); filepath.IsAbs(dir) {
+	dir := os.Getenv(h.folderVar)
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.name == "pi" { // Pi reads the ~ itself
+		dir = filepath.Join(home, rest)
+	}
+	if filepath.IsAbs(dir) {
 		return dir
 	}
 	return filepath.Join(home, h.folder)
@@ -67,14 +73,17 @@ type doc struct {
 // docs lists the files of every harness.
 func docs() (all []doc) {
 	for _, h := range harnesses {
-		all = append(all, doc{h, false}, doc{h, true})
+		if h.hooks != "" {
+			all = append(all, doc{h, false})
+		}
+		all = append(all, doc{h, true})
 	}
 	return all
 }
 
 func (d doc) path(home string) string {
 	if d.block {
-		return filepath.Join(d.root(home), d.rules)
+		return d.rulesPath(home)
 	}
 	return d.harness.path(home)
 }
@@ -179,18 +188,18 @@ const (
 	Gone     State = "you took it out, so pf leaves it"
 	Multiple State = "there more than once, so pf leaves it"
 	Shared   State = "there already, since another harness reads the same file"
-	Taken    State = "you have a skill with this name, so pf leaves it"
+	Taken    State = "you have your own with this name, so pf leaves it"
 	Covered  State = "Grok gets it from Claude Code"
 	Odd      State = "it has files that pf cannot keep a copy of, so pf leaves it"
 )
 
-// Part is one hook in a file, the block with the instructions, or a skill.
+// Part is one hook in a file, the block with the instructions, a skill, or Pi's extension.
 type Part struct {
 	Name  string
 	State State
 }
 
-// File is what a job does with one file, or with the skills in one folder.
+// File is what a job does with one file, or with the skills or extensions in one folder.
 type File struct {
 	Harness, Title string
 	Path           string
@@ -251,8 +260,13 @@ func (h harness) want(i int) *Hook {
 	return &Hook{hook.event, group}
 }
 
-// path is the file with the hooks.
-func (h harness) path(home string) string { return filepath.Join(h.root(home), h.hooks) }
+// path is the file with the hooks, or the folder with Pi's extension.
+func (h harness) path(home string) string {
+	if h.hooks == "" {
+		return filepath.Join(h.root(home), "extensions", extension)
+	}
+	return filepath.Join(h.root(home), h.hooks)
+}
 
 // plan works out the changes that give one file our parts. only is the one part to put
 // back, or "". notes are those from the last run.
@@ -266,7 +280,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	if err != nil {
 		return f, c
 	}
-	if text, _, _, _ := edit.Read(filepath.Join(h.root(home), h.instead)); h.block && h.instead != "" && strings.TrimSpace(text) != "" {
+	if h.block && h.replaced(home) {
 		f.Hint = fmt.Sprintf("%s reads %s in place of this file, for as long as you have it", h.title, h.instead)
 	}
 	old := notes.at(h, f.Path, target)

@@ -70,7 +70,7 @@ func home(t *testing.T, files map[string]string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+"/bin")
-	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
 		"GROK_CLAUDE_SKILLS_ENABLED"} {
 		t.Setenv(name, "")
 	}
@@ -1563,7 +1563,7 @@ Claude Code: ~/twice
   b              there more than once, so pf leaves it
   c              you took it out, so pf leaves it
                  (pf apply --overwrite claude/c puts pf's back)
-  d              you have a skill with this name, so pf leaves it
+  d              you have your own with this name, so pf leaves it
 
 No change:
   Claude Code: ~/same
