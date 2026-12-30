@@ -101,11 +101,11 @@ func TestHermes(t *testing.T) {
 
 // TestHermesList: pf adds one name to the list, however the user wrote it, and takes only that out again.
 func TestHermesList(t *testing.T) {
-	for name, c := range map[string]struct{ before, after, out string }{ // out is without pf after another change, if not before
-		"no plugins":     {"a: 1", "a: 1\nplugins:\n  enabled:\n    - pathfinder\n", "a: 1\nplugins:\n  enabled: []\n"},
-		"empty plugins":  {"plugins:\na: 1\n", "plugins:\n  enabled:\n    - pathfinder\na: 1\n", "plugins:\n  enabled: []\na: 1\n"},
-		"no list":        {"plugins:\n    # x\n    b: 1\n", "plugins:\n    enabled:\n      - pathfinder\n    # x\n    b: 1\n", "plugins:\n    enabled: []\n    # x\n    b: 1\n"},
-		"empty list":     {"plugins:\n  enabled: # mine\n  b: 1\n", "plugins:\n  enabled: # mine\n    - pathfinder\n  b: 1\n", "plugins:\n  enabled: [] # mine\n  b: 1\n"},
+	for name, c := range map[string]struct{ before, after, out string }{ // out is without pf, if not before
+		"no plugins":     {"a: 1", "a: 1\nplugins:\n  enabled:\n    - pathfinder\n", "a: 1\n"},
+		"empty plugins":  {"plugins:\na: 1\n", "plugins:\n  enabled:\n    - pathfinder\na: 1\n", ""},
+		"no list":        {"plugins:\n    # x\n    b: 1\n", "plugins:\n    enabled:\n      - pathfinder\n    # x\n    b: 1\n", ""},
+		"empty list":     {"plugins:\n  enabled: # mine\n  b: 1\n", "plugins:\n  enabled: # mine\n    - pathfinder\n  b: 1\n", ""},
 		"[]":             {"plugins:\n  enabled: []\n", "plugins:\n  enabled: [pathfinder]\n", ""},
 		"on one line":    {"plugins:\n  enabled: [a, \"b\"] # c\n", "plugins:\n  enabled: [a, \"b\", pathfinder] # c\n", ""},
 		"with spaces":    {"plugins:\n  enabled: [ a ,   b ]\n", "plugins:\n  enabled: [ a ,   b, pathfinder ]\n", ""},
@@ -115,17 +115,17 @@ func TestHermesList(t *testing.T) {
 		"at the end":     {"plugins:\n  enabled:\n    - a", "plugins:\n  enabled:\n    - a\n    - pathfinder\n", "plugins:\n  enabled:\n    - a\n"},
 		"line ends":      {"plugins:\r\n  enabled:\r\n    - a\r\n", "plugins:\r\n  enabled:\r\n    - a\r\n    - pathfinder\r\n", ""},
 	} {
-		after, err := putListed(c.before, listedHook())
+		after, err := putListed(c.before, listedHook(), "")
 		if err != nil || after != c.after {
 			t.Errorf("%s: %v\n%s", name, err, after)
 		}
-		if again, err := putListed(after, listedHook()); err != nil || again != after {
+		if again, err := putListed(after, listedHook(), ""); err != nil || again != after {
 			t.Errorf("%s: twice: %v\n%s", name, err, again)
 		}
 		if c.out == "" {
 			c.out = c.before
 		}
-		if out, err := putListed(after, nil); err != nil || out != c.out {
+		if out, err := putListed(after, nil, c.before); err != nil || out != c.out {
 			t.Errorf("%s: taken out: %v\n%s", name, err, out)
 		}
 	}
@@ -134,7 +134,7 @@ func TestHermesList(t *testing.T) {
 		"an alias": "x: &x [a]\nplugins:\n  enabled: *x\n", "two texts": "a: 1\n---\nb: 1\n", "one line": "{a: 1}\n",
 		"a bracket in a name": "plugins:\n  enabled: [\"a]\", b]\n", "a rare line end": "# a\u2028b: 1\nplugins:\n  enabled:\n    - a\n",
 	} {
-		if after, err := putListed(text, listedHook()); err == nil || !strings.Contains(err.Error(), "hermes plugins enable pathfinder") {
+		if after, err := putListed(text, listedHook(), ""); err == nil || !strings.Contains(err.Error(), "hermes plugins enable pathfinder") {
 			t.Errorf("%s: %v\n%s", name, err, after)
 		}
 	}
@@ -151,9 +151,30 @@ func TestHermesListComment(t *testing.T) {
 		"plugins:\n  enabled:\n    - a\n    - pathfinder # why\n": "plugins:\n  enabled:\n    - a\n    # why\n",
 		"plugins:\n  enabled:\n    - 'pathfinder'  # why\n":       "plugins:\n  enabled: []\n    # why\n",
 	} {
-		if got, err := putListed(before, nil); err != nil || got != want {
+		if got, err := putListed(before, nil, "plugins:\n  enabled: []\n"); err != nil || got != want {
 			t.Errorf("%v\n%s", err, got)
 		}
+	}
+}
+
+// TestHermesListLater: a change of the user's after the install keeps the list that pf made, and no longer than needed.
+func TestHermesListLater(t *testing.T) {
+	for _, list := range []string{"model: a\n", "plugins:\n  timeout: 3\nmodel: a\n", "plugins:\nmodel: a\n", "plugins:\n  enabled:\nmodel: a\n"} {
+		dir := hermesHome(t, list)
+		apply(t, dir, hermesOnly(), "")
+		write(t, dir+hermesList, strings.Replace(text(dir+hermesList), "model: a", "model: b", 1))
+		if uninstall(t, dir); text(dir+hermesList) != strings.Replace(list, "model: a", "model: b", 1) {
+			t.Errorf("%q became %q", list, text(dir+hermesList))
+		}
+		dir = hermesHome(t, list)
+		apply(t, dir, hermesOnly(), "")
+		write(t, dir+hermesList, strings.Replace(text(dir+hermesList), "- pathfinder", "- pathfinder\n    - mine", 1))
+		if uninstall(t, dir); !strings.Contains(text(dir+hermesList), "- mine") || len(findListed(text(dir+hermesList))) > 0 {
+			t.Errorf("%q became %q", list, text(dir+hermesList))
+		}
+	}
+	if out, err := putListed("plugins:\n  enabled:\n    -\n      'pathfinder' # keep\n", nil, ""); err == nil {
+		t.Errorf("a dash on its own line: %q", out)
 	}
 }
 
@@ -172,13 +193,14 @@ func TestHermesListAlias(t *testing.T) {
 func FuzzHermesList(f *testing.F) {
 	f.Add(hermesConfig)
 	f.Add("# a\rb\n\u2028\n")
+	f.Add("plugins:\n  enabled: # x\nb: 1\n")
 	f.Add("plugins:\n  enabled: [ a ,  b, ]\n")
 	f.Add("plugins:\n  enabled: [a, pathfinder]\n  disabled:\n  - pathfinder\n")
 	f.Fuzz(func(t *testing.T, text string) {
 		if valid(text, "hermes", false) != nil {
 			return
 		}
-		after, err := putListed(text, listedHook())
+		after, err := putListed(text, listedHook(), "")
 		if err != nil {
 			return
 		}
@@ -186,12 +208,10 @@ func FuzzHermesList(f *testing.F) {
 		if err := yaml.Unmarshal([]byte(after), &all); err != nil || !slices.Contains(all.Plugins.Enabled, any(extension)) {
 			t.Errorf("%v\n%q\n%q", err, text, after)
 		}
-		if len(findListed(text)) == 0 && strings.Contains(after, "[") && strings.Count(text, "\n") == strings.Count(after, "\n") {
-			if out, err := putListed(after, nil); err != nil || out != text {
-				t.Errorf("%v\n%q\n%q\n%q", err, text, after, out)
-			}
+		if out, err := putListed(after, nil, text); len(findListed(text)) == 0 && (err != nil || strings.TrimRight(out, "\r\n") != strings.TrimRight(text, "\r\n")) {
+			t.Errorf("%v\n%q\n%q\n%q", err, text, after, out)
 		}
-		if out, err := putListed(after, nil); err == nil && len(findListed(out)) > 0 {
+		if out, err := putListed(after, nil, text); err == nil && len(findListed(out)) > 0 {
 			t.Errorf("still there: %q", out)
 		}
 	})
@@ -246,7 +266,8 @@ func TestHermesCache(t *testing.T) {
 	apply(t, dir, hermesOnly(), "")
 	write(t, cache+"mine.txt", "x")
 	write(t, cache+"mine.cpython-314.pyc", "x")
-	if uninstall(t, dir); text(cache+"mine.txt") != "x" || text(cache+"mine.cpython-314.pyc") != "x" {
+	write(t, cache+"__init__.backup.pyc", "x")
+	if uninstall(t, dir); text(cache+"mine.txt") != "x" || text(cache+"__init__.backup.pyc") != "x" || text(cache+"mine.cpython-314.pyc") != "x" {
 		t.Error("a file of the user went")
 	}
 }
@@ -309,6 +330,14 @@ show('pre_llm_call', user_message='hi', is_first_turn=True, session_id='s')
 show('pre_llm_call', platform='subagent')
 show('pre_verify', session_id='s')
 show('pre_verify', session_id='s', platform='subagent')
+import types
+sys.modules['tools'] = types.ModuleType('tools'); far = sys.modules['tools.terminal_tool'] = types.ModuleType('tools.terminal_tool')
+sys.modules['tools'].terminal_tool = far
+far._get_env_config = lambda: {'env_type': 'ssh', 'cwd': '/far'}; far.tool_session_cwd = lambda task: None
+show('transform_tool_result', tool_name='patch', args={}, result='{}', status='ok')
+show('pre_verify', session_id='s')
+show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='s')
+far._get_env_config = lambda: {'env_type': 'local', 'cwd': '/far'}
 p.PROGRAM = sys.argv[2]; p.LIMIT = .5
 show('transform_tool_result', tool_name='terminal', args={}, result='text', session_id='u')
 p.PROGRAM = '/none'
@@ -329,7 +358,10 @@ pre_llm_call {"context": "Tell the user this before you go on:\nbroken\nnews"}
 pre_llm_call {"context": "` + quoted + `"}
 pre_verify {"action": "continue", "message": "fix it"}
 pre_verify null
-transform_tool_result "text\n\npathfinder still syncs the default branch after this merge. Look at its state before you build on it."
+transform_tool_result null
+pre_verify null
+pre_tool_call {"action": "block", "message": "not that"}
+transform_tool_result "text\n\npathfinder is still looking at this merge, and may sync the default branch. Check the pull request and that branch before you build on them."
 pre_tool_call null
 pre_tool_call null
 {'t': ["pathfinder: a hook did not run: [Errno 2] No such file or directory: '/none'"]}

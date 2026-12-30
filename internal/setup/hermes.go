@@ -115,13 +115,14 @@ func findListed(text string) (spots []spot) {
 	return spots
 }
 
-// putListed makes the file name our plugin in the list of want, and in no other. nil takes it out.
-func putListed(text string, want *Hook) (string, error) {
+// putListed makes the file name our plugin in the list of want, and in no other. nil takes it out. A list that is empty
+// after that goes too, unless goal has it, see put.
+func putListed(text string, want *Hook, goal string) (string, error) {
 	for _, at := range findListed(text) {
 		if want != nil && at.hook.Event == want.Event {
 			return text, nil
 		}
-		after, err := unlist(text, at.hook.Event)
+		after, err := unlist(text, at.hook.Event, goal)
 		if err = checkList(text, after, at.hook.Event, false, err); err != nil {
 			return "", fmt.Errorf("%w. Run `hermes plugins disable %s` to do it with Hermes", err, extension)
 		}
@@ -227,7 +228,7 @@ func enlist(text, list string) (string, error) {
 }
 
 // unlist takes our name out of a list that has it.
-func unlist(text, list string) (string, error) {
+func unlist(text, list, goal string) (string, error) {
 	root, err := parseYAML(text)
 	if err != nil {
 		return "", err
@@ -236,7 +237,7 @@ func unlist(text, list string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, plugins := member(root, "plugins")
+	key, plugins := member(root, "plugins")
 	at, names := member(plugins, list)
 	if names == nil || names.Kind != yaml.SequenceNode {
 		return "", errList
@@ -250,17 +251,30 @@ func unlist(text, list string) (string, error) {
 	}
 	ours := names.Content[i]
 	line := lines[ours.Line-1]
+	if !strings.HasPrefix(strings.TrimSpace(line), "-") { // it is on a line of its own
+		return "", errList
+	}
 	lines[ours.Line-1] = ""
 	if at := strings.LastIndex(line, ours.LineComment); ours.LineComment != "" && at >= 0 { // the user wrote it there
 		lines[ours.Line-1] = line[:strings.Index(line, "-")] + line[at:]
 	}
-	if len(names.Content) == 1 { // without a value, the key would have no list
-		line := lines[at.Line-1]
-		colon := strings.Index(line, ":")
-		if colon < 0 {
-			return "", errList
+	if len(names.Content) > 1 {
+		return strings.Join(lines, ""), nil
+	}
+	was, _ := parseYAML(goal)
+	hadKey, had := member(was, "plugins")
+	hadList, value := member(had, list)
+	line = lines[at.Line-1]
+	head, rest, _ := strings.Cut(line, ":")
+	switch bare := strings.TrimSpace(rest) == ""; {
+	case hadList != nil && value.Tag == "!!null": // it had no list, and so it stays
+	case hadList == nil && bare:
+		lines[at.Line-1] = ""
+		if _, rest, _ := strings.Cut(lines[key.Line-1], ":"); hadKey == nil && len(plugins.Content) == 2 && strings.TrimSpace(rest) == "" {
+			lines[key.Line-1] = ""
 		}
-		lines[at.Line-1] = line[:colon+1] + " []" + line[colon+1:]
+	default: // without a value, the key would have no list
+		lines[at.Line-1] = head + ": []" + rest
 	}
 	return strings.Join(lines, ""), nil
 }

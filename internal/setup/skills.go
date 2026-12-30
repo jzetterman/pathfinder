@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -87,6 +88,9 @@ const (
 
 // pythonCache is a folder that Python makes next to a file that it loads, as Hermes does with our plugin.
 const pythonCache = "__pycache__"
+
+// cacheFile has the name that Python gives such a file, as in __init__.cpython-314.pyc.
+var cacheFile = regexp.MustCompile(`^([^.]+)\.[a-z]+-?[0-9]+(?:\.opt-[0-9a-z]+)?\.pyc$`)
 
 // look reads the skill in a folder. The error is for a folder that pf cannot have written, or whose
 // files its records cannot hold.
@@ -519,9 +523,8 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		if err == nil && d.IsDir() {
 			dirs = append(dirs, at)
 		}
-		if err == nil && c.After == nil && filepath.Base(filepath.Dir(at)) == pythonCache && filepath.Ext(at) == ".pyc" {
-			module, _, _ := strings.Cut(d.Name(), ".")
-			source, _ := filepath.Rel(c.Target, filepath.Join(filepath.Dir(filepath.Dir(at)), module+".py"))
+		if err == nil && c.After == nil && filepath.Base(filepath.Dir(at)) == pythonCache && cacheFile.MatchString(d.Name()) {
+			source, _ := filepath.Rel(c.Target, filepath.Join(filepath.Dir(filepath.Dir(at)), cacheFile.ReplaceAllString(d.Name(), "$1.py")))
 			if _, ours := c.Before[filepath.ToSlash(source)]; ours { // Python made it from a file that goes too
 				_ = edit.Remove(at)
 			}

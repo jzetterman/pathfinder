@@ -14,6 +14,8 @@ PROGRAM = os.path.expanduser('~/.local/bin/pf')
 SOUL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'SOUL.md')
 LIMIT = 27  # seconds: Hermes gives up on a plugin after 30, and the guard may not get that far
 EDITS = ('write_file', 'patch')
+LATE = ('pathfinder is still looking at this merge, and may sync the default branch. Check the pull request and that '
+        'branch before you build on them.')
 
 logger = logging.getLogger(__name__)
 lock = threading.Lock()
@@ -21,22 +23,21 @@ news = {}  # by session: what the user should hear, since a plugin cannot show a
 told = set()
 
 
-def folder(task):
-    """The folder of the session. It runs in a background service with a folder of its own, so ask Hermes. Both
-    lookups are internal to Hermes, and can be gone in another version."""
+def place(task):
+    """The folder of the session, and whether it is on this machine. A session runs in a background service with a
+    folder of its own, so ask Hermes. These lookups are internal to Hermes, and can be gone in another version."""
+    recorded, config = None, {}
     try:
         import tools.terminal_tool as terminal
+        config = terminal._get_env_config()
+        recorded = terminal.tool_session_cwd(task)  # where its last command left it
     except Exception:
-        terminal = None
-    for look in (lambda: terminal.tool_session_cwd(task),         # where its last command left it
-                 lambda: terminal._get_env_config().get('cwd')):  # where it started
-        try:
-            cwd = look()
-        except Exception:
-            continue
+        pass
+    here = config.get('env_type', 'local') == 'local'
+    for cwd in (recorded, config.get('cwd')):  # the second one is where the session started
         if isinstance(cwd, str) and os.path.isabs(cwd):
-            return cwd
-    return os.getcwd()
+            return cwd, here
+    return os.getcwd(), here
 
 
 def tell(session, text, once=False):
@@ -52,14 +53,17 @@ def call(hook, seconds, session, task, **event):
     """Run one hook. It gives the text for the agent, and whether the hook says no. It raises nothing, since
     Hermes blocks a call when its check raises."""
     try:
-        event.update(session_id=session or '', cwd=folder(task))
+        cwd, here = place(task)
+        if not here and hook not in ('guard', 'session-start'):
+            return '', False  # the files are in a container or on another machine, and the same path here is another checkout
+        event.update(session_id=session or '', cwd=cwd)
         child = subprocess.Popen([PROGRAM, 'hook', hook, '--agent', 'hermes'], text=True, encoding='utf-8', errors='replace',
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             out, err = child.communicate(json.dumps(event, default=str), timeout=seconds)
         except subprocess.TimeoutExpired:
-            if hook == 'post-merge':  # git can take long to fetch, and pf goes on with it
-                return 'pathfinder still syncs the default branch after this merge. Look at its state before you build on it.', False
+            if hook == 'post-merge':  # GitHub or git can take long, and pf goes on with it
+                return LATE, False
             child.terminate()  # pf then stops the check that it runs
             raise
         if child.returncode == 2:

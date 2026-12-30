@@ -87,7 +87,7 @@ func put(text, name string, want *Hook, goal string) (string, error) {
 	case block:
 		return putBlock(text, want)
 	case listed:
-		return putListed(text, want)
+		return putListed(text, want, goal)
 	}
 	spots := find(text, name)
 	if len(spots) > 1 {
