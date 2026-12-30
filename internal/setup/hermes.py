@@ -58,8 +58,9 @@ def call(hook, seconds, session, task, **event):
         try:
             out, err = child.communicate(json.dumps(event, default=str), timeout=seconds)
         except subprocess.TimeoutExpired:
-            if hook != 'post-merge':  # that one may finish its work with git
-                child.terminate()  # pf then stops the check that it runs
+            if hook == 'post-merge':  # git can take long to fetch, and pf goes on with it
+                return 'pathfinder still syncs the default branch after this merge. Look at its state before you build on it.', False
+            child.terminate()  # pf then stops the check that it runs
             raise
         if child.returncode == 2:
             return err.strip() or 'pathfinder says no', True

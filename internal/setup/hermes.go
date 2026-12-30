@@ -100,14 +100,14 @@ func member(node *yaml.Node, name string) (key, value *yaml.Node) {
 
 func isOurs(item *yaml.Node) bool { return item.Kind == yaml.ScalarNode && item.Value == extension }
 
+// findListed looks at the values as Hermes reads them, since a list can also be an alias of another one.
 func findListed(text string) (spots []spot) {
-	root, _ := parseYAML(text) // valid reports the error
-	_, plugins := member(root, "plugins")
-	for _, name := range pluginLists {
-		if _, list := member(plugins, name); list != nil && list.Kind == yaml.SequenceNode {
-			for range slices.DeleteFunc(slices.Clone(list.Content), func(item *yaml.Node) bool { return !isOurs(item) }) {
+	for _, list := range pluginLists {
+		_, names, _ := split(text, list) // valid reports the error
+		for _, name := range names {
+			if name == extension {
 				hook := listedHook()
-				hook.Event = name
+				hook.Event = list
 				spots = append(spots, spot{hook: hook})
 			}
 		}
@@ -220,7 +220,7 @@ func enlist(text, list string) (string, error) {
 	case names.Kind != yaml.SequenceNode:
 		return "", errList
 	case names.Style&yaml.FlowStyle != 0:
-		return inline(lines, names, func(items []string) []string { return append(items, extension) })
+		return inline(lines, names, appended)
 	}
 	last := names.Content[len(names.Content)-1].Line
 	return after(last, indent(names.Column)+"- "+extension)
@@ -242,15 +242,18 @@ func unlist(text, list string) (string, error) {
 		return "", errList
 	}
 	if names.Style&yaml.FlowStyle != 0 {
-		return inline(lines, names, func(items []string) []string {
-			return slices.DeleteFunc(items, func(item string) bool { return strings.Trim(item, ` "'`) == extension })
-		})
+		return inline(lines, names, without)
 	}
 	i := slices.IndexFunc(names.Content, isOurs)
 	if i < 0 {
 		return "", errList
 	}
-	lines[names.Content[i].Line-1] = ""
+	ours := names.Content[i]
+	line := lines[ours.Line-1]
+	lines[ours.Line-1] = ""
+	if at := strings.LastIndex(line, ours.LineComment); ours.LineComment != "" && at >= 0 { // the user wrote it there
+		lines[ours.Line-1] = line[:strings.Index(line, "-")] + line[at:]
+	}
 	if len(names.Content) == 1 { // without a value, the key would have no list
 		line := lines[at.Line-1]
 		colon := strings.Index(line, ":")
@@ -262,20 +265,40 @@ func unlist(text, list string) (string, error) {
 	return strings.Join(lines, ""), nil
 }
 
-// inline changes a list such as [a, b] that is on one line.
-func inline(lines []string, names *yaml.Node, change func([]string) []string) (string, error) {
+// inline changes the text between the brackets of a list such as [a, b], if that is on one line.
+func inline(lines []string, names *yaml.Node, change func(string) string) (string, error) {
 	line := lines[names.Line-1]
 	from := names.Column
 	to := strings.Index(line, "]")
 	if from > len(line) || line[from-1] != '[' || to < from {
 		return "", errList
 	}
-	var items []string
-	for item := range strings.SplitSeq(line[from:to], ",") {
-		if item = strings.TrimSpace(item); item != "" {
-			items = append(items, item)
-		}
-	}
-	lines[names.Line-1] = line[:from] + strings.Join(change(items), ", ") + line[to:]
+	lines[names.Line-1] = line[:from] + change(line[from:to]) + line[to:]
 	return strings.Join(lines, ""), nil
+}
+
+// appended and without are each other's opposite, also for spaces and a comma at the end.
+func appended(items string) string {
+	text := strings.TrimRight(items, " \t")
+	space := items[len(text):]
+	switch {
+	case text == "":
+		return extension + space
+	case strings.HasSuffix(text, ","):
+		return text + " " + extension + "," + space
+	}
+	return text + ", " + extension + space
+}
+
+func without(items string) string {
+	all := strings.Split(items, ",")
+	i := slices.IndexFunc(all, func(item string) bool { return strings.Trim(item, " \t\"'") == extension })
+	if i < 0 {
+		return items
+	}
+	space := all[i][len(strings.TrimRight(all[i], " \t")):]
+	if all = slices.Delete(all, i, i+1); i == len(all) {
+		return strings.Join(all, ",") + space
+	}
+	return strings.Join(all, ",")
 }

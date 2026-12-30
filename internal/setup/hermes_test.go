@@ -108,6 +108,9 @@ func TestHermesList(t *testing.T) {
 		"empty list":     {"plugins:\n  enabled: # mine\n  b: 1\n", "plugins:\n  enabled: # mine\n    - pathfinder\n  b: 1\n", "plugins:\n  enabled: [] # mine\n  b: 1\n"},
 		"[]":             {"plugins:\n  enabled: []\n", "plugins:\n  enabled: [pathfinder]\n", ""},
 		"on one line":    {"plugins:\n  enabled: [a, \"b\"] # c\n", "plugins:\n  enabled: [a, \"b\", pathfinder] # c\n", ""},
+		"with spaces":    {"plugins:\n  enabled: [ a ,   b ]\n", "plugins:\n  enabled: [ a ,   b, pathfinder ]\n", ""},
+		"a last comma":   {"plugins:\n  enabled: [ a ,   b, ]\n", "plugins:\n  enabled: [ a ,   b, pathfinder, ]\n", ""},
+		"[ ]":            {"plugins:\n  enabled: [ ]\n", "plugins:\n  enabled: [pathfinder ]\n", ""},
 		"without indent": {"plugins:\n  enabled:\n  - a\n  - b # c\n  c: 1", "plugins:\n  enabled:\n  - a\n  - b # c\n  - pathfinder\n  c: 1", ""},
 		"at the end":     {"plugins:\n  enabled:\n    - a", "plugins:\n  enabled:\n    - a\n    - pathfinder\n", "plugins:\n  enabled:\n    - a\n"},
 		"line ends":      {"plugins:\r\n  enabled:\r\n    - a\r\n", "plugins:\r\n  enabled:\r\n    - a\r\n    - pathfinder\r\n", ""},
@@ -142,9 +145,34 @@ func TestHermesList(t *testing.T) {
 	}
 }
 
+// TestHermesListComment: a comment that the user wrote next to our name stays.
+func TestHermesListComment(t *testing.T) {
+	for before, want := range map[string]string{
+		"plugins:\n  enabled:\n    - a\n    - pathfinder # why\n": "plugins:\n  enabled:\n    - a\n    # why\n",
+		"plugins:\n  enabled:\n    - 'pathfinder'  # why\n":       "plugins:\n  enabled: []\n    # why\n",
+	} {
+		if got, err := putListed(before, nil); err != nil || got != want {
+			t.Errorf("%v\n%s", err, got)
+		}
+	}
+}
+
+// TestHermesListAlias: Hermes follows an alias, so a name behind one counts.
+func TestHermesListAlias(t *testing.T) {
+	off := "off: &off [pathfinder]\nplugins:\n  disabled: *off\n"
+	dir := hermesHome(t, off)
+	if apply(t, dir, hermesOnly(), "").has(t, string(Changed)); text(dir+hermesList) != off {
+		t.Error(text(dir + hermesList))
+	}
+	if j, err := Plan(dir, hermesOnly(), "hermes/plugins.enabled"); err != nil || !strings.Contains(j.Text, "hermes plugins disable pathfinder") {
+		t.Errorf("%v\n%s", err, j.Text)
+	}
+}
+
 func FuzzHermesList(f *testing.F) {
 	f.Add(hermesConfig)
 	f.Add("# a\rb\n\u2028\n")
+	f.Add("plugins:\n  enabled: [ a ,  b, ]\n")
 	f.Add("plugins:\n  enabled: [a, pathfinder]\n  disabled:\n  - pathfinder\n")
 	f.Fuzz(func(t *testing.T, text string) {
 		if valid(text, "hermes", false) != nil {
@@ -157,6 +185,11 @@ func FuzzHermesList(f *testing.F) {
 		var all struct{ Plugins struct{ Enabled []any } }
 		if err := yaml.Unmarshal([]byte(after), &all); err != nil || !slices.Contains(all.Plugins.Enabled, any(extension)) {
 			t.Errorf("%v\n%q\n%q", err, text, after)
+		}
+		if len(findListed(text)) == 0 && strings.Contains(after, "[") && strings.Count(text, "\n") == strings.Count(after, "\n") {
+			if out, err := putListed(after, nil); err != nil || out != text {
+				t.Errorf("%v\n%q\n%q\n%q", err, text, after, out)
+			}
 		}
 		if out, err := putListed(after, nil); err == nil && len(findListed(out)) > 0 {
 			t.Errorf("still there: %q", out)
@@ -212,7 +245,8 @@ func TestHermesCache(t *testing.T) {
 
 	apply(t, dir, hermesOnly(), "")
 	write(t, cache+"mine.txt", "x")
-	if uninstall(t, dir); text(cache+"mine.txt") != "x" {
+	write(t, cache+"mine.cpython-314.pyc", "x")
+	if uninstall(t, dir); text(cache+"mine.txt") != "x" || text(cache+"mine.cpython-314.pyc") != "x" {
 		t.Error("a file of the user went")
 	}
 }
@@ -257,6 +291,8 @@ func TestHermesPlugin(t *testing.T) {
 		"turn-start) echo '{\"systemMessage\": \"news\"}';;\nsession-start) echo broken >&2; exit 1;;\n"+
 		"post-merge) echo '{\"hookSpecificOutput\": {\"additionalContext\": \"merged\"}}';;\nesac\n")
 	os.Chmod(dir+"/.local/bin/pf", 0o755)
+	write(t, dir+"/slow", "#!/bin/sh\nexec /bin/sleep 3\n")
+	os.Chmod(dir+"/slow", 0o755)
 	script := `
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('p', sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
@@ -273,12 +309,14 @@ show('pre_llm_call', user_message='hi', is_first_turn=True, session_id='s')
 show('pre_llm_call', platform='subagent')
 show('pre_verify', session_id='s')
 show('pre_verify', session_id='s', platform='subagent')
+p.PROGRAM = sys.argv[2]; p.LIMIT = .5
+show('transform_tool_result', tool_name='terminal', args={}, result='text', session_id='u')
 p.PROGRAM = '/none'
 show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='t')
 show('pre_tool_call', tool_name='terminal', args=None, session_id='t')
 print(p.news)
 `
-	out, err := exec.Command(python, "-B", "-c", script, dir+hermesHooks).Output()
+	out, err := exec.Command(python, "-B", "-c", script, dir+hermesHooks, dir+"/slow").Output()
 	block := text(dir + soul)
 	block = strings.TrimSpace(block[strings.Index(block, "<!--"):])
 	quoted := strings.NewReplacer("\\", `\\`, "\n", `\n`, `"`, `\"`).Replace(block)
@@ -291,6 +329,7 @@ pre_llm_call {"context": "Tell the user this before you go on:\nbroken\nnews"}
 pre_llm_call {"context": "` + quoted + `"}
 pre_verify {"action": "continue", "message": "fix it"}
 pre_verify null
+transform_tool_result "text\n\npathfinder still syncs the default branch after this merge. Look at its state before you build on it."
 pre_tool_call null
 pre_tool_call null
 {'t': ["pathfinder: a hook did not run: [Errno 2] No such file or directory: '/none'"]}

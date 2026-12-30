@@ -145,6 +145,8 @@ Each of them needs `--yes` when there is no terminal to ask in.
   - Start Hermes once before `pf apply`, so it can write its own files first.
   - Hermes works in the background. After `pf` changes the plugin, run `hermes gateway restart`.
   - Hermes stops a hook after 30 seconds. If `bin/check` takes longer than 25, `pf` asks the agent to run it itself.
+    If Hermes gives up on the guard, it blocks the call. The guard gets 10 seconds, so keep `plugins.hook_callback_timeout`
+    above that.
   - Hermes asks for a check only after the agent changed a file with its file tools, not with a command.
   - The guard sees the tools that an `execute_code` script calls, and nothing else that the script does.
   - A plugin cannot show you a message. The agent gets it with your next prompt, and is told to pass it on.

@@ -520,7 +520,11 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			dirs = append(dirs, at)
 		}
 		if err == nil && c.After == nil && filepath.Base(filepath.Dir(at)) == pythonCache && filepath.Ext(at) == ".pyc" {
-			_ = edit.Remove(at)
+			module, _, _ := strings.Cut(d.Name(), ".")
+			source, _ := filepath.Rel(c.Target, filepath.Join(filepath.Dir(filepath.Dir(at)), module+".py"))
+			if _, ours := c.Before[filepath.ToSlash(source)]; ours { // Python made it from a file that goes too
+				_ = edit.Remove(at)
+			}
 		}
 		return nil
 	})
