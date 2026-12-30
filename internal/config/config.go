@@ -144,9 +144,9 @@ func (n *Names) UnmarshalText(text []byte) error {
 const Auto = "auto"
 
 // Harnesses are the names that the setting harnesses can hold.
-var Harnesses = []string{Auto, "claude", "codex", "grok", "pi"}
+var Harnesses = []string{Auto, "claude", "codex", "grok", "hermes", "pi"}
 
-// ModelHarnesses are those that can do a job in Models. Pi reaches one model through several providers, so a
+// ModelHarnesses are those that can do a job in Models. Hermes and Pi reach one model through several providers, so a
 // name such as "pi/opus" would not tell who gets the bill.
 var ModelHarnesses = []string{"claude", "codex", "grok"}
 

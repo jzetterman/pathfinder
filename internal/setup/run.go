@@ -87,7 +87,7 @@ func (c change) turned() change {
 // leaves. A part that is neither as it was nor as it will be is the user's by now.
 func (c change) on(text *string) (parts []Part, result *string, err error) {
 	now, goal := deref(text), deref(c.After)
-	if err := valid(now, c.Block); err != nil {
+	if err := valid(now, c.Harness, c.Block); err != nil {
 		return nil, nil, err
 	}
 	for _, p := range c.Parts {
@@ -135,12 +135,16 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 }
 
 // valid reports a file that pf cannot read. An empty one is fine.
-func valid(text string, block bool) error {
+func valid(text, harness string, block bool) error {
 	if !utf8.ValidString(text) { // pf's records cannot hold it
 		return errors.New("it is not UTF-8 text")
 	}
 	if block {
 		_, _, err := span(text)
+		return err
+	}
+	if harness == "hermes" {
+		_, err := parseYAML(text)
 		return err
 	}
 	if strings.TrimSpace(text) != "" && !json.Valid([]byte(text)) {
@@ -343,6 +347,9 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 			out = append(out, h)
 			continue
 		}
+		if h.othersPlugin(home, skills) { // the plan says so for the folder
+			continue
+		}
 		f, c := h.plan(home, only, h.wants(text), notes)
 		if h.block && f.Target != "" {
 			err := textErr
@@ -471,7 +478,7 @@ func Remove(home string) (*Job, error) {
 			}
 		}
 		// The file can have our hooks without a note, as from another machine.
-		if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 && !seen[f.Target] {
+		if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 && !seen[f.Target] && !h.othersPlugin(home, skills) {
 			files = append(files, f)
 			seen[f.Target] = true
 			r.Files = append(r.Files, c)
@@ -482,7 +489,7 @@ func Remove(home string) (*Job, error) {
 		for _, shelf := range h.shelves(home, config.SkillNames()) {
 			for _, name := range shelf.names {
 				at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
-				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(shipped(name)) {
+				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(h.shipped(name)) {
 					all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
 				}
 			}
@@ -785,11 +792,15 @@ func (j *Job) Left() (paths []string) {
 		}
 	}
 	for _, h := range harnesses {
-		path := h.path(j.home)
-		if real, err := edit.Real(path); err == nil && h.hooks == "" { // as in the records
-			path = real
+		if h.hooks != "" {
+			paths = append(paths, doc{h, false}.path(j.home))
 		}
-		paths = append(paths, path)
+		if path := h.extensionDir(j.home); path != "" {
+			if real, err := edit.Real(path); err == nil { // as in the records
+				path = real
+			}
+			paths = append(paths, path)
+		}
 	}
 	slices.Sort(paths)
 	return slices.DeleteFunc(slices.Compact(paths), func(path string) bool {

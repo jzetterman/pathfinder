@@ -27,7 +27,7 @@ func newHome(t *testing.T, ready bool) string {
 		}
 	}
 	t.Setenv("HOME", home)
-	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "HERMES_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
 		"GROK_CLAUDE_SKILLS_ENABLED"} {
 		t.Setenv(name, "")
 	}
@@ -475,7 +475,7 @@ func TestModels(t *testing.T) {
 // TestHookNames: pf allows a call for a hook that it does not know, so a wrong name is silent.
 func TestHookNames(t *testing.T) {
 	for _, part := range setup.Parts() {
-		if _, name, _ := strings.Cut(part, "/"); name != "instructions" && part != "pi/pathfinder" && !slices.Contains(config.SkillNames(), name) && !hook.Known(name) {
+		if _, name, _ := strings.Cut(part, "/"); name != "instructions" && name != "pathfinder" && part != "hermes/plugins.enabled" && !slices.Contains(config.SkillNames(), name) && !hook.Known(name) {
 			t.Errorf("pf has no hook %s", name)
 		}
 	}

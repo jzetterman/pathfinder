@@ -60,7 +60,7 @@ var codexLimit = 30 * time.Second // for all that pf asks Codex at one time
 func (j *Job) Approvals() *Approvals {
 	a := &Approvals{home: j.home, folder: codex().root(j.home)}
 	for _, f := range j.files {
-		if f.Harness != "codex" || f.Path != codex().path(j.home) {
+		if f.Harness != "codex" || f.Path != (doc{codex(), false}).path(j.home) {
 			continue
 		}
 		a.target = f.Target

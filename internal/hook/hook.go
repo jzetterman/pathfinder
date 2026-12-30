@@ -103,7 +103,7 @@ func encode(value any) string {
 
 func (h *Hook) guard(e Event) Result {
 	project := ""
-	if h.agent != "codex" && h.agent != "pi" { // these can inherit the variable. Grok sets it too
+	if h.agent != "codex" && h.agent != "pi" && h.agent != "hermes" { // these can inherit the variable. Grok sets it too
 		project = os.Getenv("CLAUDE_PROJECT_DIR")
 	}
 	g := &guard{cfg: h.cfg.Guard, home: h.home}

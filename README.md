@@ -1,11 +1,11 @@
 # pathfinder
 
-One setup for your coding agents: hooks, skills and rules for Claude Code, Codex, Grok, Pi and
-other harnesses, in one program called `pf`.
+One setup for your coding agents: hooks, skills and rules for Claude Code, Codex, Grok, Hermes, Pi
+and other harnesses, in one program called `pf`.
 
 **Not finished.** Version 2.0 is not out. Until then, any [release](https://github.com/jzetterman/pathfinder/releases)
 is a test version. So far `pf` adds its hooks, instructions and skills to Claude
-Code, Codex, Grok and Pi, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
+Code, Codex, Grok, Hermes and Pi, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 
 ## Install
@@ -139,13 +139,25 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - Pi has no settings for hooks, so `pf` adds an extension, `~/.pi/agent/extensions/pathfinder`, that calls them. It
   checks what the agent does, not a command that you type yourself with `!`. A Pi that was open before needs `/reload`, and
   `pi --no-extensions` runs without the hooks.
-- `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME` and `PI_CODING_AGENT_DIR` count, as they do for the harnesses. If your `codex` command is
+- For Hermes, `pf` adds a plugin, `~/.hermes/plugins/pathfinder`, and its name to `plugins.enabled` in `config.yaml`. The
+  rest of that file stays as it is. If `pf` cannot add the name safely, it says so, and you run
+  `hermes plugins enable pathfinder`.
+  - Start Hermes once before `pf apply`, so it can write its own files first.
+  - Hermes works in the background. After `pf` changes the plugin, run `hermes gateway restart`.
+  - Hermes stops a hook after 30 seconds. If `bin/check` takes longer than 25, `pf` asks the agent to run it itself.
+  - Hermes asks for a check only after the agent changed a file with its file tools, not with a command.
+  - The guard sees the tools that an `execute_code` script calls, and nothing else that the script does.
+  - A plugin cannot show you a message. The agent gets it with your next prompt, and is told to pass it on.
+  - `hermes --safe-mode` and `--ignore-user-config` run without the hooks. So does another profile, until you run
+    `HERMES_HOME=~/.hermes/profiles/NAME pf apply`. Leave `plugins.isolation` at `in_process`: in another process, the
+    guard does not know the folder of your session.
+- `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `HERMES_HOME` and `PI_CODING_AGENT_DIR` count, as they do for the harnesses. If your `codex` command is
   a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
 
 ## Instructions
 
 `pf` adds a short text to the file that a harness reads in every session: `CLAUDE.md` for Claude Code and
-`AGENTS.md` for Codex, Grok and Pi. It tells agents how to work with you: lead with the answer, check before they say that something
+`AGENTS.md` for Codex, Grok and Pi, and `SOUL.md` for Hermes. It tells agents how to work with you: lead with the answer, check before they say that something
 works, ask before a merge or a deploy, keep secrets out of sight.
 
 ```sh
@@ -167,6 +179,7 @@ pf configure --set instructions.enabled=off   # do without the text
   The same goes for Grok if its `AGENTS.md` is a link to Codex's: link `~/.claude/CLAUDE.md` to that file too.
 - Codex and Pi ignore `AGENTS.md` when they find an `AGENTS.override.md` next to it. The plan says so.
 - Pi reads one file of its own: `CLAUDE.md` if there is no `AGENTS.md`. If you have only that one, the block goes in there.
+- Hermes gives its subagents no `SOUL.md`, so the plugin gives them the block.
 
 ## Skills
 
@@ -194,8 +207,8 @@ pf config set skills.enabled off        # none of them
 pf apply                                # add them, or take them out
 ```
 
-- They go to `~/.claude/skills` for Claude Code, and to `~/.agents/skills` for Codex, Grok and Pi. Other agents read
-  that second folder too.
+- They go to `~/.claude/skills` for Claude Code, to `~/.hermes/skills` for Hermes, and to `~/.agents/skills` for Codex, Grok and Pi. Other agents read
+  that last folder too.
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
   older `~/.codex/skills`, for Grok in `~/.grok/skills` and `~/.claude/skills`, and for Pi in
   `~/.pi/agent/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
@@ -222,7 +235,7 @@ pf config set models.quick none                # no model: agents do that work t
 
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews
   and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why. Grok
-  comes last. Pi gets no jobs, since it can reach one model through several accounts.
+  comes last. Hermes and Pi get no jobs, since they can reach one model through several accounts.
 - A name without a version is a family, such as `opus` or `sol`. A job that names one
   stays in that family and that harness. `pf models` lists the families you have.
 - The harness decides which account pays. A new version can cost more than the old one. `pf models` shows what a job
@@ -276,7 +289,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 `guard.deny` is the one setting that only the file can change. These are the defaults:
 
 ```toml
-harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex", "grok", "pi"
+harnesses = ["auto"]   # each one that pf finds; or name them: "claude", "codex", "grok", "hermes", "pi"
 
 [instructions]
 enabled = true         # add the text that agents read

@@ -25,6 +25,17 @@ const (
 	failedMark     = "bin/check failed"
 )
 
+// hermesLimit is for both checks in Hermes, which gives up on a plugin after 30 seconds.
+var hermesLimit = 25 * time.Second
+
+// limit gives the time that a check can take in this harness.
+func (h *Hook) limit(usual time.Duration) time.Duration {
+	if h.agent == "hermes" {
+		return min(usual, hermesLimit)
+	}
+	return usual
+}
+
 // session is what the hooks remember about the current turn of one session.
 type session struct {
 	path     string
@@ -33,6 +44,7 @@ type session struct {
 	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
+	Told     bool   `json:"told,omitempty"` // the agent runs the check itself in this turn, see hermesLimit
 }
 
 func stateDir(home string) string { return filepath.Join(home, ".local/state/pathfinder/hooks") }
@@ -148,8 +160,18 @@ func (h *Hook) stop(e Event) Result {
 		s.Pending = false
 		return failed(s.save())
 	}
-	code, output := runScript(s.Root, checkLimit, script)
+	if s.Told {
+		return Result{}
+	}
+	code, output := runScript(s.Root, h.limit(checkLimit), script)
 	switch {
+	case code < 0 && h.agent == "hermes" && strings.HasPrefix(output, tookLonger):
+		s.Told, s.Pending = true, true
+		if err := s.save(); err != nil {
+			return failed(err)
+		}
+		return Result{Exit: exitBlock, Stderr: "bin/check takes longer than Hermes lets a hook run. Run ./bin/check in " + s.Root +
+			" yourself, wait for its result, and finish only when it passes. If you cannot make it pass, tell the user."}
 	case code == 0:
 		s.Passed, s.Pending, s.Blocks = files, false, 0
 		return failed(s.save())
@@ -202,7 +224,7 @@ func (h *Hook) postEdit(e Event) Result {
 	if len(files) == 0 {
 		return Result{}
 	}
-	code, output := runScript(root, fileCheckLimit, append([]string{script}, files...)...)
+	code, output := runScript(root, h.limit(fileCheckLimit), append([]string{script}, files...)...)
 	if code <= 0 {
 		return Result{}
 	}
@@ -213,6 +235,8 @@ func executable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }
+
+const tookLonger = "it took longer than "
 
 // runScript runs a repo's check. The code is -1 when it could not start or took too
 // long, and the output then says which. At the limit, or when the harness stops pf, it
@@ -232,7 +256,7 @@ func runScript(root string, limit time.Duration, argv ...string) (int, string) {
 		return -1, "it was interrupted"
 	}
 	if ctx.Err() != nil {
-		return -1, "it took longer than " + limit.String()
+		return -1, tookLonger + limit.String()
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
