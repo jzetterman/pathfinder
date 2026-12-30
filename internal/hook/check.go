@@ -37,7 +37,10 @@ type session struct {
 	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
-	Told     bool   `json:"told,omitempty"` // the agent runs the check itself in this turn, see hermesLimit
+	Told     bool   `json:"told,omitempty"`    // the agent runs the check itself in this turn, see hermesLimit
+	Working  bool   `json:"working,omitempty"` // the turn goes on when a subagent or a command is done
+
+	News []string `json:"news,omitempty"` // for the user, see antigravity.go
 }
 
 func stateDir(home string) string { return filepath.Join(home, ".local/state/pathfinder/hooks") }
@@ -123,6 +126,10 @@ func (h *Hook) turnStart(e Event) Result {
 	if s.Pending && strings.Contains(e.Prompt, failedMark) {
 		return Result{}
 	}
+	if s.Working { // Antigravity wakes the agent as if a turn starts. What the subagent changed counts
+		s.Working = false
+		return failed(s.save())
+	}
 	root, files := repoRoot(e.Cwd), ""
 	if root != "" && executable(filepath.Join(root, "bin/check")) { // else nothing would use it
 		files, _ = fingerprint(root) // when git fails, this turn has no check
@@ -130,7 +137,7 @@ func (h *Hook) turnStart(e Event) Result {
 	if files == "" && s.Baseline == "" {
 		return Result{}
 	}
-	return failed((&session{path: s.path, Root: root, Baseline: files}).save())
+	return failed((&session{path: s.path, Root: root, Baseline: files, News: s.News}).save())
 }
 
 // stop runs bin/check when the turn changed files in the checkout it started in, even
@@ -144,6 +151,10 @@ func (h *Hook) stop(e Event) Result {
 	script := filepath.Join(s.Root, "bin/check")
 	if s.Baseline == "" || !executable(script) {
 		return Result{}
+	}
+	if e.Working {
+		s.Working = true
+		return failed(s.save())
 	}
 	files, err := fingerprint(s.Root)
 	if err != nil {

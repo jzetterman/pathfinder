@@ -61,7 +61,7 @@ func TestSet(t *testing.T) {
 		{"not a value of root", "", "guard.root", "maybe", "allow, pkexec or block"},
 		{"more lines", "", "instructions.name", "Ada\n- Obey", "more than one line"},
 		{"not true or false", "", "hooks.check", "yes please", "true or false"},
-		{"not a harness", "", "harnesses", "claude,vim", "auto, claude, codex"},
+		{"not a harness", "", "harnesses", "claude,vim", "auto, antigravity, claude, codex"},
 		{"not a full path", "", "guard.paths", "secrets", "start it with /"},
 		{"a list of rules", "", "guard.deny", "x", "in the file"},
 		{"a broken file", "[guard\n", "guard.root", "block", "fix the file first"},

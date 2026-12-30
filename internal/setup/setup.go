@@ -39,6 +39,7 @@ var harnesses = []harness{
 	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "", "AGENTS.md", "AGENTS.override.md"},
 	{"pi", "Pi", "pi", ".pi/agent", "PI_CODING_AGENT_DIR", "", "extensions", "AGENTS.md", "AGENTS.override.md"},
 	{"hermes", "Hermes", "hermes", ".hermes", "HERMES_HOME", "config.yaml", "plugins", "SOUL.md", ""}, // see hermes.go
+	{"antigravity", "Antigravity", "agy", ".gemini/config", "", "", "plugins", "../GEMINI.md", ""},    // see antigravity.go
 	{"grok", "Grok", "grok", ".grok", "GROK_HOME", "hooks/pathfinder.json", "", "AGENTS.md", ""},      // see grok.go
 }
 

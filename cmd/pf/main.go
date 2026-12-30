@@ -27,7 +27,7 @@ import (
 const usage = `usage: pf COMMAND
 
   install                choose what pf sets up, see the plan, and do it. Without options it asks. To choose without questions:
-      --harness LIST     such as claude,codex,grok,hermes,pi; auto is each one that pf finds
+      --harness LIST     antigravity,claude,codex,grok,hermes,pi; auto is each one that pf finds
       --skill LIST       turn these on; all is every skill
       --no-skill LIST    turn these off
       --guard NAME=VALUE such as root=pkexec,signing=on
@@ -352,7 +352,7 @@ func (c cli) do(run request) error {
 		return fmt.Errorf("by your settings, pf does not add %s", only)
 	}
 	if empty && command == setup.Apply && open == "" {
-		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses claude,codex,grok,hermes,pi`, or auto for each one it finds.")
+		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses antigravity,claude,codex,grok,hermes,pi`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
 	var picks *models.Report // for an install
