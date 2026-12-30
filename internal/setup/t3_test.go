@@ -176,7 +176,11 @@ func TestT3Reset(t *testing.T) {
 func TestT3Only(t *testing.T) {
 	cfg := agyInT3()
 	cfg.Harnesses = config.Names{config.Auto}
-	dir := home(t, map[string]string{t3Settings[1:]: agyOn})
+	dir := home(t, map[string]string{t3Settings[1:]: agyOn}) // turned on, and not used yet
+	if apply(t, dir, cfg, ""); len(t3Plugins(t, dir)) != 1 {
+		t.Error("no plugin before the first use")
+	}
+	dir = home(t, map[string]string{t3Settings[1:]: "{}"})
 	if apply(t, dir, cfg, ""); len(t3Plugins(t, dir)) > 0 {
 		t.Error("Antigravity is not here")
 	}

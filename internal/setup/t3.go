@@ -94,6 +94,14 @@ func (h harness) t3Hint(home string) string {
 
 // t3Off tells the user when T3 Code does not offer a harness, which is how it starts out with some.
 func (h harness) t3Off(home string) string {
+	if on, err := h.t3On(home); on || err != nil {
+		return ""
+	}
+	return h.title + " is off in T3 Code. To use it there, turn it on in its settings, under Providers"
+}
+
+// t3On reports whether the harness is on in T3 Code's settings.
+func (h harness) t3On(home string) (bool, error) {
 	type entry struct {
 		Driver  string
 		Enabled *bool
@@ -103,17 +111,20 @@ func (h harness) t3Off(home string) string {
 		Providers         map[string]entry // from older versions
 	}
 	text, _, _, err := edit.Read(filepath.Join(t3Data(home), "settings.json"))
-	if err != nil || text != "" && json.Unmarshal([]byte(text), &settings) != nil {
-		return ""
+	if err == nil && text != "" {
+		err = json.Unmarshal([]byte(text), &settings)
+	}
+	if err != nil {
+		return false, err
 	}
 	on := func(e entry) bool { return e.Enabled != nil && *e.Enabled }
 	if on(settings.Providers[h.name]) {
-		return ""
+		return true, nil
 	}
 	for _, e := range settings.ProviderInstances {
 		if e.Driver == h.name && on(e) {
-			return ""
+			return true, nil
 		}
 	}
-	return h.title + " is off in T3 Code. To use it there, turn it on in its settings, under Providers"
+	return false, nil
 }
