@@ -67,6 +67,7 @@ pf install --harness claude --no-skill full-stop
 pf install --no-skill all --skill unslop,peer-review   # only these two; the order counts
 pf install --guard root=pkexec,signing=on --model review="codex/sol high"
 pf install --name Ada --timezone Europe/Paris          # for agents to read; also --style
+pf install --t3                                        # also for Antigravity in T3 Code
 pf install --set hooks.sync-main=on                    # any other setting
 ```
 
@@ -77,7 +78,7 @@ pf install --set hooks.sync-main=on                    # any other setting
 - If you leave the harnesses as `pf` found them, it also sets up one that you install later, at the next `pf apply`.
 - After the wizard, `pf` shows the command that makes the same choices on another machine. It leaves out
   what only the file can hold: `guard.deny`, and a list with a comma in one of its items.
-- `pf configure` shows a menu: harnesses, skills, guard rules, agent instructions and models. Choose one, and after its
+- `pf configure` shows a menu: harnesses, skills, guard rules, agent instructions, models and T3 Code. Choose one, and after its
   questions you see the plan. `pf configure models` skips the menu. To change a
   second part too, go back from the plan: that always leads to the menu.
 - `pf configure` takes the same options as `pf install`. After its questions, it shows the command that makes the same
@@ -164,8 +165,26 @@ Each of them needs `--yes` when there is no terminal to ask in.
     start as a daemon can hold the check back for as long as it runs.
   - Antigravity shows no messages of a hook. The agent gets them when your next turn starts, and is told to pass them on.
   - The guard does not check what a `run_workflow` script does.
+  - In [T3 Code](#t3-code) it needs one more yes.
 - `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `HERMES_HOME` and `PI_CODING_AGENT_DIR` count, as they do for the harnesses. If your `codex` command is
   a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
+
+### T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) starts Claude Code, Codex and Pi with your own folders, so what `pf` adds
+works in its threads too. Only Antigravity gets a folder of its own there: with your instructions, and without your hooks
+and most skills. `pf install --t3` adds the plugin to that folder too, with your chosen skills in it. The wizard asks about
+it when T3 Code and Antigravity are both here.
+
+- `pf` does not change T3 Code's settings. Antigravity and Pi start out turned off there. The plan says so, and you turn
+  them on in T3 Code, under Providers.
+- If you add a second Antigravity account in T3 Code, run `pf apply` after you first use it. Each account has its own folder.
+- A skill that you changed, or have your own version of, stays out of the plugin. T3 Code itself passes on those
+  in `~/.gemini/config/skills`.
+- An entry in T3 Code with another home folder, such as a second Claude Code account, does not get `pf`'s parts yet.
+- If the plugin is gone from such a folder, `pf apply` puts it back, since T3 Code can make the folder anew.
+- `pf install --no-t3` takes the plugin out again. `T3CODE_HOME` counts, as it does for T3 Code.
+- It is tested with T3 Code 0.1.16 on Linux.
 
 ## Instructions
 
@@ -305,6 +324,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 
 ```toml
 harnesses = ["auto"]   # each one that pf finds; or name them: "antigravity", "claude", "codex", "grok", "hermes", "pi"
+t3 = false             # add the plugin also where T3 Code runs Antigravity
 
 [instructions]
 enabled = true         # add the text that agents read

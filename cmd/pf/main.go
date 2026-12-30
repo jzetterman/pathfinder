@@ -30,12 +30,13 @@ const usage = `usage: pf COMMAND
       --harness LIST     antigravity,claude,codex,grok,hermes,pi; auto is each one that pf finds
       --skill LIST       turn these on; all is every skill
       --no-skill LIST    turn these off
+      --t3               also for Antigravity in T3 Code, which gives it a folder of its own; --no-t3 takes that out
       --guard NAME=VALUE such as root=pkexec,signing=on
       --model JOB=MODEL  such as review="codex/sol high"
       --name NAME        yours, for agents to read; also --timezone and --style, which is how they should write
       --set KEY=VALUE    any other setting; see pf config get
-  configure [PART]       change one part of that: harnesses, skills, guard, instructions or models. Without a part, it
-                         asks for one. It also takes the options of install
+  configure [PART]       change one part of that: harnesses, skills, guard, instructions, models or t3. Without a part,
+                         it asks for one. It also takes the options of install
   apply                  add pf's hooks, instructions and skills to each harness
       --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply

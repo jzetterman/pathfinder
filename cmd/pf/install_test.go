@@ -131,6 +131,52 @@ func TestWizard(t *testing.T) {
 	}
 }
 
+// TestWizardAsksAboutT3: also after the recommended setup, and only where T3 Code gives Antigravity a folder of its own.
+func TestWizardAsksAboutT3(t *testing.T) {
+	const question, plugin = "Also set up Antigravity in T3 Code?", "Antigravity in T3 Code: ~/.t3"
+	home := newHome(t, true)
+	t.Setenv("ACCESSIBLE", "1")
+	os.MkdirAll(home+"/.t3/userdata", 0o755)
+	if out, err := wizard(home, "1 n"); err != nil || strings.Contains(out, question) {
+		t.Errorf("without Antigravity: %v\n%s", err, out)
+	}
+	os.MkdirAll(home+"/.gemini/config", 0o755)
+	os.WriteFile(home+"/.gemini/config/config.json", []byte("{}"), 0o600)
+	if out, err := wizard(home, "1 2 n"); err != nil || !strings.Contains(out, question) || strings.Contains(out, plugin) {
+		t.Errorf("no: %v\n%s", err, out)
+	}
+	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 n"); err != nil || strings.Contains(out, question) {
+		t.Errorf("each part, without Antigravity: %v\n%s", err, out)
+	}
+	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 b 1 2 n"); err != nil || strings.Count(out, question) != 1 {
+		t.Errorf("back, and then the recommended setup: %v\n%s", err, out)
+	}
+	if out, err := wizard(home, "2 0 0 0 1 1 1 1 1 b 2 5 0 0 0 1 1 1 1 n"); err != nil || strings.Count(out, "t3 = on\n") != 1 {
+		t.Errorf("yes, back, and then without Antigravity: %v\n%s", err, out)
+	}
+	out, err := wizard(home, "1 1 y")
+	if err != nil || !strings.Contains(out, plugin) || !strings.Contains(out, "pf install --t3 --yes") || !mustLoad(t, home).T3 {
+		t.Errorf("yes: %v\n%s", err, out)
+	}
+	if out, err := asked(home, []string{"2", "y"}, "configure", "t3"); err != nil || !strings.Contains(out, "pf configure --no-t3 --yes") || mustLoad(t, home).T3 {
+		t.Errorf("configure: %v\n%s", err, out)
+	}
+	tryAll(t, home, []try{{"install --t3 --yes", "", plugin, ""}, {"install --no-t3 --yes", "", plugin, ""},
+		{"install --t3=perhaps --yes", "", "", "perhaps"}, {"install --no-t3=perhaps --yes", "", "", "perhaps"}})
+	for _, c := range []struct {
+		option string
+		want   bool
+	}{{"--t3=true", true}, {"--t3=false", false}, {"--no-t3=false", true}, {"--no-t3=true", false}} {
+		if tryAll(t, home, []try{{"install --yes " + c.option, "", "Done.", ""}}); mustLoad(t, home).T3 != c.want {
+			t.Errorf("%s gives %v", c.option, !c.want)
+		}
+	}
+	os.RemoveAll(home + "/.t3")
+	if out, err := wizard(home, "1"); err != nil || strings.Contains(out, question) {
+		t.Errorf("without T3 Code: %v\n%s", err, out)
+	}
+}
+
 const catalog = `{"fetched_at": "2026-01-02T03:04:05Z", "models": [{"slug": "gpt-6.%d-sol", "visibility": "list",
 	"supported_reasoning_levels": [{"effort": "high"}]}]}`
 
@@ -271,7 +317,7 @@ func TestConfigure(t *testing.T) {
 	tryAll(t, home, []try{
 		{"configure", "", "", "no terminal to ask in"},
 		{"configure models", "", "", "no terminal to ask in"},
-		{"configure nope", "", "", `no part "nope". The parts are: harnesses, skills, guard, instructions, models`},
+		{"configure nope", "", "", `no part "nope". The parts are: harnesses, skills, guard, instructions, models, t3`},
 		{"configure models --yes", "", "", "not both"},
 		{"install models", "", "", `I do not know "models"`},
 		{"install --yes", "", "Done.", ""},
@@ -356,7 +402,7 @@ func TestSameChangeWithOptions(t *testing.T) {
 		return out
 	}
 	random := func() *answers {
-		a := &answers{each: true, harnesses: some([]string{"claude", "codex"}), root: config.Root(pick("allow", "pkexec", "block"))}
+		a := &answers{each: true, t3: r.IntN(2) == 0, harnesses: some([]string{"claude", "codex"}), root: config.Root(pick("allow", "pkexec", "block"))}
 		if a.skills = some(config.SkillNames()); r.IntN(4) == 0 {
 			a.skills = nil
 		}
@@ -457,6 +503,7 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 	}
 	for _, a := range []answers{
 		{},
+		{t3: true},
 		{each: true},
 		{each: true, harnesses: []string{"codex", "claude"}, skills: all, rules: []int{0, 1, 2, 3, 4, 5, 6}, root: config.RootBlock,
 			models: config.Models{Hard: "claude/opus high", Review: "codex/gpt-6.1-sol", Quick: config.NoModel}},

@@ -28,7 +28,7 @@ func newHome(t *testing.T, ready bool) string {
 	}
 	t.Setenv("HOME", home)
 	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "HERMES_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
-		"GROK_CLAUDE_SKILLS_ENABLED"} {
+		"GROK_CLAUDE_SKILLS_ENABLED", "T3CODE_HOME"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("PATH", "")
