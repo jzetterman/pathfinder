@@ -121,6 +121,8 @@ func TestAntigravityTurnedOff(t *testing.T) {
 	if j.has(t, "agy plugin enable pathfinder"); j.Changes != 0 {
 		t.Errorf("%d changes", j.Changes)
 	}
+	uninstall(t, dir)
+	apply(t, dir, agyOnly(), "").has(t, "pathfinder     add", "agy plugin enable pathfinder")
 	write(t, settings, "[")
 	if j := apply(t, dir, agyOnly(), ""); strings.Contains(j.Text, "agy plugin") {
 		t.Error(j.Text)

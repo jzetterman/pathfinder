@@ -37,7 +37,7 @@ type session struct {
 	Passed   string `json:"passed"`   // its files when bin/check last passed
 	Pending  bool   `json:"pending"`  // the last turn ended in a block
 	Blocks   int    `json:"blocks"`
-	Told     bool   `json:"told,omitempty"`    // the agent runs the check itself in this turn, see hermesLimit
+	Told     bool   `json:"told,omitempty"`    // this turn has no further check: the agent runs it, see hermesLimit, or pf gave up
 	Working  bool   `json:"working,omitempty"` // the turn goes on when a subagent or a command is done
 
 	News []string `json:"news,omitempty"` // for the user, see antigravity.go
@@ -187,7 +187,7 @@ func (h *Hook) stop(e Event) Result {
 		s.Pending = false
 		return s.tell("bin/check did not finish: " + output + ". The changes were not checked.")
 	case s.Blocks >= maxBlocks:
-		s.Pending, s.Blocks = false, 0
+		s.Told, s.Pending = true, false // the hook of another plugin can keep the agent going
 		return s.tell(fmt.Sprintf("bin/check still fails after %d retries. The agent was told to report it.", maxBlocks))
 	}
 	s.Blocks++

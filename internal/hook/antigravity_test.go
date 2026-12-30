@@ -89,7 +89,7 @@ func TestAntigravityResult(t *testing.T) {
 	if got, _ := m.agy("post-merge", merge)["overwriteResult"].(string); !strings.HasPrefix(got, "ok\n\nYou ran gh pr merge") {
 		t.Errorf("a merge: %q", got)
 	}
-	if got := m.agy("post-edit", edit(nil)); got != nil { // another version can leave the result out
+	if got := m.agy("post-edit", edit(obj{"conversationId": "child"})); got != nil { // another version can leave the result out
 		t.Errorf("no result: %v", got)
 	}
 	if got := messages(m.agy("turn-start", nil)); !strings.Contains(got, "bad: a.txt") {
@@ -137,6 +137,9 @@ func TestAntigravityStop(t *testing.T) {
 	}
 	if got := stop(nil); got != nil {
 		t.Errorf("a third time: %v", got)
+	}
+	if got := stop(nil); got != nil { // the hook of another plugin can keep the agent going
+		t.Errorf("a new round in the same turn: %v", got)
 	}
 	if got := messages(m.agy("turn-start", nil)); !strings.Contains(got, "still fails") {
 		t.Errorf("the user does not hear it: %q", got)

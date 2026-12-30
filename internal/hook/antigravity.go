@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -129,7 +130,7 @@ func (h *Hook) translate(name string, a antigravity, r Result) Result {
 		if text != "" && a.Result != nil {
 			return Result{Stdout: encode(map[string]any{"overwriteResult": *a.Result + "\n\n" + text})}
 		}
-		h.later(a.Session, text)
+		h.later(cmp.Or(a.Root, a.Session), text) // a subagent has no turn-start that shows it
 	case "stop":
 		if r.Exit == exitBlock {
 			return Result{Stdout: encode(map[string]any{"decision": "continue", "reason": r.Stderr})}

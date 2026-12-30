@@ -346,7 +346,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 		}
 		done[at] = state
 		f.Parts = append(f.Parts, Part{name, state})
-		if name == extension && (state == Present || state == Update) {
+		if name == extension && (state == Add || state == Present || state == Update) {
 			f.Hint = h.turnedOff(home)
 		}
 		after := &skillNote{h.name, name, want, notes.made(at, files)}
