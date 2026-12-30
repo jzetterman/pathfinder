@@ -60,8 +60,17 @@ func paths(trees ...content) (all []string) {
 	return slices.Compact(all)
 }
 
-// shipped gives a skill as this pf writes it.
-func (h harness) shipped(name string) content {
+// shipped gives a skill as this pf writes it. An extension can have skills in it.
+func (h harness) shipped(name string, skills ...string) content {
+	if len(skills) > 0 {
+		files := h.shipped(name)
+		for _, skill := range skills {
+			for at, text := range h.shipped(skill) {
+				files["skills/"+skill+"/"+at] = text
+			}
+		}
+		return files
+	}
 	switch {
 	case name == extension && h.name == "hermes":
 		return content{"__init__.py": hermesPlugin, "plugin.yaml": hermesManifest}
@@ -148,6 +157,7 @@ type skillNote struct {
 	Name    string   `json:"name"`
 	Files   content  `json:"files"`
 	Folders []string `json:"folders,omitempty"` // those above the skill that pf made, the deepest first
+	T3      bool     `json:"t3,omitempty"`      // it is in a folder of T3 Code's
 }
 
 // skillNotes has a note for each skill, by its real folder.
@@ -270,14 +280,17 @@ func (h harness) skillDirs(home string) []string {
 type shelf struct {
 	dirs  []string // where the harness looks. pf writes to the first one
 	names []string // the folders that pf can put there
+
+	t3   bool     // it is in a folder of T3 Code's
+	with []string // the skills in the extension
 }
 
 // shelves gives the places of a harness, for these skills.
 func (h harness) shelves(home string, skills []string) (all []shelf) {
 	if dir := h.extensionDir(home); dir != "" {
-		all = append(all, shelf{[]string{filepath.Dir(dir)}, []string{extension}})
+		all = append(all, shelf{dirs: []string{filepath.Dir(dir)}, names: []string{extension}})
 	}
-	return append(all, shelf{h.skillDirs(home), skills})
+	return append(all, shelf{dirs: h.skillDirs(home), names: skills})
 }
 
 // planSkills works out the changes that give a harness the folders of a shelf. only is the one part
@@ -285,6 +298,9 @@ func (h harness) shelves(home string, skills []string) (all []shelf) {
 func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, files Notes, notes skillNotes, done map[string]State, grok grok) (f File, changes []skillChange) {
 	dirs := shelf.dirs
 	f = File{Harness: h.name, Title: h.title, Path: dirs[0]}
+	if shelf.t3 {
+		f.Title += inT3
+	}
 	target, err := edit.Real(filepath.Join(dirs[0], skillFile))
 	if f.Target, f.Err = filepath.Dir(target), err; err != nil {
 		f.Target = ""
@@ -323,7 +339,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			f.Parts = append(f.Parts, Part{name, state})
 			continue
 		}
-		note, want := notes[at], h.shipped(name)
+		note, want := notes[at], h.shipped(name, shelf.with...)
 		now, err := look(at)
 		state := Changed
 		switch {
@@ -347,9 +363,14 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 		done[at] = state
 		f.Parts = append(f.Parts, Part{name, state})
 		if name == extension && (state == Add || state == Present || state == Update) {
-			f.Hint = h.turnedOff(home)
+			if !shelf.t3 {
+				f.Hint = h.turnedOff(home)
+			}
+			if cfg.T3 && (shelf.t3 || h.name == "pi" || !T3(home)) {
+				f.Hint = cmp.Or(f.Hint, h.t3Hint(home))
+			}
 		}
-		after := &skillNote{h.name, name, want, notes.made(at, files)}
+		after := &skillNote{h.name, name, want, notes.made(at, files), shelf.t3}
 		switch state {
 		case Add, Update:
 			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, scripts(at, now), note, after})
@@ -385,9 +406,9 @@ func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
 	return c, state
 }
 
-// wanted reports whether the settings still name the skill and its harness. An extension is always on.
+// wanted reports whether the settings still name the skill and its harness. An extension is always on, but for T3 Code.
 func (note *skillNote) wanted(home string, cfg config.Config) bool {
-	return (note.Name == extension || slices.Contains(cfg.Skills.On(), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
+	return (cfg.T3 || !note.T3) && (note.Name == extension || slices.Contains(cfg.Skills.On(), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
 }
 
 // stays reports whether a folder has a skill after the run, and whether that is pf's, or was before the user changed
@@ -458,6 +479,9 @@ func group(files []File, c skillChange, state State) []File {
 	if at < 0 {
 		at = len(files)
 		files = append(files, File{Harness: c.Harness, Title: called(c.Harness).title, Path: dir, Target: dir})
+		if note := cmp.Or(c.NoteBefore, c.NoteAfter); note != nil && note.T3 {
+			files[at].Title += inT3
+		}
 	}
 	files[at].Parts = append(files[at].Parts, Part{c.Name, state})
 	return files

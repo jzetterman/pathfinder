@@ -124,6 +124,7 @@ func (s *Skills) Choose(names []string) {
 // Config is the whole settings file.
 type Config struct {
 	Harnesses    Names        `toml:"harnesses"` // names from Harnesses
+	T3           bool         `toml:"t3"`        // also add to the folder that T3 Code gives to Antigravity
 	Instructions Instructions `toml:"instructions"`
 	Guard        Guard        `toml:"guard"`
 	Hooks        Hooks        `toml:"hooks"`

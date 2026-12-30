@@ -426,7 +426,11 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		if !h.chosen(home, cfg) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
 			continue
 		}
-		for _, shelf := range h.shelves(home, cfg.Skills.On()) {
+		shelves := h.shelves(home, cfg.Skills.On())
+		if cfg.T3 {
+			shelves = append(shelves, h.t3Shelves(home, h.t3Skills(home, cfg, old, skills))...)
+		}
+		for _, shelf := range shelves {
 			f, changes := h.planSkills(home, only, shelf, cfg, old, skills, states, grok)
 			r.Skills = append(r.Skills, changes...)
 			if len(f.Parts) > 0 || f.Err != nil && len(shelf.names) > 0 {
@@ -486,10 +490,10 @@ func Remove(home string) (*Job, error) {
 	}
 	all := maps.Clone(skills)
 	for _, h := range harnesses { // a skill can be there without a note too
-		for _, shelf := range h.shelves(home, config.SkillNames()) {
+		for _, shelf := range append(h.shelves(home, config.SkillNames()), h.t3Shelves(home, cfg.Skills.On())...) {
 			for _, name := range shelf.names {
 				at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
-				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(h.shipped(name)) {
+				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(h.shipped(name, shelf.with...)) {
 					all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
 				}
 			}
@@ -795,7 +799,14 @@ func (j *Job) Left() (paths []string) {
 		if h.hooks != "" {
 			paths = append(paths, doc{h, false}.path(j.home))
 		}
+		var plugins []string
 		if path := h.extensionDir(j.home); path != "" {
+			plugins = append(plugins, path)
+		}
+		for _, shelf := range h.t3Shelves(j.home, nil) {
+			plugins = append(plugins, filepath.Join(shelf.dirs[0], extension))
+		}
+		for _, path := range plugins {
 			if real, err := edit.Real(path); err == nil { // as in the records
 				path = real
 			}

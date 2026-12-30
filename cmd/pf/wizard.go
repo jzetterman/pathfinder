@@ -50,6 +50,9 @@ var rules = []struct {
 	{"Update local main after a merge", func(c *config.Config) *bool { return &c.Hooks.SyncMain }},
 }
 
+// t3 is the part about T3 Code. An install asks about it only where it does something.
+const t3 = "t3"
+
 // parts are what "pf configure" can change, one at a time.
 var parts = []struct {
 	name, title string
@@ -63,6 +66,12 @@ var parts = []struct {
 	}, guardPage},
 	{"instructions", "Agent instructions", instructionsNow, instructionPage},
 	{"models", "Models", func(_ cli, a *answers) string { return modelsNow(a.models) }, modelPage},
+	{t3, "T3 Code", func(_ cli, a *answers) string {
+		if a.t3 {
+			return "also for Antigravity there"
+		}
+		return "not for Antigravity there"
+	}, t3Page},
 }
 
 func partNames() (names []string) {
@@ -82,10 +91,11 @@ type answers struct {
 	root         config.Root
 	instructions config.Instructions
 	models       config.Models
+	t3           bool
 }
 
 func newAnswers(home string, cfg config.Config) *answers {
-	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models}
+	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models, t3: cfg.T3}
 	for _, place := range setup.Places(home, cfg) {
 		if place.Chosen {
 			a.harnesses = append(a.harnesses, place.Name)
@@ -102,6 +112,7 @@ func newAnswers(home string, cfg config.Config) *answers {
 // settings gives cfg with the answers in it. was is what the wizard started with. What a person left as
 // it was keeps its form: "auto" does not turn into the harnesses that are here today.
 func (a *answers) settings(cfg config.Config, was *answers) config.Config {
+	cfg.T3 = a.t3
 	if !a.each {
 		return cfg
 	}
@@ -161,20 +172,31 @@ func (c cli) ask(a *answers, cfg config.Config) error {
 		Value(&a.each))
 	var pages []*huh.Group
 	for _, part := range parts {
-		if part.name != "instructions" { // a first install does without; "pf configure" has it
+		if part.name != "instructions" && part.name != t3 { // a first install does without; "pf configure" has it
 			pages = append(pages, part.page(c, a, cfg))
 		}
 	}
+	last := t3Page(c, a, cfg)
+	asks := func() bool { return setup.T3(c.home) && slices.Contains(a.harnesses, "antigravity") }
 	if plain() { // huh has no hidden pages there
-		if err := c.show(first); err != nil || !a.each {
+		if err := c.show(first); err != nil {
 			return err
 		}
-		return c.show(pages...)
+		if a.each {
+			if err := c.show(pages...); err != nil {
+				return err
+			}
+		}
+		if !asks() {
+			return nil
+		}
+		return c.show(last)
 	}
 	for _, g := range pages {
 		g.WithHideFunc(func() bool { return !a.each })
 	}
-	return c.show(append([]*huh.Group{first}, pages...)...)
+	last.WithHideFunc(func() bool { return !asks() })
+	return c.show(append(append([]*huh.Group{first}, pages...), last)...)
 }
 
 // askPart shows one part of the settings. If none is given, a menu asks which one.
@@ -317,6 +339,13 @@ func modelPage(c cli, a *answers, cfg config.Config) *huh.Group {
 	return huh.NewGroup(c.modelFields(a, cfg)...).
 		Title("Models").
 		Description("Which model does the work that one agent hands to another?\nWith auto, pf chooses. It follows new versions of a family.")
+}
+
+func t3Page(_ cli, a *answers, _ config.Config) *huh.Group {
+	return huh.NewGroup(huh.NewSelect[bool]().
+		Title("Also set up Antigravity in T3 Code?").
+		Description("T3 Code gives Antigravity a folder of its own, without your hooks and skills.\nWith yes, pf adds its plugin there too. Your other agents need nothing more in T3 Code.").
+		Options(huh.NewOption("yes", true), huh.NewOption("no", false)).Value(&a.t3))
 }
 
 // modelsNow gives the model of each job in one line.
