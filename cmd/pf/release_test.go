@@ -17,7 +17,7 @@ import (
 
 // TestInstallScript builds a release for this computer and installs it with the script, as `curl ... | sh` does.
 func TestInstallScript(t *testing.T) {
-	const version = "2.0.0-beta.9"
+	const version = "0.1.0"
 	web := t.TempDir()
 	dist := filepath.Join(web, "download/v"+version)
 	if out, err := exec.Command("../../bin/release", version, dist, runtime.GOOS+"/"+runtime.GOARCH).CombinedOutput(); err != nil {
@@ -182,7 +182,7 @@ func sums(t *testing.T, dist string) {
 
 // TestUpgrade upgrades one built release to the next, goes back, and lets the old one meet an upgrade that was cut off.
 func TestUpgrade(t *testing.T) {
-	const old, new = "2.0.0-beta.8", "2.0.0-beta.9"
+	const old, new = "0.1.0-beta.1", "0.1.0"
 	web := t.TempDir()
 	var newest atomic.Value // the server reads it
 	newest.Store(old)
@@ -308,7 +308,7 @@ func TestUpgrade(t *testing.T) {
 }
 
 func TestReleaseVersion(t *testing.T) {
-	for _, version := range []string{"", "v2.0.0", "2.0", "2.0.0-beta", "02.0.0", "2.0.0 -X main.x=y", "2.0.0/../x"} {
+	for _, version := range []string{"", "v0.1.0", "0.1", "0.1.0-beta", "00.1.0", "0.1.0 -X main.x=y", "0.1.0/../x"} {
 		if out, err := exec.Command("../../bin/release", version, filepath.Join(t.TempDir(), "dist")).CombinedOutput(); err == nil {
 			t.Errorf("bin/release took %q\n%s", version, out)
 		}

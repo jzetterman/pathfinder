@@ -1,5 +1,5 @@
 # Builds a release from main, and leaves it as a draft for a person to publish:
-#   gh workflow run release.yml -f version=2.0.0-beta.1
+#   gh workflow run release.yml -f version=0.1.0
 # GitHub makes the tag when someone publishes the draft. From then on, nobody can change the files or use
 # the number again. A draft that is no good can go, and its number stays free.
 name: release
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Such as 2.0.0 or 2.0.0-beta.1
+        description: Such as 0.1.0 or 0.2.0-beta.1
         required: true
 permissions: {}
 concurrency:

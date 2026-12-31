@@ -3,8 +3,8 @@
 One setup for your coding agents: hooks, skills and rules for Antigravity, Claude Code, Codex, Grok, Hermes
 and Pi, in one program called `pf`.
 
-**Not finished.** Version 2.0 is not out. Until then, any [release](https://github.com/jzetterman/pathfinder/releases)
-is a test version. So far `pf` adds its hooks, instructions and skills to Antigravity, Claude
+**Early.** Before version 1.0, any [release](https://github.com/jzetterman/pathfinder/releases) can
+change how things work. So far `pf` adds its hooks, instructions and skills to Antigravity, Claude
 Code, Codex, Grok, Hermes and Pi, takes them out again, runs the hooks, picks the models for delegated work, and changes its own
 settings.
 

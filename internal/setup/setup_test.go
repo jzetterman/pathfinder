@@ -599,7 +599,7 @@ func TestUninstallIsExact(t *testing.T) {
 			t.Errorf("a second uninstall:\n%s", j.Text)
 		}
 	}
-	// Version 1 of pf keeps its own files in the same folder.
+	// The Python prototype of pf keeps its own files in the same folder.
 	dir := home(t, map[string]string{claudeFile: mine})
 	write(t, state(dir, "personas/x"), "v1")
 	apply(t, dir, config.Default(), "")
