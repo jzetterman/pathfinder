@@ -270,6 +270,19 @@ func TestOwnSkillsLinked(t *testing.T) {
 	if text(dir+own+"mine/SKILL.md") != "mine" {
 		t.Error("the user's skill is gone")
 	}
+	// The link has another name.
+	for _, first := range []bool{true, false} {
+		dir = home(t, nil)
+		apply(t, dir, cfg, "")
+		link(t, dir+"/.claude/skills/unslop", dir+own+"style")
+		if first {
+			apply(t, dir, cfg, "")
+		}
+		uninstall(t, dir)
+		if text(dir+own+"style/SKILL.md") != "one" {
+			t.Error("the user's link goes nowhere")
+		}
+	}
 }
 
 // TestOwnSkillsAuto: a harness that auto does not find keeps its links.
@@ -364,6 +377,10 @@ func TestT3FileForFolder(t *testing.T) {
 			put(way[0])
 			apply(t, dir, agyInT3(), "")
 			put(way[1])
+			finder, _ := filepath.Glob(dir + "/.t3/userdata/providers/antigravity/*/config/plugins/pathfinder/skills/mine/x/y")
+			for _, at := range finder {
+				write(t, at+"/.DS_Store", "\xff")
+			}
 			stopped := cut(t, n, func() (*Job, error) { return Plan(dir, agyInT3(), "") })
 			if open(t, dir) != "" {
 				resume(t, dir)

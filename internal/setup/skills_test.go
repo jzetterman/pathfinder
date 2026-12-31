@@ -653,6 +653,17 @@ func TestSkillWithScript(t *testing.T) {
 	if stops < 5 {
 		t.Errorf("only %d stops", stops)
 	}
+	// One that the run did not get to keeps its mode.
+	dir := home(t, nil)
+	apply(t, dir, cfg, "")
+	run := dir + "/.claude/skills/unslop/run.sh"
+	write(t, run, "echo")
+	os.Chmod(run, 0o755)
+	cut(t, 1, func() (*Job, error) { return Plan(dir, cfg, "claude/unslop") })
+	undo(t, dir)
+	if info, err := os.Stat(run); err != nil || info.Mode().Perm() != 0o755 {
+		t.Error(info, err)
+	}
 }
 
 // TestSkillFileName: the record cannot hold every name that Linux allows.

@@ -570,7 +570,7 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			had, there := now[name]
 			if name == linked {
 				if text != had {
-					c.sweep()
+					c.sweep(c.Target)
 					if err := do(relink(place, had, text)); err != nil {
 						return err
 					}
@@ -579,7 +579,7 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			}
 			file := filepath.Join(c.Target, name)
 			if info, err := os.Lstat(file); stays && err == nil && info.IsDir() { // its files are gone by now
-				c.sweep()
+				c.sweep(file)
 			}
 			at, real, exists, err := edit.Read(file)
 			switch {
@@ -603,12 +603,17 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 	}
 	if c.restores() {
 		for _, name := range c.Scripts {
-			if err := os.Chmod(filepath.Join(c.Target, name), 0o700); err != nil {
+			file := filepath.Join(c.Target, name)
+			info, err := os.Stat(file)
+			if err == nil && info.Mode()&0o100 == 0 { // pf wrote it, and did not only leave it
+				err = os.Chmod(file, 0o700)
+			}
+			if err != nil {
 				return err
 			}
 		}
 	}
-	c.sweep()
+	c.sweep("")
 	for _, dir := range c.Folders {
 		removeEmpty(dir)
 	}
@@ -626,15 +631,16 @@ func (t content) blocks(name string) bool {
 func changedNow(path string) error { return fmt.Errorf("%s changed while pf ran", path) }
 
 // sweep removes the empty folders of a skill, also those from a run that was cut off. When the whole folder goes, so
-// does what a program made in it by itself.
-func (c skillChange) sweep() {
+// does what a program made in it by itself. taken is a folder whose place something else takes, or "". The Finder's file
+// in that one is in the way.
+func (c skillChange) sweep(taken string) {
 	link := c.After[linked] != ""
 	var dirs []string
 	_ = filepath.WalkDir(c.Target, func(at string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			dirs = append(dirs, at)
 		}
-		if err == nil && link && d.Name() == ".DS_Store" {
+		if err == nil && taken != "" && strings.HasPrefix(at, taken+"/") && d.Name() == ".DS_Store" {
 			_ = edit.Remove(at)
 		}
 		if err == nil && (c.After == nil || link) && filepath.Base(filepath.Dir(at)) == pythonCache && cacheFile.MatchString(d.Name()) {

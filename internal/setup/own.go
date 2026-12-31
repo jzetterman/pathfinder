@@ -74,8 +74,14 @@ func (t content) ownFiles() content {
 // inOwn gives the state of a skill's place that is somewhere in the user's own folder, or is a skill of theirs, since a harness's folder and
 // that one can be links to each other. A link there would go to itself. It is "" for any other place.
 func inOwn(home, at string) State {
-	if own, err := filepath.EvalSymlinks(filepath.Join(home, OwnSkills, filepath.Base(at))); err == nil && own == at && ownSkill(home, filepath.Base(at)) != nil {
-		return Present
+	for _, name := range ownSkills(home) {
+		if own, err := filepath.EvalSymlinks(filepath.Join(home, OwnSkills, name)); err != nil || own != at {
+			continue
+		}
+		if name == filepath.Base(at) {
+			return Present
+		}
+		return Yours
 	}
 	if own, err := filepath.EvalSymlinks(filepath.Join(home, OwnSkills)); err == nil && strings.HasPrefix(at, own+"/") {
 		return Yours
