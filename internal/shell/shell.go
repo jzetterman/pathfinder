@@ -1,6 +1,6 @@
 // Package shell reads a shell command line and lists the simple commands it can run:
 // those in pipelines, substitutions, functions and loops, and those behind `sh -c`,
-// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout and sudo.
+// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout, sudo and `op run`.
 //
 // It does not run or expand anything, so it answers "could this run X", not "will it".
 package shell
@@ -47,7 +47,8 @@ type Command struct {
 	Cleared bool     // env -i, sudo or pkexec gives it a new environment
 	Dirs    []string // directories env -C and sudo -D move it to, in order
 	Root    []string // the tools it takes root with, such as sudo
-	Via     []string // the wrappers in front of the program, such as env and sudo
+	Via     []string // the wrappers in front of the program, such as env, sudo and op
+	Before  []string // the words of `op run` in front of the program, whose options can name files
 }
 
 // Found is where find looks, and the names it takes and leaves out. A -name * is no name.
@@ -455,6 +456,12 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			s.parse(c.Script, *c, depth+1)
 			return
 		}
+		if n := opRun(name, args[i+1:]); n > 0 {
+			c.Via, c.Before = append(c.Via, name), append(c.Before, texts(args[i+1:i+1+n])...)
+			vars = false
+			i += 1 + n
+			continue
+		}
 		wrap, ok := wrappers[name]
 		if !ok {
 			c.Program, c.Path, c.Args = name, w.text, texts(args[i+1:])
@@ -516,6 +523,25 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			s.parse(command, inner, depth+1)
 		}
 	}
+}
+
+// opOptions are the options of 1Password's op, before and after its `run`.
+var opOptions = wrapper{long: []string{"account", "config", "encoding", "env-file", "environment", "format", "inject-file", "session"}}
+
+// opRun gives the number of words in front of the command that `op run` or `op plugin run` starts, or 0 when op does
+// something else. A program with a name such as op-work is a wrapper of op, for one of several accounts.
+func opRun(name string, args []word) int {
+	if name != "op" && !strings.HasPrefix(name, "op-") {
+		return 0
+	}
+	i := opOptions.skip(&Command{}, args, 0)
+	if i < len(args) && args[i].text == "plugin" {
+		i = opOptions.skip(&Command{}, args, i+1)
+	}
+	if i == len(args) || args[i].text != "run" {
+		return 0
+	}
+	return opOptions.skip(&Command{}, args, i+1)
 }
 
 // findCommands gives the commands that find runs with -exec and its kind, the folders it

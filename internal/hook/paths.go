@@ -236,7 +236,7 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 	for _, check := range []struct {
 		words []named
 		from  *space
-	}{{append(namedFiles(c), candidates(c.Path, "")...), s}, {files, &moved}} {
+	}{{slices.Concat(namedFiles(c), candidates(c.Path, ""), allCandidates(c.Before)), s}, {files, &moved}} {
 		for _, w := range check.words {
 			for _, p := range check.from.either(w.path) {
 				if g.listed(p) {

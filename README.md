@@ -412,6 +412,9 @@ A repo without `bin/check` or `bin/check-file` gets no checks. The checks run wi
 variables whose names look like credentials, such as `GH_TOKEN`. They do get the others, so
 a password in `DATABASE_URL` stays visible to them.
 
+The guard also checks a command that another one starts, such as `sudo`, `env`, `sh -c` or 1Password's `op run`. A
+program with a name such as `op-work` counts as a wrapper of `op`.
+
 The guard prevents accidents. It is **not a security boundary**: an agent that wants to
 get past it can. If a hook itself fails, the call goes through.
 
@@ -480,6 +483,7 @@ quick = "auto"         # clear, mechanical work
 # [[guard.deny]]
 # program = "terraform"
 # reason = "Give me the command to run."
+# except = ["codex"]   # the agents that may run it; without this line, none may
 ```
 
 Each call that goes through shows you a mistake in the file. A setting that `pf` does not know changes nothing,

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,7 @@ paths = ["/a", "/b"]
 [[guard.deny]]
 program = "one"
 reason = "1"
+except = ["claude", "codex"]
 [[guard.deny]]
 program = "two"
 reason = "2"
@@ -32,7 +34,9 @@ unslop = false
 paths = ["/c"]
 [[guard.deny]]
 program = "three"
-reason = "3"
+[[guard.deny]]
+program = "four"
+except = "grok"
 [skills]
 context7 = true
 `)
@@ -55,11 +59,11 @@ context7 = true
 			}
 		}
 	}
-	if d := all[0].Guard.Deny; len(d) != 2 || d[0].Program != "one" {
+	if d := all[0].Guard.Deny; len(d) != 2 || d[0].Program != "one" || !slices.Equal(d[0].Except, Names{"claude", "codex"}) {
 		t.Error("the file of one profile changed the list of another:", d)
 	}
-	if d := all[1].Guard.Deny; len(d) != 1 || d[0].Program != "three" {
-		t.Error(d)
+	if d := all[1].Guard.Deny; len(d) != 2 || d[0].Program != "three" || d[0].Reason != "" || len(d[0].Except) > 0 || !slices.Equal(d[1].Except, Names{"grok"}) {
+		t.Error("a rule of a profile is not only what its file says:", d)
 	}
 	if one, _ := LoadProfile(home, "work"); one.String() != all[1].String() {
 		t.Error(one)

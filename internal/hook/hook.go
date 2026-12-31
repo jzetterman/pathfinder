@@ -91,6 +91,9 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 			}
 		}
 	}
+	if h.agent == "claude" && os.Getenv("GROK_HOOK_EVENT") != "" { // Grok sets it for every hook, and runs those of Claude Code too
+		h.agent = "grok"
+	}
 	var broken error
 	if profile == "" {
 		profile = h.standing()

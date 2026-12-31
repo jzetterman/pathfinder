@@ -76,7 +76,7 @@ func (g *guard) command(command, cwd, workdir, project string) string {
 // checkDenied applies the user's own [[guard.deny]] rules.
 func (g *guard) checkDenied(c shell.Command) string {
 	for _, d := range g.cfg.Deny {
-		if d.Program != "" && (c.Program == d.Program || slices.Contains(c.Via, d.Program)) {
+		if d.Program != "" && !slices.Contains(d.Except, g.agent) && (c.Program == d.Program || slices.Contains(c.Via, d.Program)) {
 			return strings.TrimSpace("Blocked: your settings do not allow `" + d.Program + "`. " + d.Reason)
 		}
 	}
