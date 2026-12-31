@@ -105,12 +105,11 @@ func (r *record) save(home string, do func(error) error) error {
 		text := f.After
 		if exists != (f.Before != nil) || now != deref(f.Before) || target != f.Target {
 			ok := false
-			if r.Profiles != nil && f.Path == config.Path(home) {
-				before, _ := config.Parse(deref(f.Before))
-				after, _ := config.Parse(*f.After)
-				if before.Profiles = after.Profiles; before.String() == after.String() { // the run changes only the list
-					text, ok, _ = relist(f.Path, now, r.Profiles.Before, r.Profiles.After)
+			if r.Profiles != nil && f.Path == config.Path(home) && f.onlyList() {
+				if there, err := config.Parse(now); err == nil && slices.Equal(there.Profiles, r.Profiles.After) {
+					continue // the run was here before, and stopped
 				}
+				text, ok, _ = relist(f.Path, now, r.Profiles.Before, r.Profiles.After)
 			}
 			if !ok {
 				return fmt.Errorf("%s changed, so pf cannot save the settings of this run. Undo it with `pf rollback`, and start again", f.Path)
@@ -135,12 +134,20 @@ func (r *record) back(home string) (text *string, target string, ok bool, err er
 		return nil, "", false, err
 	}
 	for _, f := range r.Settings {
-		if f.Path == path && f.Target == target && exists && equal(&now, f.After) {
+		if f.Path == path && f.Target == target && exists && equal(&now, f.After) && f.onlyList() {
 			return f.Before, target, true, nil
 		}
 	}
 	text, ok, err = relist(path, now, r.Profiles.After, r.Profiles.Before)
 	return text, target, ok, err
+}
+
+// onlyList reports whether the run changes nothing in the file but the list of profiles.
+func (f SettingsFile) onlyList() bool {
+	before, _ := config.Parse(deref(f.Before))
+	after, _ := config.Parse(deref(f.After))
+	before.Profiles = after.Profiles
+	return before.String() == after.String()
 }
 
 // relist gives the text of the settings with another list of profiles. ok is false when it does not have the first one.
@@ -876,8 +883,9 @@ func (j *Job) do() error {
 	}
 	edit.Sweep(path(runFile))
 	if j.undo || r.Kind == Rollback {
-		if j.undo && r.Saved { // before the change, since the user can still finish the run, and that has to save them again
+		if j.undo && r.Saved && r.Profiles != nil { // before the change, since the user can still finish the run, and that has to save the list again
 			r.Saved = false
+			r.Settings = slices.DeleteFunc(r.Settings, func(f SettingsFile) bool { return f.Path != config.Path(j.home) })
 			if err := do(save(path(runFile), r)); err != nil {
 				return err
 			}

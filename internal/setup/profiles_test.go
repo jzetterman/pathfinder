@@ -332,6 +332,22 @@ func TestProfileOwnSkills(t *testing.T) {
 		t.Error(got)
 	}
 
+	// Through such a link there can also be a copy that the user brought.
+	brought := map[string]string{".claude-work/a": ""}
+	for name, text := range called("claude", "").shipped("", "unslop") {
+		brought[".agents/skills/unslop/"+name] = text
+	}
+	dir = home(t, brought)
+	os.Symlink("../.agents/skills", dir+"/.claude-work/skills")
+	first, work = pair(only("claude", "unslop"))
+	work.Adopt, alone = true, first
+	alone.Profiles = nil
+	applyBoth(t, dir, first, work)
+	apply(t, dir, alone, "")
+	if text(dir+"/.agents/skills/unslop/SKILL.md") == "" {
+		t.Error("the user's copy is gone")
+	}
+
 	// Folders for skills that are links.
 	secret := map[string]string{".config/pathfinder/profiles/work/skills/private/SKILL.md": "x", ".agents/skills/a/SKILL.md": "x", ".claude/skills/a/SKILL.md": "x", ".claude-work/a": "", ".codex-work/a": ""}
 	dir = home(t, secret)
@@ -459,6 +475,14 @@ func TestStopWithSettings(t *testing.T) {
 		if got := now(dir); got.shared != "profiles = [\"work\"]\n\n# theirs\n" || got.hooks == "" {
 			t.Errorf("%q", got)
 		}
+		// The same, and the run stops again right after it wrote the list.
+		dir = start()
+		cut(t, 1, add(dir))
+		write(t, config.Path(dir), "# theirs\n")
+		cut(t, 1, func() (*Job, error) { return Resume(dir) })
+		if resume(t, dir); !strings.Contains(now(dir).shared, "# theirs\n") || now(dir).hooks == "" {
+			t.Errorf("%q", now(dir))
+		}
 		// The run cannot save them any more, and only a way back is left.
 		dir = start()
 		cut(t, 1, add(dir))
@@ -476,6 +500,25 @@ func TestStopWithSettings(t *testing.T) {
 		write(t, config.Path(dir), list+"[skills]\nunslop = false\n")
 		if resume(t, dir); !strings.Contains(now(dir).shared, "unslop") || now(dir).hooks == "" {
 			t.Errorf("%q", now(dir))
+		}
+		// So is one of the profile's own file, also when the run turns around twice.
+		dir = start()
+		cut(t, 6, add(dir))
+		write(t, config.ProfilePath(dir, "work"), "# theirs\n")
+		cut(t, 1, func() (*Job, error) { return Undo(dir) })
+		if resume(t, dir); now(dir).own != "# theirs\n" || now(dir).shared != list {
+			t.Errorf("%q", now(dir))
+		}
+		// With another setting in the same file, the list alone is not all that the run has to save.
+		dir = start()
+		cut(t, 1, func() (*Job, error) {
+			j, err := add(dir)()
+			j.Settings[0].After = ref(list + "t3 = true\n")
+			return j, err
+		})
+		write(t, config.Path(dir), "# theirs\n")
+		if j, err := Resume(dir); err != nil || j.Do() == nil || now(dir).shared != "# theirs\n" {
+			t.Error("the run left out a setting", err)
 		}
 		// The same goes for the list, while a rollback waits for a file.
 		dir = start()
@@ -498,6 +541,26 @@ func TestStopWithSettings(t *testing.T) {
 			}
 			undone(dir, fmt.Sprint("a rollback stopped at ", n))
 		}
+	}
+}
+
+// TestSettingsStayTheirs: a run that turns around twice does not write over what the user put back in the settings.
+func TestSettingsStayTheirs(t *testing.T) {
+	const before, after = "harnesses = [\"codex\"]\n", "harnesses = [\"claude\"]\n"
+	dir := home(t, map[string]string{".config/pathfinder/config.toml": before})
+	path := config.Path(dir)
+	cut(t, 4, func() (*Job, error) {
+		j, err := Plan(dir, only("claude"), "")
+		j.Settings = []SettingsFile{{path, path, ref(before), ref(after)}}
+		return j, err
+	})
+	if text(path) != after {
+		t.Fatal(text(path))
+	}
+	write(t, path, before)
+	cut(t, 1, func() (*Job, error) { return Undo(dir) })
+	if resume(t, dir); text(path) != before {
+		t.Error(text(path))
 	}
 }
 
@@ -595,7 +658,8 @@ func TestProfileFromInside(t *testing.T) {
 
 	// It can also name the folder before that is there.
 	dir = home(t, nil)
-	t.Setenv("CLAUDE_CONFIG_DIR", dir+"/.claude-work")
+	os.Symlink(dir, dir+"/here")
+	t.Setenv("CLAUDE_CONFIG_DIR", dir+"/here/.claude-work/")
 	first, work = pair(only("claude"))
 	if applyBoth(t, dir, first, work); !strings.Contains(text(dir+"/"+workClaude), "--profile work") {
 		t.Error("the profile's folder is the default one's")

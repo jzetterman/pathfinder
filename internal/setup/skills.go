@@ -387,8 +387,9 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 			continue
 		}
 		note, want := notes[at], h.shipped(home, name, shelf.with...)
-		// Only this harness reads the folder, so what is there without a note is the user's, also if it is the same as pf's.
-		own := h.profile != "" && !p.sharedAt(f.Target) || h.shares() && !shelf.t3 && name != extension && !p.sharedAt(f.Target)
+		// What is in a folder of an added profile without a note is the user's, also if it is the same as pf's. So is what is in
+		// a harness's own folder next to the shared one.
+		own := h.profile != "" || h.shares() && !shelf.t3 && name != extension && !p.sharedAt(f.Target)
 		now, err := look(at)
 		state := Changed
 		switch {

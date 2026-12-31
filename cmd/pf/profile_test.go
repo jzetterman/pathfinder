@@ -127,6 +127,13 @@ func TestProfileBack(t *testing.T) {
 	tryAll(t, home, []try{{"profile remove work --yes", "", "Done.", ""}, {"config set profiles play", "", "set up", ""}, {"rollback --yes", "", "put back", ""}, {"config get profiles", "", "play\n", ""}})
 }
 
+// TestProfileBackKeeps: a rollback leaves the other settings that the same run saved.
+func TestProfileBackKeeps(t *testing.T) {
+	home := newHome(t, true)
+	tryAll(t, home, []try{{"configure --set profiles=work --harness claude --name Ada --yes", "", "Done.", ""}, {"rollback --yes", "", "  profiles = (empty)\n", ""},
+		{"config get instructions.name", "", "Ada\n", ""}, {"config get profiles", "", "", ""}})
+}
+
 // TestProfileModelsGo: a rollback of a profile takes its models too, also when pf has added nothing to a harness.
 func TestProfileModelsGo(t *testing.T) {
 	home := newHome(t, true)

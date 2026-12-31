@@ -55,7 +55,9 @@ func (h harness) root(home string) string {
 		dir = filepath.Join(home, rest)
 	}
 	if filepath.IsAbs(dir) && !slices.ContainsFunc(h.others, func(name string) bool {
-		return filepath.Clean(dir) == usual+"-"+name || sameFile(dir, usual+"-"+name)
+		one, err := edit.Real(filepath.Clean(dir))
+		other, _ := edit.Real(usual + "-" + name) // the folder can be missing
+		return err == nil && one == other || sameFile(dir, other)
 	}) {
 		return dir
 	}
