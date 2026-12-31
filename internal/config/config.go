@@ -41,6 +41,7 @@ type Guard struct {
 	Checkouts    bool   `toml:"checkouts"`
 	BannedModels Names  `toml:"banned-models"`
 	CommitText   bool   `toml:"commit-text"`
+	Profiles     bool   `toml:"profiles"` // no agent of another profile; it does something only when there are two
 	Deny         []Deny `toml:"deny"`
 }
 
@@ -160,7 +161,7 @@ func Default() Config {
 	return Config{
 		Harnesses:    Names{Auto},
 		Instructions: Instructions{Enabled: true},
-		Guard:        Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow},
+		Guard:        Guard{ForcePush: true, PrivateKeys: true, Root: RootAllow, Profiles: true},
 		Hooks:        Hooks{Check: true, Models: true},
 		Skills: Skills{Enabled: true, BabysitPR: true, BlastRadius: true, CatchUp: true, Correct: true,
 			CreateVerificationSkill: true, FullStop: true, PeerReview: true, Unslop: true},

@@ -54,11 +54,7 @@ func (h harness) root(home string) string {
 	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.extensions != "" { // Pi and Hermes read the ~ themselves
 		dir = filepath.Join(home, rest)
 	}
-	if filepath.IsAbs(dir) && !slices.ContainsFunc(h.others, func(name string) bool {
-		one, err := edit.Real(filepath.Clean(dir))
-		other, _ := edit.Real(usual + "-" + name) // the folder can be missing
-		return err == nil && one == other || sameFile(dir, other)
-	}) {
+	if filepath.IsAbs(dir) && !slices.ContainsFunc(h.others, func(name string) bool { return sameFolder(dir, usual+"-"+name) }) {
 		return dir
 	}
 	return usual
@@ -86,19 +82,23 @@ func (h harness) chosen(home string, cfg config.Config) bool {
 	return slices.Contains(cfg.Harnesses, h.name) || slices.Contains(cfg.Harnesses, config.Auto) && h.found(home)
 }
 
-// doc is one file of a harness: the one with its hooks, or the one with its instructions.
+// doc is one file of a harness: the one with its hooks, the one with its instructions, or the one with its settings.
 type doc struct {
 	harness
 	block bool
+	apart bool // the one with Grok's settings, see apart.go
 }
 
 // docs lists the files of these harnesses.
 func docs(harnesses []harness) (all []doc) {
 	for _, h := range harnesses {
 		if h.hooks != "" {
-			all = append(all, doc{h, false})
+			all = append(all, doc{harness: h})
 		}
-		all = append(all, doc{h, true})
+		if h.name == "grok" && h.profile != "" {
+			all = append(all, doc{harness: h, apart: true})
+		}
+		all = append(all, doc{harness: h, block: true})
 	}
 	return all
 }
@@ -106,6 +106,9 @@ func docs(harnesses []harness) (all []doc) {
 func (d doc) path(home string) string {
 	if d.block {
 		return d.rulesPath(home)
+	}
+	if d.apart {
+		return filepath.Join(d.root(home), grokSettings)
 	}
 	return filepath.Join(d.root(home), d.hooks)
 }
@@ -263,6 +266,9 @@ func (d doc) wants(text string) (all []want) {
 	if d.block {
 		return []want{{block, blockHook(text)}}
 	}
+	if d.apart {
+		return []want{{apart, apartHook()}}
+	}
 	if d.name == "hermes" {
 		return []want{{listed, listedHook()}}
 	}
@@ -301,7 +307,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	f = File{Harness: h.name, Title: h.title, Profile: h.profile, Path: h.path(home)}
 	before, target, exists, err := edit.Read(f.Path)
 	if err == nil {
-		err = valid(before, h.name, h.block)
+		err = valid(before, h.name, h.block, h.apart)
 	}
 	if err == nil {
 		err = h.unmade(before)
@@ -315,12 +321,12 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	}
 	old := notes.at(h, f.Path, target)
 	if old == nil {
-		if old = (&Note{Harness: h.name, Profile: h.profile, Block: h.block}); exists { // pf did not make this file, so it stays when the hooks go
-			old.Without = empty(h.block)
+		if old = (&Note{Harness: h.name, Profile: h.profile, Block: h.block, Apart: h.apart}); exists { // pf did not make this file, so it stays when the hooks go
+			old.Without = empty(h.block || h.apart)
 		}
 	}
 	after := before
-	note := &Note{Harness: h.name, Profile: h.profile, Block: h.block, Target: target, With: &after, Hooks: map[string]*Hook{}}
+	note := &Note{Harness: h.name, Profile: h.profile, Block: h.block, Apart: h.apart, Target: target, With: &after, Hooks: map[string]*Hook{}}
 	maps.Copy(note.Hooks, old.Hooks)
 	_, folderErr := os.Stat(filepath.Dir(target))
 	var theirs []string // hooks that the user changed, and that --overwrite replaces
@@ -366,7 +372,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
-	c.Harness, c.Profile, c.Block, c.Path, c.Target, c.After = h.name, h.profile, h.block, f.Path, target, &after
+	c.Harness, c.Profile, c.Block, c.Apart, c.Path, c.Target, c.After = h.name, h.profile, h.block, h.apart, f.Path, target, &after
 	if exists {
 		c.Before = &before
 	}
@@ -383,6 +389,9 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	f.New = f.New && len(c.Parts) > 0
 	if h.name == "grok" && !h.block && len(c.Parts) > 0 {
 		f.Hint = grokTrust
+		if h.apart {
+			f.Hint = apartHint
+		}
 	}
 	if !h.block {
 		f.Hint = cmp.Or(f.Hint, h.otherProfile(home))
@@ -406,12 +415,12 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 	if err != nil {
 		return f, c
 	}
-	c = change{Harness: h.name, Profile: h.profile, Block: h.block, Path: path, Target: target, NoteBefore: note}
+	c = change{Harness: h.name, Profile: h.profile, Block: h.block, Apart: h.apart, Path: path, Target: target, NoteBefore: note}
 	if exists {
 		c.Before = &before
 	}
 	if note == nil {
-		note = &Note{Harness: h.name, Profile: h.profile, Block: h.block, Without: empty(h.block)}
+		note = &Note{Harness: h.name, Profile: h.profile, Block: h.block, Apart: h.apart, Without: empty(h.block || h.apart)}
 	}
 	now, err := note.now(wants, c.Before)
 	if err != nil {

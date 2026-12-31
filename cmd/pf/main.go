@@ -42,6 +42,8 @@ const usage = `usage: pf COMMAND
       list               show the profiles, and where each agent lives
       add NAME           make one. It takes the options of install, for what differs from your other settings
       remove NAME        take pf's parts out of it. Your sign-in and sessions stay
+  claude, codex, grok    start that agent, such as pf claude work. The word after it can be a profile; without one it is the
+                         default. All other words go to the agent. Keys in the variables of your shell stay behind
   apply                  add pf's hooks, instructions and skills to each harness
       --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply
@@ -148,6 +150,8 @@ func (c cli) run(args []string) error {
 	case command == "version" || command == "--version":
 		fmt.Fprintln(c.out, versionText())
 		return nil
+	case slices.Contains(config.ProfileHarnesses, command):
+		return c.launch(command, args[1:])
 	case command == "upgrade":
 		return c.upgrade(args[1:])
 	case command == "install" || command == configure:

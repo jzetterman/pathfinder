@@ -139,7 +139,7 @@ func TestHermesList(t *testing.T) {
 		}
 	}
 	for name, text := range map[string]string{"twice": "a: 1\na: 2\n", "broken": "a: [\n", "a list": "- a\n"} {
-		if valid(text, "hermes", false) == nil {
+		if valid(text, "hermes", false, false) == nil {
 			t.Errorf("%s is valid", name)
 		}
 	}
@@ -212,7 +212,7 @@ func FuzzHermesList(f *testing.F) {
 	f.Add("plugins:\n  enabled: [ a ,  b, ]\n")
 	f.Add("plugins:\n  enabled: [a, pathfinder]\n  disabled:\n  - pathfinder\n")
 	f.Fuzz(func(t *testing.T, text string) {
-		if valid(text, "hermes", false) != nil {
+		if valid(text, "hermes", false, false) != nil {
 			return
 		}
 		after, err := putListed(text, listedHook(), "")

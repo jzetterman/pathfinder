@@ -197,14 +197,16 @@ has a folder of its own, with its own sign-in, sessions and settings. If you hav
 ```sh
 pf profile add work                              # show the plan, and make it after your yes
 pf profile add work --harness claude --name Ada  # with the options of pf install, for what differs
+pf claude work                                   # start Claude Code in it; also codex and grok
 pf profile list
 pf profile remove work                           # take pf's parts out; your sign-in and sessions stay
 ```
 
 - The first profile is called `default`. It stays in the usual folders, such as `~/.claude`. The one above gets
   `~/.claude-work`, `~/.codex-work` and `~/.grok-work`.
-- To start an agent in it, name its folder: `CLAUDE_CONFIG_DIR=~/.claude-work claude`. For Codex the variable is
-  `CODEX_HOME`, and for Grok `GROK_HOME`. You sign in once for each.
+- You sign in once for each agent. `pf claude work` asks you the first time, and `pf claude work auth login` does only that.
+- All words after the profile go to the agent, as in `pf codex work exec "run the tests"`. Without a profile, you get the
+  default one. `pf claude default work` starts that one with the word `work`.
 - `pf apply`, `upgrade`, `rollback` and `uninstall` work on all profiles in one run.
 - If a folder such as `~/.claude-work` has something in it before the profile, `pf` asks before it uses it. It then adds its
   parts as it does in `~/.claude`, and keeps what was there for a rollback. Without questions, that takes `--existing`.
@@ -232,9 +234,27 @@ pf configure --profile work                      # the questions, for one profil
 Two profiles can share a file or a folder through a link. With one `CLAUDE.md` for both, `work` gets the rules and models of
 `default`, and with one skills folder, `pf` leaves out the skills that only `work` has. The plan says so.
 
-This keeps accounts apart so that nothing mixes by accident. It is not a security boundary: all profiles run as you, and
-can read the same disk. Grok reads what is in `~/.claude` in every profile, unless you turn that off with
-`[compat.claude]` in the `config.toml` of that profile.
+### What keeps them apart
+
+This prevents accidents. It is not a security boundary: all profiles run as you, and can read the same disk.
+
+- **A clean start.** `pf claude`, `pf codex` and `pf grok` leave out the variables of your shell that start with
+  `ANTHROPIC_`, `CLAUDE_`, `CODEX_`, `GROK_`, `OPENAI_` or `XAI_`, since a key there can belong to the other account. If a
+  profile needs one, put it in that agent's own settings, such as `env` in `~/.claude-work/settings.json`.
+- **All agents in one profile.** In a session of `work`, a `codex` or `pi` that the agent starts gets the folder of `work` too. For
+  Hermes and Pi, that one has no sign-in.
+- **Nothing of Claude Code's in Grok.** Grok also reads `~/.claude` and `~/.cursor`, and lists the sessions of the other
+  agents. `pf grok work` turns that off. For the plugins of Claude Code, `pf` sets `claude_compat.imported = true` in
+  `~/.grok-work/config.toml`, and takes it out again with the profile. Two things have no switch: Grok still knows the
+  subagents in `~/.claude/agents`, and follows the `deny` rules in `~/.claude/settings.json`.
+- **A guard rule.** An agent cannot start one of another profile, or change the variables that name the folders.
+  `pf config set guard.profiles off` turns it off.
+
+A plain `claude` still starts the default profile, but with all variables of your shell. `CLAUDE_CONFIG_DIR=~/.claude-work claude`
+works too, but that is no clean start either, and it does not stop in your home folder.
+
+In your home folder itself, an agent takes the folder of the default profile, such as `~/.claude`, for that of the project,
+with the keys in it. So `pf claude work` stops there, and in a repo that is your whole home folder. Signing in works everywhere.
 
 ## Instructions
 
@@ -418,6 +438,7 @@ rspec-tdd = false
 
 [guard]
 force-push = true      # block pushes that replace commits on the server
+profiles = true        # keep an agent in the profile of its session; only with more than one
 private-keys = true    # block programs that show or copy a private key in ~/.ssh, or in /mnt/c/Users/NAME/.ssh
 paths = []             # more files and folders that agents may not open
 root = "allow"         # sudo and its kind: "allow", "pkexec" (asks you in a dialog) or "block"

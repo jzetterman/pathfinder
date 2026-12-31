@@ -19,6 +19,7 @@ type Note struct {
 	Harness   string           `json:"harness"`
 	Profile   string           `json:"profile,omitempty"` // "" is the default one
 	Block     bool             `json:"block,omitempty"`   // the file has the instructions, not the hooks
+	Apart     bool             `json:"apart,omitempty"`   // the file has Grok's settings, see apart.go
 	Target    string           `json:"target"`
 	NewFolder bool             `json:"newFolder,omitempty"` // pf made the file's folder
 	Unsure    bool             `json:"unsure,omitempty"`    // the run was cut off, and nobody can tell whether it wrote the file
@@ -79,7 +80,7 @@ func (n *Note) is(h harness) bool { return n.Harness == h.name && n.Profile == h
 // those of every harness are together.
 func (n Notes) of(h doc) (paths []string) {
 	for path, note := range n {
-		if note.Block == h.block && (h.block || note.is(h.harness)) {
+		if note.Block == h.block && note.Apart == h.apart && (h.block || note.is(h.harness)) {
 			paths = append(paths, path)
 		}
 	}
@@ -90,7 +91,7 @@ func (n Notes) of(h doc) (paths []string) {
 // without takes the hooks in the note out of a file's text. If the text is still as pf left
 // it, the result is the exact text that the user had.
 func (n *Note) without(text *string) (parts []Part, result *string, err error) {
-	c := change{Harness: n.Harness, Block: n.Block, Before: n.With, After: n.Without}
+	c := change{Harness: n.Harness, Block: n.Block, Apart: n.Apart, Before: n.With, After: n.Without}
 	for _, name := range n.names() {
 		c.Parts = append(c.Parts, partChange{name, n.Hooks[name], nil})
 	}
@@ -118,7 +119,7 @@ func (n *Note) now(wants []want, text *string) (*Note, error) {
 		at := spots[0].hook
 		if at.same(n.Hooks[name]) {
 			in.Hooks[name] = at
-		} else if at.same(known[name]) {
+		} else if at.same(known[name]) && name != apart { // that one has no name of pf in it, so it is the user's
 			in.Hooks[name] = at
 			theirs = append(theirs, name)
 		}
@@ -212,7 +213,7 @@ func (n *Note) moved(target string) *Note {
 	to := *n
 	to.Target, to.NewFolder = target, false
 	if to.Without == nil {
-		to.Without = empty(to.Block)
+		to.Without = empty(to.Block || to.Apart)
 	}
 	return &to
 }

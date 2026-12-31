@@ -13,8 +13,10 @@ import (
 
 // guard decides on one tool call. Each rule returns the reason to block, or "".
 type guard struct {
-	cfg  config.Guard
-	home string
+	cfg     config.Guard
+	home    string
+	profile string   // that of the session
+	added   []string // every added one
 }
 
 // check returns why a tool call is blocked, or "" to allow it. project is the folder
@@ -50,6 +52,7 @@ func (g *guard) command(command, cwd, workdir, project string) string {
 			func() string { return g.checkSigning(c, workdir) },
 			func() string { return g.checkForcePush(c) },
 			func() string { return g.checkModel(c) },
+			func() string { return g.checkProfile(c, s) },
 		} {
 			if why := rule(); why != "" {
 				return why

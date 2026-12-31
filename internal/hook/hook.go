@@ -77,7 +77,7 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		return failed(err)
 	}
 	h := &Hook{home: home, start: start}
-	profile := config.DefaultProfile
+	profile := ""
 	for i, a := range args {
 		if i+1 == len(args) {
 			break
@@ -92,6 +92,9 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 		}
 	}
 	var broken error
+	if profile == "" {
+		profile = h.standing()
+	}
 	h.cfg, broken = config.LoadProfile(home, profile)
 	if h.agent == "antigravity" {
 		return h.antigravityHook(name, run, data, broken)
@@ -127,7 +130,7 @@ func (h *Hook) guard(e Event) Result {
 	if !slices.Contains([]string{"antigravity", "codex", "hermes", "pi"}, h.agent) { // these can inherit the variable. Grok sets it too
 		project = os.Getenv("CLAUDE_PROJECT_DIR")
 	}
-	g := &guard{cfg: h.cfg.Guard, home: h.home}
+	g := &guard{cfg: h.cfg.Guard, home: h.home, profile: h.cfg.Name(), added: h.cfg.Profiles}
 	why := g.check(e, project)
 	if why == "" {
 		return Result{}
