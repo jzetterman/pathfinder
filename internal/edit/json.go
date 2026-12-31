@@ -149,6 +149,24 @@ func RemoveJSON(text string, path ...any) (string, error) {
 // AppendJSON adds value to the end of the list at path, and makes the list and the objects
 // around it when they are missing. It follows the file's own indent and line ends.
 func AppendJSON(text string, path []string, value any) (string, error) {
+	keys := make([]any, len(path))
+	for i, name := range path {
+		keys[i] = name
+	}
+	nodes := walk(text, keys)
+	if nodes == nil {
+		return AddJSON(text, path, []any{value})
+	}
+	list := nodes[len(nodes)-1]
+	if list.kind != '[' {
+		return "", fmt.Errorf("%s is not a list", strings.Join(path, "."))
+	}
+	return insert(text, list, len(path), "", value)
+}
+
+// AddJSON puts value at path, which is not there yet: under the last name, in the object that the names before it lead
+// to. It makes the objects that are missing, and follows the file's own indent and line ends.
+func AddJSON(text string, path []string, value any) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		text = "{}\n"
 	}
@@ -159,28 +177,20 @@ func AppendJSON(text string, path []string, value any) (string, error) {
 	if at.kind != '{' {
 		return "", errors.New("it does not hold a JSON object")
 	}
-	depth, key := 0, ""
-	for i, name := range path {
+	for depth, name := range path {
 		next := at.member(name)
-		if next == nil { // put the rest of the path in one new member
-			value = []any{value}
-			for _, outer := range slices.Backward(path[i+1:]) {
+		if next == nil {
+			for _, outer := range slices.Backward(path[depth+1:]) { // put the rest of the path in one new member
 				value = map[string]any{outer: value}
 			}
-			key = name
-			break
+			return insert(text, at, depth, name, value)
 		}
-		want, kind := byte('{'), "an object"
-		if i == len(path)-1 {
-			want, kind = '[', "a list"
-		}
-		if next.kind != want {
-			return "", fmt.Errorf("%s is not %s", strings.Join(path[:i+1], "."), kind)
+		if next.kind != '{' && depth < len(path)-1 {
+			return "", fmt.Errorf("%s is not an object", strings.Join(path[:depth+1], "."))
 		}
 		at = next
-		depth++
 	}
-	return insert(text, at, depth, key, value)
+	return "", fmt.Errorf("%s is there already", strings.Join(path, "."))
 }
 
 // insert puts value after the last kid of parent, under key when parent is an object.

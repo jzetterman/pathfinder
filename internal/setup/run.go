@@ -457,7 +457,10 @@ func Plan(home string, cfg config.Config, only string, added ...config.Config) (
 	}
 	j := newJob(home, p.record, p.files)
 	j.Calls, j.only, j.Waiting = p.calls, only != "", p.waiting
-	j.Text, j.Unchanged = show(home, p.files, true)
+	if only == "" {
+		j.t3(accounts(home, p.all, p.record.after(false)))
+	}
+	j.Text, j.Unchanged = show(home, j.files, true)
 	j.noted = !sameJSON(notes, old) || !sameJSON(skills, oldSkills)
 	j.show(p.files)
 	return j, nil
@@ -706,7 +709,8 @@ func Remove(home string) (*Job, error) {
 	}
 	files = append(files, folders...)
 	j := newJob(home, r, files)
-	j.Text, j.Unchanged = show(home, files, false)
+	j.t3(nil)
+	j.Text, j.Unchanged = show(home, j.files, false)
 	j.show(files)
 	for _, name := range []string{notesFile, lastFile, "models.json", "models.md", modelsFolder} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
@@ -812,7 +816,21 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	files = append(files, folders...)
 	j := newJob(home, r, files)
 	j.Calls, j.saved, j.undo, j.skills = calls, saved, undo, skills
-	j.Text, j.Unchanged = show(home, files, false)
+	unsaved := map[string]string{}
+	for _, f := range r.Settings {
+		if !undo && r.Kind == Apply {
+			unsaved[f.Path] = deref(f.After)
+		}
+	}
+	if text, _, ok, err := r.back(home); (undo || r.Kind == Rollback) && ok && err == nil {
+		unsaved[config.Path(home)] = deref(text)
+	}
+	if all, err := config.All(home, unsaved); r.Kind == Uninstall && !undo {
+		j.t3(nil)
+	} else if err == nil {
+		j.t3(accounts(home, all, r.after(undo)))
+	}
+	j.Text, j.Unchanged = show(home, j.files, false)
 	if undo || r.Kind == Rollback {
 		_, _, ok, err := r.back(home)
 		if err != nil {
@@ -857,7 +875,17 @@ var step = func() {}
 
 // Do carries out the job. The caller holds the lock.
 func (j *Job) Do() error {
+	out := j.record.Kind == Uninstall && !j.undo
+	if out { // while the links are still there, which go with all that is pf's
+		if err := doEntries(j.home, nil); err != nil {
+			return err
+		}
+	}
 	err := j.do()
+	if all, broken := config.All(j.home, nil); err == nil && !out && !j.only && broken == nil {
+		notes, _, _ := loadNotes(j.home)
+		err = doEntries(j.home, accounts(j.home, all, notes))
+	}
 	if err == nil && !j.cleaned {
 		dropPrograms(j.home)
 	}
@@ -1093,8 +1121,8 @@ func (j *Job) clean(do func(error) error) error {
 		return err
 	}
 	defer func() { j.cleaned = true }()
-	for _, name := range []string{"models.md", "models.json", modelsFolder, notesFile, runFile, lastFile, programs, "lock"} {
-		if name == programs || name == modelsFolder {
+	for _, name := range []string{"models.md", "models.json", modelsFolder, notesFile, runFile, lastFile, programs, t3Folder, "lock"} {
+		if name == programs || name == modelsFolder || name == t3Folder {
 			if err := do(os.RemoveAll(state(j.home, name))); err != nil {
 				return err
 			}

@@ -351,7 +351,7 @@ func TestEnvironment(t *testing.T) {
 			}
 		}
 		want = append(want, "PATH=/bin", "EDITOR=vi", "CLAUDE_CODE_SSE_PORT=1")
-		got, left := Environment(home, profile, []string{"work"}, shell)
+		got, left := Environment(home, profile, []string{"work"}, shell, false)
 		slices.Sort(got)
 		if slices.Sort(want); !slices.Equal(got, want) {
 			t.Errorf("%s has\n%q\nnot\n%q", profile, got, want)
@@ -362,6 +362,28 @@ func TestEnvironment(t *testing.T) {
 		}
 		if !slices.Equal(left, stay) {
 			t.Errorf("%s leaves %q", profile, left)
+		}
+	}
+}
+
+// TestEnvironmentInT3: what T3 Code tells the agent stays, and what is about an account does not.
+func TestEnvironmentInT3(t *testing.T) {
+	speaks := []string{"CLAUDE_AGENT_SDK_VERSION=1", "CLAUDE_CODE_ENTRYPOINT=x", "CLAUDE_CODE_TASK_LIST_ID=x", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=x"}
+	stay := []string{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_API_KEY_HELPER_TTL_MS", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "CODEX_CA_CERTIFICATE"}
+	shell := slices.Clone(speaks)
+	for _, name := range stay {
+		shell = append(shell, name+"=k")
+	}
+	got, left := Environment(home(t, nil), "work", []string{"work"}, shell, true)
+	if !slices.Equal(left, stay) {
+		t.Errorf("left %q", left)
+	}
+	if _, left := Environment(home(t, nil), "work", []string{"work"}, shell, false); len(left) != len(shell) {
+		t.Errorf("in a terminal, left %q", left)
+	}
+	for _, v := range speaks {
+		if !slices.Contains(got, v) {
+			t.Error("without", v)
 		}
 	}
 }

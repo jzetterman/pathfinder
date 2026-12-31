@@ -16,6 +16,10 @@ import (
 // signIn has the commands of the agents that are about the account, and not about a project.
 var signIn = []string{"--help", "--version", "auth", "login", "logout", "setup-token"}
 
+// codexServer is the command with which T3 Code starts one Codex for all its threads, in the folder where T3 itself
+// runs. Each thread says later in which folder it works.
+const codexServer = "app-server"
+
 // launch does "pf claude [PROFILE] [ARGUMENTS]": it starts an agent in a profile, in place of pf. A first word that is a
 // profile is always the profile. All others go to the agent as they are.
 func (c cli) launch(harness string, args []string) error {
@@ -33,6 +37,23 @@ func (c cli) launch(harness string, args []string) error {
 			return fmt.Errorf("%w. If you mean the word as it is: pf %s default %s", noProfile(first, shared), harness, strings.Join(args, " "))
 		}
 	}
+	if broken != nil {
+		fmt.Fprintf(c.log, "pf: %v\n", broken)
+	}
+	return c.begin(harness, name, args, shared.Profiles, false)
+}
+
+// launchT3 starts an agent through one of the links that T3 Code has as its program. The name of the link has the profile.
+func (c cli) launchT3(harness, profile string, args []string) error {
+	shared, broken := config.Load(c.home)
+	if !slices.Contains(shared.Profiles, profile) {
+		return errors.Join(noProfile(profile, shared), broken)
+	}
+	return c.begin(harness, profile, args, shared.Profiles, true)
+}
+
+// begin starts an agent in the profile called name. added has the names of all added ones.
+func (c cli) begin(harness, name string, args, added []string, inT3 bool) error {
 	profile := ""
 	if name != config.DefaultProfile {
 		profile = name
@@ -45,19 +66,24 @@ func (c cli) launch(harness string, args []string) error {
 		}
 		return fmt.Errorf("pf has not set up %s in the profile %s yet. To do that: pf profile add %[2]s", tool(place.Title), profile)
 	}
-	if profile != "" && (len(args) == 0 || !slices.Contains(signIn, args[0])) && setup.HomeProject(c.home) {
-		return fmt.Errorf("the project here is your home folder, so %s would also use %s, the folder of the default profile. Go to another folder first", tool(place.Title), c.short(c.place(harness, "").Folder))
+	asks := len(args) > 0 && slices.Contains(signIn, args[0])
+	if profile != "" && !asks && setup.HomeProject(c.home) {
+		if inT3 && (len(args) > 0 && args[0] == codexServer || setup.InT3(c.home)) { // no project yet
+			if err := os.Chdir("/"); err != nil {
+				return err
+			}
+			os.Setenv("PWD", "/")
+		} else {
+			return fmt.Errorf("the project here is your home folder, so %s would also use %s, the folder of the default profile. Go to another folder first", tool(place.Title), c.short(c.place(harness, "").Folder))
+		}
 	}
 	path, err := wsl.LookPath(place.Program)
 	if err != nil {
 		return fmt.Errorf("%s is not on your PATH", place.Program)
 	}
-	env, left := setup.Environment(c.home, name, shared.Profiles, os.Environ())
+	env, left := setup.Environment(c.home, name, added, os.Environ(), inT3)
 	if len(left) > 0 && c.terminal {
 		fmt.Fprintf(c.log, "pf: these variables of your shell stay behind, since they can lead to another account: %s\n", strings.Join(left, ", "))
-	}
-	if broken != nil {
-		fmt.Fprintf(c.log, "pf: %v\n", broken)
 	}
 	if profile != "" {
 		for _, note := range setup.Loose(c.home, harness, profile) {

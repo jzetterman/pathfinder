@@ -152,7 +152,11 @@ func (c cli) start(cfg config.Config) string {
 	if lines.Len() == 0 {
 		return ""
 	}
-	return "To start an agent in this profile. It asks you to sign in the first time:\n" + lines.String()
+	text := "To start an agent in this profile. It asks you to sign in the first time:\n" + lines.String()
+	if !cfg.T3 && setup.T3(c.home) {
+		text += "To choose it in T3 Code too: pf configure --t3\n"
+	}
+	return text
 }
 
 // stays tells what is left of a profile that goes.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,11 +15,18 @@ import (
 // An agent finds its account in its folder, or in a variable of the shell. So to start one in a profile, every agent gets
 // the folder of that profile, also those that the session starts later, and the variables with keys stay behind.
 
-// accounts are how the names of variables start with which an agent takes a key, another server or another folder.
-var accounts = []string{"ANTHROPIC_", "CLAUDE_", "CODEX_", "GROK_", "OPENAI_", "XAI_"}
+// accountVars are how the names of variables start with which an agent takes a key, another server or another folder.
+var accountVars = []string{"ANTHROPIC_", "CLAUDE_", "CODEX_", "GROK_", "OPENAI_", "XAI_"}
 
 // editorPort is how Claude Code finds the editor in whose terminal it runs.
 const editorPort = "CLAUDE_CODE_SSE_PORT"
+
+// t3Speaks are how the names of T3 Code's own variables start, such as CLAUDE_CODE_ENTRYPOINT. The shell can have some with
+// the same start that are about the account, or choose a model.
+var (
+	t3Speaks = []string{"CLAUDE_CODE_", "CLAUDE_AGENT_", "CODEX_INTERNAL_"}
+	secret   = regexp.MustCompile(`KEY|TOKEN|AUTH|SECRET|CREDENTIAL|URL|HEADER|USE_(BEDROCK|VERTEX|FOUNDRY)|MODEL`)
+)
 
 // Grok reads the files of these too. For each, a variable turns each of these off. See apart.go for what has none.
 var (
@@ -31,8 +39,9 @@ func hasPrefix(name string, prefixes []string) bool {
 }
 
 // Environment gives the variables with which an agent starts in a profile, and the names of those that stay behind. env has
-// those of the shell, and added the names of the added profiles.
-func Environment(home, profile string, added, env []string) (clean, left []string) {
+// those of the shell, and added the names of the added profiles. inT3 is for a start by T3 Code, which has something to say to
+// the agent in variables of its own.
+func Environment(home, profile string, added, env []string, inT3 bool) (clean, left []string) {
 	var compat []string
 	for _, vendor := range vendors {
 		compat = append(compat, "GROK_"+vendor+"_")
@@ -46,7 +55,8 @@ func Environment(home, profile string, added, env []string) (clean, left []strin
 				continue
 			}
 		case name == editorPort, profile == config.DefaultProfile && hasPrefix(name, compat): // Setup counts on what Grok reads there
-		case hasPrefix(name, accounts):
+		case inT3 && hasPrefix(name, t3Speaks) && !secret.MatchString(name):
+		case hasPrefix(name, accountVars):
 			left = append(left, name)
 			continue
 		}
@@ -122,7 +132,11 @@ func sameFolder(a, b string) bool {
 // Guarded reports whether pf has set up a harness in a profile, so that it calls the hooks there.
 func Guarded(home, harness, profile string) bool {
 	notes, _, _ := loadNotes(home)
-	for _, note := range notes {
+	return notes.guarded(harness, profile)
+}
+
+func (n Notes) guarded(harness, profile string) bool {
+	for _, note := range n {
 		if note.Harness == harness && note.Profile == profile && !note.Block && !note.Apart {
 			return true
 		}

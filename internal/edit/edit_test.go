@@ -39,6 +39,24 @@ func TestAppendJSON(t *testing.T) {
 	}
 }
 
+func TestAddJSON(t *testing.T) {
+	path := []string{"a", "b"}
+	for text, want := range map[string]string{
+		"":                                    "{\n  \"a\": {\n    \"b\": 1\n  }\n}\n",
+		`{"x":2}`:                             `{"x":2, "a": {"b":1}}`,
+		"{\n\t\"a\": {\n\t\t\"c\": 0\n\t}\n}": "{\n\t\"a\": {\n\t\t\"c\": 0,\n\t\t\"b\": 1\n\t}\n}",
+	} {
+		if got, err := AddJSON(text, path, 1); err != nil || got != want {
+			t.Errorf("%s: %v, got:\n%s", text, err, got)
+		}
+	}
+	for text, want := range map[string]string{"{": "not valid JSON", "[]": "object", `{"a": 1}`: "a is not an object", `{"a": {"b": 2}}`: "a.b is there already"} {
+		if got, err := AddJSON(text, path, 1); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %q, %v", text, got, err)
+		}
+	}
+}
+
 func FuzzAppendJSON(f *testing.F) {
 	f.Add("{\n  \"hooks\": {\"Stop\": [ {\"a\": \"]\"} ]}, \"b\": [1, 2]\n}")
 	f.Fuzz(func(t *testing.T, text string) {

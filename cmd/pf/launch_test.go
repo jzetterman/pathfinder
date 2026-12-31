@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -104,6 +105,79 @@ func TestLaunch(t *testing.T) {
 	tryAll(t, home, []try{{"config set profiles work", "", "set up these", ""}, {"profile remove work --yes", "", "Done.", ""}})
 	refuse("there is no profile \"work\"", "claude", "work", "x")
 	refuse("pf claude default work x", "claude", "work", "x")
+}
+
+// TestLaunchFromT3 starts an agent as T3 Code does: through the program of its entry, which has no word for the profile.
+func TestLaunchFromT3(t *testing.T) {
+	home := newHome(t, true)
+	for _, name := range []string{"claude", "codex"} {
+		script := "#!/bin/sh\necho \"$(pwd) $PWD $*|$CLAUDE_CONFIG_DIR|$CODEX_HOME|$ANTHROPIC_API_KEY|$CLAUDE_CODE_ENTRYPOINT|$CODEX_INTERNAL_ORIGINATOR_OVERRIDE\"\n"
+		if err := os.WriteFile(home+"/.local/bin/"+name, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(home+"/.t3/userdata/x", 0o755)
+	os.MkdirAll(home+"/.t3/userdata-x", 0o755)
+	tryAll(t, home, []try{{"install --harness claude,codex --t3 --yes", "", "Done.", ""}, {"profile add work --yes", "", "Done.", ""}})
+	start := func(name, folder string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(home+"/.local/state/pathfinder/t3/"+name, args...)
+		cmd.Dir = home + folder
+		cmd.Env = append(os.Environ(), "PATH="+home+"/.local/bin:/usr/bin:/bin", "ANTHROPIC_API_KEY=secret", "CLAUDE_CODE_ENTRYPOINT=sdk", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=t3")
+		out, _ := cmd.CombinedOutput()
+		return strings.ReplaceAll(strings.ReplaceAll(string(out), realPath(t, home), "~"), home, "~"), cmd.ProcessState.ExitCode()
+	}
+	const folders = "|~/.claude-work|~/.codex-work||sdk|t3\n"
+	expect := func(want, name, folder string, args ...string) {
+		t.Helper()
+		if out, code := start(name, folder, args...); out != want+folders || code != 0 {
+			t.Errorf("%s %q in ~%s: %d %s", name, args, folder, code, out)
+		}
+	}
+	refuse := func(want, name, folder string, args ...string) {
+		t.Helper()
+		if out, code := start(name, folder, args...); code != 1 || !strings.Contains(out, want) || strings.Contains(out, "|") {
+			t.Errorf("%s %q in ~%s: %d %s", name, args, folder, code, out)
+		}
+	}
+	expect("~/.local ~/.local default -p x", "claude-work", "/.local", "default", "-p", "x") // no word is a profile here
+	expect("~/.local ~/.local ", "claude-work", "/.local")
+
+	// T3 Code starts these before there is a project. In the home folder, they would read those of the default profile.
+	expect("/ / app-server", "codex-work", "", "app-server")
+	expect("~/.local ~/.local app-server", "codex-work", "/.local", "app-server")
+	const no = "the project here is your home folder"
+	refuse(no, "claude-work", "", "-p", "x")
+	refuse(no, "codex-work", "", "exec", "app-server")
+	expect("~/.t3/userdata ~/.t3/userdata -p x", "claude-work", "/.t3/userdata", "-p", "x")
+	os.Mkdir(home+"/.git", 0o755) // as for dotfiles
+	expect("/ / -p x", "claude-work", "/.t3/userdata", "-p", "x")
+	expect("/ / -p x", "claude-work", "/.t3/userdata/x", "-p", "x")
+	refuse(no, "claude-work", "/.t3/userdata-x", "-p", "x")
+	for _, args := range []string{"claude work -p x", "codex work app-server"} { // that is only for T3 Code
+		cmd := exec.Command(home+"/.local/bin/pf", strings.Fields(args)...)
+		cmd.Dir, cmd.Env = home, append(os.Environ(), "PATH="+home+"/.local/bin:/usr/bin:/bin")
+		if out, _ := cmd.CombinedOutput(); !strings.Contains(string(out), no) || strings.Contains(string(out), "|") {
+			t.Errorf("%s: %s", args, out)
+		}
+	}
+	os.Remove(home + "/.git")
+
+	// T3 Code can have an old entry in memory.
+	for _, name := range []string{"grok-work", "claude-gone"} {
+		os.Symlink(home+"/.local/bin/pf", home+"/.local/state/pathfinder/t3/"+name)
+	}
+	refuse("the settings of the profile work leave Grok out", "grok-work", "/.local")
+	refuse("there is no profile \"gone\"", "claude-gone", "/.local")
+}
+
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
 }
 
 // TestLaunchTells names the variables that stay behind, and not what is in them.

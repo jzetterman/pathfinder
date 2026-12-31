@@ -130,7 +130,7 @@ func (h *Hook) guard(e Event) Result {
 	if !slices.Contains([]string{"antigravity", "codex", "hermes", "pi"}, h.agent) { // these can inherit the variable. Grok sets it too
 		project = os.Getenv("CLAUDE_PROJECT_DIR")
 	}
-	g := &guard{cfg: h.cfg.Guard, home: h.home, profile: h.cfg.Name(), added: h.cfg.Profiles}
+	g := &guard{cfg: h.cfg.Guard, home: h.home, profile: h.cfg.Name(), added: h.cfg.Profiles, agent: h.agent}
 	why := g.check(e, project)
 	if why == "" {
 		return Result{}
