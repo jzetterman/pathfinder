@@ -77,10 +77,11 @@ func TestProfile(t *testing.T) {
 	tryAll(t, home, []try{
 		{"profile add work --yes", "", "", "add --existing"},
 		{"profile list", "", "For a second account", ""},
-		{"profile add work", "n\nn\n", "Nothing changed.", ""},
+		{"profile add work", "n\ny\n", "Use it? [y/N] Nothing changed.\n", ""},
+		{"profile list", "", "For a second account", ""},
 		{"profile add work", "y\nn\n", "Claude Code (work): ~/.claude-work/settings.json (new file)", ""},
 		{"profile add work --dry-run", "", "this folder was there before the profile", ""},
-		{"profile add work", "n\ny\n", "To use it: pf profile add work --existing", ""},
+		{"config set profiles work", "", "set up these profiles", ""},
 		{"apply --yes", "", "To use it: pf profile add work --existing", ""},
 	})
 	if readFile(work) != "" {
@@ -98,6 +99,68 @@ func TestProfile(t *testing.T) {
 	tryAll(t, home, []try{{"uninstall --yes", "", "Claude Code (play)", ""}})
 	if left, _ := os.ReadDir(home + "/.local/state/pathfinder"); len(left) > 0 {
 		t.Error(left)
+	}
+}
+
+// TestProfileBack: a rollback puts the list of profiles back too.
+func TestProfileBack(t *testing.T) {
+	home := newHome(t, true)
+	work, shared := home+"/.claude-work/settings.json", config.Path(home)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}, {"config set hooks.check off", "", "", ""}, {"profile add work --yes", "", "Done.", ""}})
+	with := readFile(shared)
+	tryAll(t, home, []try{{"rollback --yes", "", "Settings: ~/.config/pathfinder/config.toml\n  profiles = (empty)\n", ""}, {"config get profiles", "", "", ""}, {"apply --yes", "", "nothing to do", ""},
+		{"profile add work --yes", "", "Done.", ""}, {"profile remove work --yes", "", "Done.", ""}, {"rollback --yes", "", "  profiles = work\n", ""}})
+	if readFile(shared) != with || !strings.Contains(readFile(work), "--profile work") || readFile(home+"/.local/state/pathfinder/models/work.md") == "" {
+		t.Error(readFile(shared), readFile(work))
+	}
+	// A later change of the list is the user's.
+	tryAll(t, home, []try{{"profile remove work --yes", "", "Done.", ""}, {"config set profiles play", "", "set up", ""}, {"rollback --yes", "", "put back", ""}, {"config get profiles", "", "play\n", ""}})
+}
+
+// TestProfileNoStart: an add that cannot save its record leaves nothing, so a rollback cannot take back an older run in its place.
+func TestProfileNoStart(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write everywhere")
+	}
+	home := newHome(t, true)
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	state := home + "/.local/state/pathfinder"
+	os.Chmod(state, 0o500)
+	defer os.Chmod(state, 0o700)
+	if out, err := pf(home, "profile add work --name Ada --yes", ""); err == nil || readFile(config.Path(home))+readFile(config.ProfilePath(home, "work"))+readFile(home+"/.claude-work/settings.json") != "" {
+		t.Error(out, err)
+	}
+}
+
+// TestProfileExisting: a yes counts for the profile that it names.
+func TestProfileExisting(t *testing.T) {
+	home := newHome(t, true)
+	for _, name := range []string{"work", "play"} {
+		os.MkdirAll(home+"/.claude-"+name, 0o755)
+		os.WriteFile(home+"/.claude-"+name+"/login", nil, 0o600)
+	}
+	tryAll(t, home, []try{{"config set profiles play,home", "", "", ""}, {"profile add home --yes", "", "Done.", ""}, {"profile add work --existing --yes", "", "pf profile add play --existing", ""}})
+	if readFile(home+"/.claude-play/settings.json") != "" || readFile(home+"/.claude-work/settings.json") == "" {
+		t.Error("the yes was for work only")
+	}
+	tryAll(t, home, []try{{"apply --existing --yes", "", "Claude Code (play): ~/.claude-play/settings.json", ""}})
+}
+
+// TestProfileFiles: the file of a profile is not the shared one, and a change of any settings file stops the run.
+func TestProfileFiles(t *testing.T) {
+	home := codexHome(t)
+	tryAll(t, home, []try{{"profile add work --yes", "", "Done.", ""}, {"config set --profile work t3 off", "", "", "not settings of one profile"}})
+	t.Setenv("FAKE_CODEX", "someone types")
+	before := readFile(home + "/.codex-work/AGENTS.md")
+	tryAll(t, home, []try{{"configure --profile work --name Ada --yes", "", "instructions.name = Ada", "your settings changed since the plan"}})
+	if readFile(config.ProfilePath(home, "work")) != "" || readFile(home+"/.codex-work/AGENTS.md") != before {
+		t.Error("pf did not stop")
+	}
+	os.MkdirAll(config.ProfileFolder(home, "work"), 0o755)
+	os.Symlink(config.Path(home), config.ProfilePath(home, "work"))
+	tryAll(t, home, []try{{"config set --profile work guard.root block", "", "", "Remove that link"}, {"profile add work --name Ada --yes", "", "", "Remove that link"}})
+	if text := readFile(config.Path(home)); strings.Contains(text, "Ada") || strings.Contains(text, "block") {
+		t.Error(text)
 	}
 }
 

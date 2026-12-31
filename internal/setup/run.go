@@ -2,6 +2,7 @@ package setup
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,8 @@ type record struct {
 	Files      []change      `json:"files"`
 	Skills     []skillChange `json:"skills"` // after the files, so an empty folder goes with the last one
 
+	Profiles *profilesChange `json:"profiles,omitempty"` // a run that adds or removes a profile
+
 	Program *programChange `json:"program,omitempty"` // an upgrade. It goes last
 }
 
@@ -67,6 +70,34 @@ type change struct {
 	Parts      []partChange `json:"parts"`
 	NoteBefore *Note        `json:"noteBefore"`
 	NoteAfter  *Note        `json:"noteAfter"`
+}
+
+// profilesChange is the list of profiles in the settings. pf saves the settings before the run, so only a way back changes it.
+type profilesChange struct {
+	Before []string `json:"before"`
+	After  []string `json:"after"`
+}
+
+// goal gives the text of the settings with the list as it was before the run, and the file. ok is false when there is
+// nothing to put back, or the user has changed the list since.
+func (c *profilesChange) goal(home string, undo bool) (text, target string, list []string, ok bool) {
+	if c == nil {
+		return "", "", nil, false
+	}
+	from, to := c.Before, c.After
+	if undo {
+		from, to = to, from
+	}
+	text, target, _, err := edit.Read(config.Path(home))
+	if err != nil {
+		return "", "", nil, false
+	}
+	now, err := config.Parse(text)
+	if err != nil || !slices.Equal(now.Profiles, from) || slices.Equal(from, to) {
+		return "", "", nil, false
+	}
+	text, err = config.Set(text, "profiles", strings.Join(to, ","))
+	return text, target, to, err == nil
 }
 
 type partChange struct {
@@ -176,6 +207,7 @@ type Job struct {
 	More      bool     // after an uninstall: a file that it skipped still has our hooks
 	Forget    bool     // set it to give up on the files that a rollback cannot change
 	GaveUp    error    // why it gave up on files that the plan did not skip
+	Profiles  bool     // a way back that puts back the list of profiles in the settings
 	Waiting   []Folder // the plan leaves these out until the user says yes to them
 
 	home   string
@@ -341,11 +373,14 @@ func Plan(home string, cfg config.Config, only string, added ...config.Config) (
 	}
 	if only == "" {
 		p.dropSkills()
-		if f := groks[""].file(home, cfg); f != nil {
+		if f := groks[""].file(home, p.all[0]); f != nil {
 			p.files = append(p.files, *f)
 		}
 	}
 	p.record.Notes, p.record.SkillNotes = notes, skills
+	if now, err := config.Load(home); err == nil && only == "" && !slices.Equal(now.Profiles, cfg.Profiles) {
+		p.record.Profiles = &profilesChange{now.Profiles, cfg.Profiles}
+	}
 	j := newJob(home, p.record, p.files)
 	j.Calls, j.only, j.Waiting = p.calls, only != "", p.waiting
 	j.Text, j.Unchanged = show(home, p.files, true)
@@ -437,6 +472,9 @@ func (p *planner) give(cfg config.Config) grok {
 			}
 			if first, shared := p.done[f.Target]; shared {
 				f.New, f.Parts, f.Err, c = false, slices.Clone(first.Parts), first.Err, change{}
+				if first.Profile != f.Profile {
+					f.Hint = "through a link, this is the same file as that of " + first.Title + ". So this profile gets the rules and the models of that one"
+				}
 				for i, part := range f.Parts {
 					if part.State != Changed && part.State != Gone {
 						f.Parts[i].State = Shared
@@ -518,7 +556,7 @@ func (p *planner) giveSkills(cfg config.Config, grok grok) {
 		for _, shelf := range shelves {
 			f, changes := p.planSkills(h, shelf, cfg, grok)
 			p.record.Skills = append(p.record.Skills, changes...)
-			if len(f.Parts) > 0 || f.Err != nil && len(shelf.names) > 0 {
+			if len(f.Parts) > 0 || f.Hint != "" || f.Err != nil && len(shelf.names) > 0 {
 				p.files = append(p.files, f)
 			}
 			p.calls = p.calls || slices.Contains(shelf.names, extension)
@@ -538,6 +576,7 @@ func Remove(home string) (*Job, error) {
 	profiles = withGone(profiles, notes, skills)
 	var files []File
 	seen := map[string]bool{} // by path, and by real file
+	used := map[string]bool{} // by id: the folders of added profiles that pf has added to
 	for _, cfg := range profiles {
 		text, _ := Instructions(home, cfg)
 		for _, h := range docs(in(cfg)) {
@@ -556,7 +595,7 @@ func Remove(home string) (*Job, error) {
 			// The file can have our hooks without a note, as from another machine.
 			if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 && !seen[f.Target] && !h.othersPlugin(home, skills) {
 				files = append(files, f)
-				seen[f.Target] = true
+				seen[f.Target], used[h.id()] = true, true
 				r.Files = append(r.Files, c)
 			}
 		}
@@ -565,16 +604,16 @@ func Remove(home string) (*Job, error) {
 	for _, cfg := range profiles { // a skill can be there without a note too
 		for _, h := range in(cfg) {
 			for _, shelf := range append(h.shelves(home, skillNames(home), nil), h.t3Shelves(home, skillsOn(home, cfg))...) {
-				dirs := shelf.dirs[:1]
-				if len(profiles) > 1 { // with one profile, a skill in the second folder is the user's
-					dirs = shelf.dirs
+				dir := shelf.dirs[0]
+				if h.profile != "" {
+					if dir = filepath.Join(h.root(home), "skills"); !used[h.id()] && !notes.under(h.root(home)) && !skills.under(h.root(home)) {
+						continue // pf never got a yes for this folder
+					}
 				}
-				for _, dir := range dirs {
-					for _, name := range shelf.names {
-						at, err := edit.Real(filepath.Join(dir, name))
-						if now, _ := look(at); err == nil && all[at] == nil && now != nil && now[linked] == "" && now.same(h.shipped(home, name, shelf.with...)) {
-							all[at] = &skillNote{Harness: h.name, Profile: h.profile, Name: name, Files: now}
-						}
+				for _, name := range shelf.names {
+					at, err := edit.Real(filepath.Join(dir, name))
+					if now, _ := look(at); err == nil && all[at] == nil && now != nil && now[linked] == "" && now.same(h.shipped(home, name, shelf.with...)) {
+						all[at] = &skillNote{Harness: h.name, Profile: h.profile, Name: name, Files: now}
 					}
 				}
 			}
@@ -639,6 +678,9 @@ func Undo(home string) (*Job, error) {
 	if notes, skills, err := loadNotes(home); err == nil { // a rollback also works without them
 		r.Notes, r.SkillNotes = notes, skills
 	}
+	if r.Profiles != nil {
+		r.Profiles = &profilesChange{r.Profiles.After, r.Profiles.Before}
+	}
 	for i, c := range r.Files {
 		r.Files[i] = c.turned()
 	}
@@ -696,6 +738,10 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	j := newJob(home, r, files)
 	j.Calls, j.saved, j.undo, j.skills = calls, saved, undo, skills
 	j.Text, j.Unchanged = show(home, files, false)
+	if _, _, list, ok := r.Profiles.goal(home, undo); ok && (undo || r.Kind == Rollback) {
+		j.Text += "Settings: ~/.config/pathfinder/config.toml\n  profiles = " + cmp.Or(strings.Join(list, ","), "(empty)") + "\n\n"
+		j.Profiles = true
+	}
 	for _, f := range files {
 		j.shown[f.Path] = f.Parts
 	}
@@ -764,6 +810,13 @@ func (j *Job) do() error {
 		}
 	}
 	edit.Sweep(path(runFile))
+	if j.undo || r.Kind == Rollback {
+		if text, target, _, ok := r.Profiles.goal(j.home, j.undo); ok {
+			if err := do(edit.Write(target, text)); err != nil {
+				return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+			}
+		}
+	}
 	for i, c := range r.Files {
 		edit.Sweep(c.Target)
 		if j.skip[c.Path] {

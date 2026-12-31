@@ -206,8 +206,9 @@ pf profile remove work                           # take pf's parts out; your sig
 - To start an agent in it, name its folder: `CLAUDE_CONFIG_DIR=~/.claude-work claude`. For Codex the variable is
   `CODEX_HOME`, and for Grok `GROK_HOME`. You sign in once for each.
 - `pf apply`, `upgrade`, `rollback` and `uninstall` work on all profiles in one run.
-- If a folder such as `~/.claude-work` was there before the profile, `pf` asks before it uses it. It then adds its parts as it
-  does in `~/.claude`, and keeps what was there for a rollback. Without questions, that takes `--existing`.
+- If a folder such as `~/.claude-work` has something in it before the profile, `pf` asks before it uses it. It then adds its
+  parts as it does in `~/.claude`, and keeps what was there for a rollback. Without questions, that takes `--existing`.
+- `pf rollback` after an add or a remove also puts back the list of profiles. The other settings stay.
 - Antigravity, Hermes and Pi have only the default profile.
 
 What is in `~/.config/pathfinder` counts for every profile: `config.toml`, `AGENTS.md` and `skills`. For one profile, put the
@@ -227,6 +228,9 @@ pf configure --profile work                      # the questions, for one profil
   The others go in the own folder of each agent, such as `~/.codex-work/skills`. What you put in `~/.agents/skills` yourself is
   there for all of them.
 - Each profile has its own [models](#models-for-delegated-work), since two accounts can offer different ones.
+
+Two profiles can share a file or a folder through a link. With one `CLAUDE.md` for both, `work` gets the rules and models of
+`default`, and with one skills folder, `pf` leaves out the skills that only `work` has. The plan says so.
 
 This keeps accounts apart so that nothing mixes by accident. It is not a security boundary: all profiles run as you, and
 can read the same disk. Grok reads what is in `~/.claude` in every profile, unless you turn that off with

@@ -54,7 +54,7 @@ func LoadProfile(home, name string) (Config, error) { return ReadProfile(home, n
 
 // ReadProfile is LoadProfile with files that are not saved yet, see All.
 func ReadProfile(home, name string, unsaved map[string]string) (Config, error) {
-	shared, err := load(Default(), "default", Path(home), unsaved)
+	shared, err := load(Default(), "default", Path(home), unsaved, "")
 	c, own := shared.with(home, name, unsaved)
 	return c, errors.Join(err, own)
 }
@@ -62,7 +62,7 @@ func ReadProfile(home, name string, unsaved map[string]string) (Config, error) {
 // All reads the settings of each profile, the default one first. unsaved has the text of files that are not saved yet,
 // by their paths.
 func All(home string, unsaved map[string]string) ([]Config, error) {
-	shared, err := load(Default(), "default", Path(home), unsaved)
+	shared, err := load(Default(), "default", Path(home), unsaved, "")
 	all, errs := []Config{}, []error{err}
 	for _, name := range append([]string{DefaultProfile}, shared.Profiles...) {
 		c, err := shared.with(home, name, unsaved)
@@ -73,22 +73,15 @@ func All(home string, unsaved map[string]string) ([]Config, error) {
 
 // with lays the file of a profile over the shared settings.
 func (c Config) with(home, name string, unsaved map[string]string) (Config, error) {
-	own, err := load(c, "shared", ProfilePath(home, name), unsaved)
-	var wrong []string
-	if own.T3 != c.T3 || !slices.Equal(own.Profiles, c.Profiles) {
-		wrong = append(wrong, "t3 and profiles are not settings of one profile. Put them in "+Path(home))
-		own.T3, own.Profiles = c.T3, c.Profiles
+	own, err := load(c, "shared", ProfilePath(home, name), unsaved, Path(home))
+	if name == DefaultProfile {
+		return own, err
 	}
-	if name != DefaultProfile {
-		own.Profile = name
-		one := func(harness string) bool { return harness != Auto && !slices.Contains(ProfileHarnesses, harness) }
-		if !slices.Equal(own.Harnesses, c.Harnesses) && slices.ContainsFunc(own.Harnesses, one) {
-			wrong = append(wrong, "only "+strings.Join(ProfileHarnesses, ", ")+" can have more than one profile")
-		}
-		own.Harnesses = slices.DeleteFunc(slices.Clone(own.Harnesses), one)
+	own.Profile = name
+	one := func(harness string) bool { return harness != Auto && !slices.Contains(ProfileHarnesses, harness) }
+	if !slices.Equal(own.Harnesses, c.Harnesses) && slices.ContainsFunc(own.Harnesses, one) {
+		err = errors.Join(err, errors.New(ProfilePath(home, name)+": only "+strings.Join(ProfileHarnesses, ", ")+" can have more than one profile"))
 	}
-	if len(wrong) > 0 {
-		err = errors.Join(err, errors.New(ProfilePath(home, name)+": "+strings.Join(wrong, "; ")))
-	}
+	own.Harnesses = slices.DeleteFunc(slices.Clone(own.Harnesses), one)
 	return own, err
 }

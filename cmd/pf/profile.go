@@ -63,7 +63,7 @@ func (c cli) profile(args []string) error {
 		return err
 	}
 	there := slices.Contains(shared.Profiles, name)
-	run := request{command: setup.Apply, saves: true}
+	run := request{command: setup.Apply, saves: true, profile: name}
 	chosen, err := installOptions(args[2:], shared.Skills.Enabled, &run)
 	switch {
 	case err != nil:

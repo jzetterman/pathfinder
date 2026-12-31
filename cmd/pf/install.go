@@ -19,7 +19,7 @@ import (
 // options, or from a person in the wizard. It shows them in the plan of an apply, and after one yes it saves the
 // settings and applies them. With a profile, the choices go in its own file.
 func (c cli) install(command, profile string, args []string) error {
-	run := request{command: setup.Apply, saves: true}
+	run := request{command: setup.Apply, saves: true, profile: profile}
 	full := command
 	if profile != "" {
 		full += " --profile " + profile

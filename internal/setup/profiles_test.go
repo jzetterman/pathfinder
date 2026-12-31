@@ -239,6 +239,86 @@ func TestProfileSkills(t *testing.T) {
 	}
 }
 
+// TestProfileOwnSkills: what the user has in the folders of a profile stays, and no profile gets what is another one's.
+func TestProfileOwnSkills(t *testing.T) {
+	first, work := pair(only("codex", "unslop"))
+	copied := map[string]string{".config/pathfinder/config.toml": "profiles = [\"work\"]\n", ".codex-work/skills/correct/SKILL.md": "x"}
+	for name, text := range called("codex", "").shipped("", "unslop") {
+		copied[".codex-work/skills/unslop/"+name] = text
+	}
+	dir := home(t, copied)
+	before := tree(t, dir)
+	if j := applyBoth(t, dir, first, work); len(j.Waiting) != 1 || text(dir+"/.agents/skills/unslop/SKILL.md") == "" {
+		t.Error(j.Text)
+	}
+	uninstall(t, dir)
+	same(t, "pf had no yes for that folder", tree(t, dir), before)
+
+	// Codex in work reads ~/.agents/skills also without a yes for its folder.
+	off := work
+	off.Skills = config.Skills{}
+	applyBoth(t, dir, first, off)
+	if text(dir+"/.agents/skills/unslop/SKILL.md") != "" || text(dir+"/.codex/skills/unslop/SKILL.md") == "" {
+		t.Error("the skill is off in work", skillsAt(dir, ".agents/skills", ".codex/skills"))
+	}
+
+	// Their own version, and pf's in the other profile.
+	dir = home(t, map[string]string{".codex-work/skills/unslop/SKILL.md": "mine"})
+	work.Adopt = true
+	applyBoth(t, dir, first, work).has(t, string(Taken))
+	if text(dir+"/.agents/skills/unslop/SKILL.md") != "" || text(dir+"/.codex/skills/unslop/SKILL.md") == "" || text(dir+"/.codex-work/skills/unslop/SKILL.md") != "mine" {
+		t.Error("work has the skill twice", skillsAt(dir, ".agents/skills", ".codex/skills"))
+	}
+	if j := applyBoth(t, dir, first, work); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+
+	// Folders for skills that are links.
+	secret := map[string]string{".config/pathfinder/profiles/work/skills/private/SKILL.md": "x", ".agents/skills/a/SKILL.md": "x", ".claude/skills/a/SKILL.md": "x", ".claude-work/a": "", ".codex-work/a": ""}
+	dir = home(t, secret)
+	os.Symlink("../.agents/skills", dir+"/.codex-work/skills")
+	os.Symlink("../.claude/skills", dir+"/.claude-work/skills")
+	first, work = pair(only("claude,codex", "unslop"))
+	work.Adopt = true
+	j := applyBoth(t, dir, first, work)
+	j.has(t, "Codex (work): ~/.codex-work/skills (the real file is ~/.agents/skills)\n  note: through a link", "what that one does not have: private")
+	want := map[string]string{".agents/skills/a": "", ".agents/skills/unslop": "", ".claude/skills/a": "", ".claude/skills/unslop": ""}
+	if got := skillsAt(dir, ".agents/skills", ".claude/skills"); !maps.Equal(got, want) {
+		t.Errorf("%v\n%s", got, j.Text)
+	}
+}
+
+// TestProfileListBack stops the way back after each change. The list of profiles in the settings goes back too.
+func TestProfileListBack(t *testing.T) {
+	everyCase(t)
+	first, work := pair(only("claude", "unslop"))
+	alone := first
+	alone.Profiles = nil
+	list := "# mine\nprofiles = [\"work\"]\n"
+	for n, stopped := 1, true; stopped; n++ {
+		dir := home(t, map[string]string{claudeFile: mine})
+		file := config.Path(dir)
+		write(t, file, "# mine\n")
+		apply(t, dir, alone, "")
+		do(t, func() (*Job, error) {
+			j, err := Plan(dir, first, "", work)
+			write(t, file, list) // as pf does before the run
+			return j, err
+		})
+		do(t, func() (*Job, error) {
+			j, err := Plan(dir, alone, "")
+			write(t, file, "# mine\nprofiles = []\n")
+			return j, err
+		})
+		if stopped = cut(t, n, func() (*Job, error) { return Undo(dir) }); stopped && open(t, dir) != "" {
+			resume(t, dir)
+		}
+		if now := text(file); now != list || !strings.Contains(text(dir+"/"+workClaude), "--profile work") {
+			t.Errorf("stopped at %d: %s", n, now)
+		}
+	}
+}
+
 // TestProfileFolderThere: pf uses a folder that it did not make only after a yes.
 func TestProfileFolderThere(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine, workClaude: loose, ".claude-work/login": "x"})
@@ -282,7 +362,7 @@ func TestProfileRulesShared(t *testing.T) {
 	os.Symlink(dir+"/"+claudeRules, dir+"/.claude-work/CLAUDE.md")
 	first, work := pair(config.Config{Harnesses: config.Names{"claude"}, Instructions: config.Instructions{Enabled: true}})
 	work.Adopt = true
-	applyBoth(t, dir, first, work).has(t, string(Shared))
+	applyBoth(t, dir, first, work).has(t, string(Shared), "note: through a link, this is the same file as that of Claude Code.")
 	if now := text(dir + "/" + claudeRules); strings.Count(now, "pathfinder:begin") != 1 {
 		t.Error(now)
 	}
@@ -308,6 +388,17 @@ func TestProfileFromInside(t *testing.T) {
 		t.Error(j.Text)
 	}
 	same(t, "from inside", tree(t, dir), want)
+
+	// Such a session can also remove its own profile.
+	first, work = pair(only("claude,codex", "unslop"))
+	first.Instructions.Enabled, work.Instructions.Enabled = true, true
+	applyBoth(t, dir, first, work)
+	alone := first
+	alone.Profiles = nil
+	apply(t, dir, alone, "")
+	if text(dir+"/"+workClaude) != "" || text(dir+"/.claude-work/CLAUDE.md") != "" || text(dir+"/.claude-work/skills/unslop/SKILL.md") != "" || !strings.Contains(text(dir+"/"+claudeFile), "pf hook") {
+		t.Error("the profile is still there")
+	}
 
 	// Before there was a profile, that was how to add pf to such a folder.
 	dir = home(t, map[string]string{claudeFile: mine, workClaude: loose})

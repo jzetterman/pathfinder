@@ -351,7 +351,8 @@ type request struct {
 	only                 string // the one part to put back
 	program              bool   // this pf also takes the place of the one that is there
 
-	adopt bool // a profile can use a folder that was there before it
+	adopt   bool   // a profile can use a folder that was there before it
+	profile string // the only one for which adopt counts, or "" for each
 
 	// For a run that also changes settings.
 	saves bool
@@ -366,6 +367,7 @@ type request struct {
 type saving struct {
 	profile       string // "" is the file for every profile
 	path, target  string // target is the real file, behind any link
+	there         bool
 	before, after string
 }
 
@@ -375,9 +377,43 @@ func (c cli) saving(profile string) (file saving, err error) {
 	if profile != "" {
 		file.path = config.ProfilePath(c.home, profile)
 	}
-	file.before, file.target, _, err = edit.Read(file.path)
+	file.before, file.target, file.there, err = edit.Read(file.path)
 	file.after = file.before
+	if _, shared, _, _ := edit.Read(config.Path(c.home)); err == nil && profile != "" && file.target == shared {
+		err = fmt.Errorf("%s leads to the settings that every profile shares. Remove that link, since the file is for what differs in one profile", c.short(file.path))
+	}
 	return file, err
+}
+
+// watch adds the settings files that a run does not change, so that its plan and its last check cover each of them.
+func (c cli) watch(run *request) error {
+	shared, _ := c.load("", run.unsaved()) // the plan reports a mistake in it
+	for _, name := range append([]string{"", config.DefaultProfile}, shared.Profiles...) {
+		if slices.ContainsFunc(run.files, func(file saving) bool { return file.profile == name }) {
+			continue
+		}
+		file, err := c.saving(name)
+		if err != nil {
+			return err
+		}
+		run.files = append(run.files, file)
+	}
+	return nil
+}
+
+// takeBack puts the settings files back as they were, after a run that did not start.
+func (run request) takeBack() (err error) {
+	for _, file := range run.files {
+		now, target, _, readErr := edit.Read(file.path)
+		switch {
+		case file.before == file.after || readErr != nil || now != file.after || target != file.target:
+		case file.there:
+			err = errors.Join(err, edit.Write(file.target, file.before))
+		default:
+			err = errors.Join(err, edit.Remove(file.target))
+		}
+	}
+	return err
 }
 
 // unsaved gives the texts of the settings files after the run, also of those that stay as they were. So the plan is about
@@ -427,7 +463,7 @@ func (c cli) do(run request) error {
 			return nil, err // a plan from half the settings would mislead
 		}
 		for i := range all {
-			all[i].Adopt = run.adopt
+			all[i].Adopt = run.adopt && (run.profile == "" || run.profile == all[i].Name())
 		}
 		plan := func() (*setup.Job, error) { return setup.Plan(c.home, all[0], only, all[1:]...) }
 		if !run.program {
@@ -456,6 +492,11 @@ func (c cli) do(run request) error {
 			return err
 		}
 	}
+	if run.saves {
+		if err := c.watch(&run); err != nil {
+			return err
+		}
+	}
 	job, err := build()
 	if err != nil {
 		return err
@@ -471,9 +512,10 @@ func (c cli) do(run request) error {
 		answer = strings.ToLower(strings.TrimSpace(answer))
 		return answer == "y" || answer == "yes", answer
 	}
-	if len(job.Waiting) > 0 && run.saves && !run.preview {
+	waiting := slices.DeleteFunc(slices.Clone(job.Waiting), func(f setup.Folder) bool { return run.profile != "" && f.Profile != run.profile })
+	if len(waiting) > 0 && run.saves && !run.preview {
 		var folders []string
-		for _, folder := range job.Waiting {
+		for _, folder := range waiting {
 			folders = append(folders, fmt.Sprintf("  %s, for the profile %s\n", c.short(folder.Path), folder.Profile))
 		}
 		there := "This was there before the profile, and pf did not make it:\n" + strings.Join(folders, "")
@@ -487,6 +529,9 @@ func (c cli) do(run request) error {
 				if job, err = build(); err != nil {
 					return err
 				}
+			} else if run.must {
+				fmt.Fprintln(c.out, "Nothing changed.")
+				return nil
 			}
 			fmt.Fprintln(c.out)
 		case run.must:
@@ -613,6 +658,9 @@ func (c cli) do(run request) error {
 	}
 	now.Forget = forget
 	if err := now.Do(); err != nil {
+		if open, cut := setup.Cut(c.home); run.saves && cut == nil && open == "" { // it did not start, so there is nothing to finish
+			err = errors.Join(err, run.takeBack())
+		}
 		return err
 	}
 	if left := approvals.Settle(); left != "" {
@@ -622,7 +670,7 @@ func (c cli) do(run request) error {
 		if err := c.save(picks); err != nil { // what the plan showed, also if a harness has a newer one by now
 			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
 		}
-	} else if command == setup.Apply && (!now.Upgrades() || setup.Applied(c.home)) {
+	} else if command == setup.Apply && (!now.Upgrades() || setup.Applied(c.home)) || job.Profiles && setup.Applied(c.home) {
 		if picks, err := c.models(""); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
 		} else if text := picks.lines(func(r *models.Report) bool { return r.Changed }); text != "" {

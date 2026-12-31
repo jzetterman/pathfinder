@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jzetterman/pathfinder/internal/config"
+
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -109,6 +111,12 @@ func fakeCodex() {
 			fmt.Println(`{"method":"configWarning","params":{}}`)
 			fmt.Printf(`{"id":%v,"method":"a/request","params":{}}`+"\n", m.ID)
 			switch mode {
+			case "someone types": // a person changes the settings while pf waits for Codex
+				path := config.Path(os.Getenv("HOME"))
+				if text := readFile(path); !strings.Contains(text, "style") {
+					os.WriteFile(path, []byte(text+"[instructions]\nstyle = \"new\"\n"), 0o600)
+				}
+				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": codexHooks()}}}
 			case "one short":
 				some := slices.DeleteFunc(codexHooks(), func(h map[string]any) bool { return strings.Contains(h["command"].(string), "guard") })
 				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": some}}}

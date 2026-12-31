@@ -344,8 +344,13 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 	}
 	_, err = os.Stat(filepath.Dir(f.Target))
 	anew := errors.Is(err, fs.ErrNotExist) // the user deleted all that the harness had
+	var mixed []string
 	for _, name := range shelf.names {
 		if only != "" && only != h.id()+"/"+name {
+			continue
+		}
+		if !shelf.t3 && name != extension && p.mixes(h, f.Target, name) {
+			mixed = append(mixed, name)
 			continue
 		}
 		at := filepath.Join(f.Target, name)
@@ -429,6 +434,9 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 				delete(notes, at)
 			}
 		}
+	}
+	if len(mixed) > 0 {
+		f.Hint = "through a link, this is also a folder of another profile. So pf leaves out what that one does not have: " + strings.Join(mixed, ", ")
 	}
 	return f, changes
 }

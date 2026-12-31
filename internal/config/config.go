@@ -174,10 +174,11 @@ func Path(home string) string { return filepath.Join(home, ".config/pathfinder/c
 // Load reads the settings that every profile shares. A missing file gives the defaults, and so does one that does
 // not parse. The error says what is wrong and which rules apply, so the caller can go on
 // and still show it.
-func Load(home string) (Config, error) { return load(Default(), "default", Path(home), nil) }
+func Load(home string) (Config, error) { return load(Default(), "default", Path(home), nil, "") }
 
-// load lays the settings of one file over base. unsaved has the text of a file that is not saved yet, by its path.
-func load(base Config, rules, path string, unsaved map[string]string) (Config, error) {
+// load lays the settings of one file over base. unsaved has the text of a file that is not saved yet, by its path. shared
+// is the file for every profile, when this one is for one profile. Some settings go only there.
+func load(base Config, rules, path string, unsaved map[string]string, shared string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if text, ok := unsaved[path]; ok {
 		data, err = []byte(text), nil
@@ -189,6 +190,16 @@ func load(base Config, rules, path string, unsaved map[string]string) (Config, e
 	c := base
 	if err == nil {
 		c, wrong, err = parse(base, data)
+	}
+	if shared != "" && err == nil {
+		var there map[string]any
+		_ = toml.Unmarshal(data, &there)
+		_, one := there["t3"]
+		_, two := there["profiles"]
+		if one || two { // also with the same value, which would be another one after a change of the shared file
+			wrong = append(wrong, "t3 and profiles are not settings of one profile. Put them in "+shared)
+			c.T3, c.Profiles = base.T3, base.Profiles
+		}
 	}
 	if err != nil {
 		return base, fmt.Errorf("%s: %w. The %s rules apply until you fix it", path, err, rules)

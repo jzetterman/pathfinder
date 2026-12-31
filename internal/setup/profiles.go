@@ -132,6 +132,9 @@ func withGone(all []config.Config, notes Notes, skills skillNotes) []config.Conf
 	for _, name := range gone {
 		all = append(all, config.Config{Profile: name})
 	}
+	for i := range all { // in a session of one that is gone, the harness's variable still names that one's folder
+		all[i].Profiles = slices.Concat(all[i].Profiles, gone)
+	}
 	return all
 }
 
@@ -196,13 +199,18 @@ const sharedSkills = ".agents/skills"
 func (h harness) shares() bool { return h.name != "claude" && h.name != "hermes" }
 
 // common reports whether a skill goes in the shared folder. Every profile reads that one, so it gets only a skill that is
-// the same in each of them. What only added profiles have stays out of it.
+// the same in each of them, also in one whose folder pf leaves alone. What only added profiles have stays out of it, and so
+// does a skill of which an added profile has the user's own version: that one would get both.
 func (p *planner) common(name string) bool {
 	var wanted []content
 	first := false // the default profile reads the folder
 	for _, cfg := range p.all {
-		if !slices.ContainsFunc(p.harnesses(cfg), func(h harness) bool { return h.shares() && h.chosen(p.home, cfg) }) {
+		readers := slices.DeleteFunc(in(cfg), func(h harness) bool { return !h.shares() || !h.chosen(p.home, cfg) })
+		if len(readers) == 0 {
 			continue
+		}
+		if slices.ContainsFunc(readers, func(h harness) bool { return p.theirs(h, name) }) {
+			return false
 		}
 		first = first || cfg.Profile == ""
 		var want content
@@ -212,6 +220,33 @@ func (p *planner) common(name string) bool {
 		wanted = append(wanted, want)
 	}
 	return len(wanted) == 0 || first && !slices.ContainsFunc(wanted, func(want content) bool { return !want.same(wanted[0]) })
+}
+
+// theirs reports whether an added profile has the user's own version of a skill in the harness's own folder.
+func (p *planner) theirs(h harness, name string) bool {
+	if h.profile == "" {
+		return false
+	}
+	at, err := edit.Real(filepath.Join(h.root(p.home), "skills", name))
+	if shared, _ := edit.Real(filepath.Join(p.home, sharedSkills, name)); err != nil || at == shared || p.skills[at] != nil {
+		return false
+	}
+	now, err := look(at)
+	return err != nil || now != nil && !now.same(h.shipped(p.home, name))
+}
+
+// mixes reports whether this folder of an added profile is also that of another profile, through a link, and the other one
+// does not have the same skill.
+func (p *planner) mixes(h harness, folder, name string) bool {
+	return h.profile != "" && slices.ContainsFunc(p.all, func(cfg config.Config) bool {
+		return cfg.Profile != h.profile && slices.ContainsFunc(in(cfg), func(other harness) bool {
+			reads := other.chosen(p.home, cfg) && slices.ContainsFunc(other.skillDirs(p.home), func(dir string) bool {
+				real, err := edit.Real(filepath.Join(dir, skillFile))
+				return err == nil && filepath.Dir(real) == folder
+			})
+			return reads && !(slices.Contains(skillsOn(p.home, cfg), name) && other.shipped(p.home, name).same(h.shipped(p.home, name)))
+		})
+	})
 }
 
 // wants reports whether the settings still name a skill that pf has put at this place. An extension is always on, but for T3 Code.

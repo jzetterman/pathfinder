@@ -113,7 +113,7 @@ func (d doc) chosen(home string, cfg config.Config) bool {
 
 // of gives the file of the same kind that belongs to the note's harness.
 func (d doc) of(note *Note) doc {
-	d.harness = called(note.Harness, note.Profile)
+	d.harness = called(note.Harness, note.Profile, d.others...)
 	return d
 }
 
