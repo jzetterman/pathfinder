@@ -144,8 +144,10 @@ func tool(title string) string {
 // start tells how to use a new profile.
 func (c cli) start(cfg config.Config) string {
 	var lines strings.Builder
+	inT3 := false
 	for _, place := range setup.Places(c.home, cfg) {
 		if place.Chosen {
+			inT3 = inT3 || setup.T3Driver(place.Name) != ""
 			fmt.Fprintf(&lines, "  pf %s %s\n", place.Name, cfg.Profile)
 		}
 	}
@@ -153,7 +155,7 @@ func (c cli) start(cfg config.Config) string {
 		return ""
 	}
 	text := "To start an agent in this profile. It asks you to sign in the first time:\n" + lines.String()
-	if !cfg.T3 && setup.T3(c.home) {
+	if inT3 && !cfg.T3 && setup.T3(c.home) {
 		text += "To choose it in T3 Code too: pf configure --t3\n"
 	}
 	return text

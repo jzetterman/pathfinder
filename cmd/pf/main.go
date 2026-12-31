@@ -31,8 +31,8 @@ const usage = `usage: pf COMMAND
       --harness LIST     antigravity,claude,codex,grok,hermes,pi; auto is each one that pf finds
       --skill LIST       turn these on; all is every skill
       --no-skill LIST    turn these off
-      --t3               also in T3 Code: for Antigravity, which has a folder of its own there, and an entry for Claude Code
-                         and Codex in each added profile; --no-t3 takes that out
+      --t3               also in T3 Code: for Antigravity, which has a folder of its own there, and an entry for the
+                         Claude Code and the Codex of each added profile; --no-t3 takes that out
       --guard NAME=VALUE such as root=pkexec,signing=on
       --model JOB=MODEL  such as review="codex/sol high"
       --name NAME        yours, for agents to read; also --timezone and --style, which is how they should write
@@ -696,7 +696,7 @@ func (c cli) do(run request) error {
 	case !idle:
 		fmt.Fprintln(c.out, "Done.")
 	}
-	if run.back && job.Changes > 0 { // without changes, a rollback undoes an older run
+	if run.back && job.Recorded() { // if not, a rollback undoes an older run
 		fmt.Fprintln(c.out, "To take this out of your harnesses again: pf rollback")
 	}
 	c.command(run)

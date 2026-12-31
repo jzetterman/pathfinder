@@ -186,13 +186,21 @@ func TestWizardAsksAboutProfilesInT3(t *testing.T) {
 	os.Mkdir(home+"/.grok", 0o755)
 	tryAll(t, home, []try{{"install --harness claude,grok --yes", "", "Done.", ""},
 		{"profile add work --yes", "", "  pf claude work\n  pf grok work\nTo choose it in T3 Code too: pf configure --t3\n", ""}})
+	tryAll(t, home, []try{{"profile add solo --yes", "", "Done.", ""}, {"config set harnesses grok --profile solo", "", "to set up these", ""}})
+	if out, err := pf(home, "profile add solo --yes", ""); err != nil || !strings.Contains(out, "pf grok solo") || strings.Contains(out, "To choose it in T3") {
+		t.Errorf("only Grok in the profile: %v\n%s", err, out)
+	}
+	tryAll(t, home, []try{{"profile remove solo --yes", "", "Done.", ""}})
 	if out, err := wizard(home, "1 1 n"); err != nil || !strings.Contains(out, question) || !strings.Contains(out, entries) {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if out, err := wizard(home, "2 1 0 0 0 1 1 1 1 n"); err != nil || strings.Contains(out, question) {
 		t.Errorf("only Grok: %v\n%s", err, out)
 	}
-	tryAll(t, home, []try{{"configure --t3 --yes", "", entries, ""}, {"profile add play --yes", "", "claude-play", ""}})
+	if out, err := wizard(home, "1 1 y"); err != nil || !strings.Contains(out, entries) || !strings.Contains(out, "Done.") || strings.Contains(out, "pf rollback") {
+		t.Errorf("a rollback would undo the run before: %v\n%s", err, out)
+	}
+	tryAll(t, home, []try{{"configure --no-t3 --yes", "", entries, ""}, {"configure --t3 --yes", "", entries, ""}, {"profile add play --yes", "", "claude-play", ""}})
 	if out, err := pf(home, "profile add last --yes", ""); err != nil || strings.Contains(out, "To choose it in T3") {
 		t.Errorf("%v\n%s", err, out)
 	}

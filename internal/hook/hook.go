@@ -141,6 +141,7 @@ func (h *Hook) guard(e Event) Result {
 
 // Event is the part of a harness's JSON that the hooks use.
 type Event struct {
+	Tool    string
 	Cwd     string
 	Session string
 	Prompt  string
@@ -163,6 +164,7 @@ func readEvent(data []byte) (e Event, err error) {
 		Cwd     string `json:"cwd"`
 		Session string `json:"session_id"`
 		Prompt  any    `json:"prompt"`
+		Tool    any    `json:"tool_name"`
 		Input   any    `json:"tool_input"`
 		Reason  any    `json:"reason"`
 	}
@@ -172,12 +174,14 @@ func readEvent(data []byte) (e Event, err error) {
 		}
 	}
 	e = Event{Cwd: raw.Cwd, Session: raw.Session}
+	e.Tool, _ = raw.Tool.(string)
 	e.Prompt, _ = raw.Prompt.(string)
 	e.Input, _ = raw.Input.(map[string]any)
 	e.Reason, _ = raw.Reason.(string)
 	// Grok sends a call to an MCP tool as {"tool_name": NAME, "tool_input": what the tool gets}. With another field
 	// next to these, it is not that, and no call can hide the field this way.
 	if inner, ok := e.Input["tool_input"].(map[string]any); ok && len(e.Input) == 2 && e.Input["tool_name"] != nil {
+		e.Tool, _ = e.Input["tool_name"].(string)
 		e.Input = inner
 	}
 	if e.Cwd == "" {

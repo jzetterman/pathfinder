@@ -1070,6 +1070,9 @@ func (j *Job) do() error {
 	return do(edit.Remove(path(runFile)))
 }
 
+// Recorded reports whether a rollback undoes this run. For one that only changes entries in T3 Code, it does not.
+func (j *Job) Recorded() bool { return len(j.record.Files)+len(j.record.Skills) > 0 }
+
 // Left gives the files that still call pf after an uninstall, such as with a hook that the
 // user changed.
 func (j *Job) Left() (paths []string) {
@@ -1122,6 +1125,9 @@ func (j *Job) clean(do func(error) error) error {
 	}
 	defer func() { j.cleaned = true }()
 	for _, name := range []string{"models.md", "models.json", modelsFolder, notesFile, runFile, lastFile, programs, t3Folder, "lock"} {
+		if name == t3Folder && t3Needs(j.home) { // the plan told why the entries stay, and the next uninstall finds them
+			continue
+		}
 		if name == programs || name == modelsFolder || name == t3Folder {
 			if err := do(os.RemoveAll(state(j.home, name))); err != nil {
 				return err

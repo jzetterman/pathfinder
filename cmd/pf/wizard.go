@@ -370,7 +370,7 @@ func modelPage(c cli, a *answers, cfg config.Config) *huh.Group {
 func t3Page(_ cli, a *answers, _ config.Config) *huh.Group {
 	return huh.NewGroup(huh.NewSelect[bool]().
 		Title("Also set up T3 Code?").
-		Description("T3 Code gives Antigravity a folder of its own, without your hooks and skills. With yes, pf adds its plugin\nthere too. If you add profiles, each one also gets an entry in T3 Code for Claude Code and for Codex.\nYour other agents need nothing more there.").
+		Description("T3 Code gives Antigravity a folder of its own, without your hooks and skills. With yes, pf adds its plugin\nthere too. If you add profiles, the Claude Code and the Codex of each one also get an entry in T3 Code.\nYour other agents need nothing more there.").
 		Options(huh.NewOption("yes", true), huh.NewOption("no", false)).Value(&a.t3))
 }
 

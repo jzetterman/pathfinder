@@ -323,3 +323,52 @@ func TestEntriesAfterAStop(t *testing.T) {
 		isIDs(t, fmt.Sprint("stopped at ", n), dir, "claudeAgent_work")
 	}
 }
+
+// TestEntriesElsewhere: pf still finds its entries when T3CODE_HOME is gone, or the file cannot be read for a while.
+func TestEntriesElsewhere(t *testing.T) {
+	on := withT3("claude,codex")
+	file := func(dir string) string { return dir + "/there/userdata/settings.json" }
+	start := func() string {
+		dir := home(t, map[string]string{"there/userdata/settings.json": theirs})
+		t.Setenv("T3CODE_HOME", dir+"/there")
+		applyFor(t, dir, on).has(t, "T3 Code: ~/there/userdata/settings.json")
+		t.Setenv("T3CODE_HOME", "")
+		return dir
+	}
+	dir := start()
+	if j := applyFor(t, dir, on); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+	applyFor(t, dir, strings.Replace(on, "t3 = true", "t3 = false", 1)).has(t, "T3 Code: ~/there")
+	if text(file(dir)) != theirs {
+		t.Error("off:", text(file(dir)))
+	}
+	dir = start()
+	if uninstall(t, dir); text(file(dir)) != theirs {
+		t.Error("uninstall:", text(file(dir)))
+	}
+	os.RemoveAll(dir + "/there")
+	applyFor(t, dir, on)
+	if _, err := os.Stat(dir + "/there"); err == nil {
+		t.Error("pf made the folder of a T3 Code that is gone")
+	}
+
+	dir = start()
+	good := text(file(dir))
+	write(t, file(dir), good+"oops")
+	if j := uninstall(t, dir); !j.Skipped {
+		t.Error(j.Text)
+	}
+	if _, err := os.Stat(t3Links(dir) + "/claude-work"); err == nil {
+		t.Error("the program should be a link to nothing here")
+	} else if _, err := os.Readlink(t3Links(dir) + "/claude-work"); err != nil {
+		t.Error("an entry has no link any more")
+	}
+	write(t, file(dir), good)
+	if j := uninstall(t, dir); j.Skipped || text(file(dir)) != theirs {
+		t.Error(j.Text, text(file(dir)))
+	}
+	if left, _ := os.ReadDir(state(dir, "")); len(left) > 0 {
+		t.Error("left", left)
+	}
+}

@@ -177,12 +177,14 @@ Each of them needs `--yes` when there is no terminal to ask in.
 works in its threads too. Only Antigravity gets a folder of its own there: with your instructions, and without your hooks
 and most skills. `pf install --t3` adds the plugin to that folder too, with your chosen skills in it.
 
-With `--t3`, each [profile](#profiles) that you added also gets two entries in T3 Code: one for Claude Code and one for
-Codex, such as `Claude Code (work)`. You choose one like any other agent there, and it uses the account of that profile. The
-wizard asks about T3 Code when it is here, and you have Antigravity or a profile. Later, use `pf configure --t3`.
+With `--t3`, the Claude Code and the Codex of each [profile](#profiles) that you added also get an entry in T3 Code, such as
+`Claude Code (work)`. You choose one like any other agent there, and it uses the account of that profile. The wizard asks
+about T3 Code when it is here, and you have Antigravity or a profile. Later, use `pf configure --t3`.
 
 - `pf` changes only its own entries in T3 Code's settings. Name, color and the switch that turns one off are yours. If you
-  delete one, `pf apply` puts it back. If you have an entry for that account already, `pf` adds none.
+  delete one, `pf apply` puts it back. If you have an entry for that account already, `pf` adds none. If you copy
+  one of `pf`'s, the copy starts through `pf` too, so both go when you remove the profile.
+- The entries follow your settings, and not the last run. So `pf rollback` does not undo `--t3` for them. Use `--no-t3`.
 - An entry starts the agent as `pf claude work` does, see [what keeps them apart](#what-keeps-them-apart). T3 Code's own
   variables for the agent stay. A variable that you add to the entry and that is about the account does not reach the agent.
   Put it in the agent's own settings.

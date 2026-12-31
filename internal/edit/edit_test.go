@@ -57,6 +57,30 @@ func TestAddJSON(t *testing.T) {
 	}
 }
 
+func TestEmptyKey(t *testing.T) {
+	if got, err := AddJSON(`{"a": 1}`, []string{""}, 2); err != nil || got != `{"a": 1, "": 2}` {
+		t.Error(got, err)
+	}
+}
+
+// TestWriteIf: a file that an app saves at the last moment stays as the app left it.
+func TestWriteIf(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/file"
+	os.WriteFile(path, []byte("old"), 0o600)
+	done, err := WriteIf(path, "pf", func() bool { os.WriteFile(path, []byte("app"), 0o600); return false })
+	if text, _ := os.ReadFile(path); done || err != nil || string(text) != "app" {
+		t.Error(done, err, string(text))
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Error("left", left)
+	}
+	done, err = WriteIf(path, "pf", func() bool { return true })
+	if text, _ := os.ReadFile(path); !done || err != nil || string(text) != "pf" {
+		t.Error(done, err, string(text))
+	}
+}
+
 func FuzzAppendJSON(f *testing.F) {
 	f.Add("{\n  \"hooks\": {\"Stop\": [ {\"a\": \"]\"} ]}, \"b\": [1, 2]\n}")
 	f.Fuzz(func(t *testing.T, text string) {

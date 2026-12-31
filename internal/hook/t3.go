@@ -15,6 +15,9 @@ func (g *guard) checkT3(e Event) string {
 	if !g.cfg.Profiles || g.profile == config.DefaultProfile && len(g.added) == 0 {
 		return ""
 	}
+	if strings.HasPrefix(e.Tool, "mcp__") && !strings.HasPrefix(e.Tool, "mcp__t3") { // a tool of another server
+		return ""
+	}
 	calls := []map[string]any{e.Input}
 	threads, _ := e.Input["threads"].([]any) // of create_threads
 	for _, thread := range threads {
@@ -48,7 +51,7 @@ func (g *guard) entry(id, driver, machine string) string {
 	entries, here := setup.T3Entries(g.home, g.added)
 	var own []string
 	for name, e := range entries {
-		if e.Profile == g.profile {
+		if e.Profile == g.profile && !e.Off {
 			own = append(own, name)
 		}
 	}
@@ -59,7 +62,7 @@ func (g *guard) entry(id, driver, machine string) string {
 	}
 	if id == "" { // T3 takes the first one that works, and that of the session if it is the same agent
 		for _, e := range entries {
-			if e.Driver == driver && e.Profile != g.profile && e.Profile != "" && setup.T3Driver(g.agent) != driver {
+			if e.Driver == driver && !e.Off && e.Profile != g.profile && e.Profile != "" && setup.T3Driver(g.agent) != driver {
 				return fmt.Sprintf("Blocked: this session is in the profile %s, and with only driverKind, T3 Code can take an agent of the profile %s, with its account. %s", g.profile, e.Profile, advice)
 			}
 		}

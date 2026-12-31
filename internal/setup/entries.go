@@ -16,8 +16,8 @@ import (
 
 // T3 Code has an entry for each account of an agent. With t3 on, pf gives each added profile one for Claude Code and one
 // for Codex. T3 starts a program by its path and without arguments, so an entry names a link to pf that tells the agent and
-// the profile, such as claude-work. The links are in pf's own folder, and that tells which entries are pf's. So there is
-// nothing to write down: at the end of a run, the entries follow from the settings.
+// the profile, such as claude-work. The links are in pf's own folder, and that tells which entries are pf's. So a run does
+// not write down what it does to them: at its end, they follow from the settings.
 
 // t3Drivers are the names that T3 Code has for the agents. Grok is off there for everybody.
 var t3Drivers = []struct{ harness, driver string }{{"claude", "claudeAgent"}, {"codex", "codex"}}
@@ -42,9 +42,35 @@ type account struct{ harness, profile string }
 
 func (a account) name() string { return a.harness + "-" + a.profile }
 
-const t3Folder = "t3"
+const (
+	t3Folder = "t3"
+	t3List   = "t3/files" // the settings files with entries of pf's, since T3CODE_HOME can be gone in the next run
+)
 
 func t3Links(home string) string { return state(home, t3Folder) }
+
+// t3Files gives the settings files of T3 Code: the one here, and those in which pf has put entries before.
+func t3Files(home string) (paths []string) {
+	if T3(home) {
+		paths = append(paths, filepath.Join(t3Data(home), "settings.json"))
+	}
+	before, _ := os.ReadFile(state(home, t3List))
+	for path := range strings.Lines(string(before)) {
+		path = strings.TrimSuffix(path, "\n")
+		if _, err := os.Stat(path); err == nil && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// t3Needs reports whether T3 Code still has an entry that starts through one of pf's links, or may have one.
+func t3Needs(home string) bool {
+	return slices.ContainsFunc(t3Files(home), func(path string) bool {
+		text, _, _, err := edit.Read(path)
+		return err != nil || strings.Contains(text, t3Links(home)+"/")
+	})
+}
 
 // Linked tells which agent in which profile a program starts that is one of pf's links for T3 Code.
 func Linked(home, program string) (harness, profile string, ok bool) {
@@ -74,8 +100,9 @@ func accounts(home string, all []config.Config, notes Notes) (want []account) {
 
 // entry is the part of one of T3 Code's entries that tells whose account it uses.
 type entry struct {
-	Driver string `json:"driver"`
-	Config struct {
+	Driver  string `json:"driver"`
+	Enabled *bool  `json:"enabled"`
+	Config  struct {
 		Program string `json:"binaryPath"`
 		Home    string `json:"homePath"`
 		Shadow  string `json:"shadowHomePath"` // of Codex: only the account is from there
@@ -122,8 +149,11 @@ func (e entry) owner(home string, added []string) string {
 }
 
 // Entry is one of T3 Code's entries: the name of the agent there, and the profile whose account it uses, or "" when pf
-// cannot tell.
-type Entry struct{ Driver, Profile string }
+// cannot tell. Off is one that the user has turned off.
+type Entry struct {
+	Driver, Profile string
+	Off             bool
+}
 
 // T3Entries gives T3 Code's entries by their ids, and its id for this machine.
 func T3Entries(home string, added []string) (all map[string]Entry, machine string) {
@@ -131,10 +161,10 @@ func T3Entries(home string, added []string) (all map[string]Entry, machine strin
 	there, _ := readEntries(text)
 	all = map[string]Entry{}
 	for _, d := range t3Drivers { // T3 has these also without a line in the file
-		all[d.driver] = Entry{d.driver, config.DefaultProfile}
+		all[d.driver] = Entry{Driver: d.driver, Profile: config.DefaultProfile}
 	}
 	for id, e := range there {
-		all[id] = Entry{e.Driver, e.owner(home, added)}
+		all[id] = Entry{e.Driver, e.owner(home, added), e.Enabled != nil && !*e.Enabled}
 	}
 	id, _ := os.ReadFile(filepath.Join(t3Data(home), "environment-id"))
 	return all, strings.TrimSpace(string(id))
@@ -189,24 +219,24 @@ func setEntries(home, text string, want []account) (after string, parts []Part, 
 	return after, parts, err
 }
 
-// entriesFile tells what a run does to T3 Code's entries, or gives nil for nothing.
-func entriesFile(home string, want []account) *File {
-	if !T3(home) {
-		return nil
+// entriesFiles tells what a run does to T3 Code's entries.
+func entriesFiles(home string, want []account) (files []File) {
+	for _, path := range t3Files(home) {
+		f := File{Harness: "t3", Title: "T3 Code", Path: path}
+		text, target, exists, err := edit.Read(path)
+		f.Target, f.New, f.Err = target, !exists, err
+		if err == nil {
+			_, f.Parts, f.Err = setEntries(home, text, want)
+		}
+		if f.Err != nil && len(want) == 0 && err == nil && !strings.Contains(text, t3Links(home)) || f.Err == nil && len(f.Parts) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State == Add }) {
+			f.Hint = entryHint
+		}
+		files = append(files, f)
 	}
-	f := &File{Harness: "t3", Title: "T3 Code", Path: filepath.Join(t3Data(home), "settings.json")}
-	text, target, exists, err := edit.Read(f.Path)
-	f.Target, f.New, f.Err = target, !exists, err
-	if err == nil {
-		_, f.Parts, f.Err = setEntries(home, text, want)
-	}
-	if f.Err != nil && len(want) == 0 && !strings.Contains(text, t3Links(home)) || f.Err == nil && len(f.Parts) == 0 {
-		return nil
-	}
-	if slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State == Add }) {
-		f.Hint = entryHint
-	}
-	return f
+	return files
 }
 
 // t3Rounds is how often pf tries again when T3 Code saves its settings at the same moment.
@@ -214,8 +244,9 @@ const t3Rounds = 3
 
 // doEntries changes T3 Code's entries. T3 can be open: it reads the changed file by itself.
 func doEntries(home string, want []account) error {
-	f := entriesFile(home, want)
-	if f == nil || f.Err != nil { // the plan told why
+	files := entriesFiles(home, want)
+	files = slices.DeleteFunc(files, func(f File) bool { return f.Err != nil }) // the plan told why
+	if len(files) == 0 {
 		return nil
 	}
 	for _, a := range want {
@@ -223,8 +254,29 @@ func doEntries(home string, want []account) error {
 			return err
 		}
 	}
+	if len(want) > 0 {
+		if list := strings.Join(t3Files(home), "\n") + "\n"; !sameText(state(home, t3List), list) {
+			if err := edit.Write(state(home, t3List), list); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range files {
+		if err := writeEntries(home, f.Path, want); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sameText(path, text string) bool {
+	now, err := os.ReadFile(path)
+	return err == nil && string(now) == text
+}
+
+func writeEntries(home, path string, want []account) error {
 	for range t3Rounds {
-		text, target, _, err := edit.Read(f.Path)
+		text, target, _, err := edit.Read(path)
 		if err != nil {
 			return err
 		}
@@ -232,12 +284,16 @@ func doEntries(home string, want []account) error {
 		if err != nil || after == text {
 			return err
 		}
-		if now, _, _, err := edit.Read(f.Path); err != nil || now != text {
-			continue
+		done, err := edit.WriteIf(target, after, func() bool {
+			now, real, _, err := edit.Read(path)
+			return err == nil && now == text && real == target
+		})
+		if done {
+			step()
 		}
-		err = edit.Write(target, after)
-		step()
-		return err
+		if done || err != nil {
+			return err
+		}
 	}
 	return errors.New("T3 Code keeps changing its settings. Close it, and run: pf apply")
 }
@@ -258,15 +314,13 @@ func linkTo(path, target string) error {
 
 // t3 adds to the plan what the run does to T3 Code's entries. want has the accounts that should have one after it.
 func (j *Job) t3(want []account) {
-	f := entriesFile(j.home, want)
-	if f == nil {
-		return
-	}
-	j.files = append(j.files, *f)
-	j.Skipped = j.Skipped || f.Err != nil
-	for _, p := range f.Parts {
-		if p.State == Add || p.State == TakeOut {
-			j.Changes++
+	for _, f := range entriesFiles(j.home, want) {
+		j.files = append(j.files, f)
+		j.Skipped = j.Skipped || f.Err != nil
+		for _, p := range f.Parts {
+			if p.State == Add || p.State == TakeOut {
+				j.Changes++
+			}
 		}
 	}
 }

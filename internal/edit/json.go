@@ -208,7 +208,7 @@ func insert(text string, parent *node, depth int, key string, value any) (string
 	if err != nil {
 		return "", err
 	}
-	if key != "" {
+	if parent.kind == '{' {
 		name, _ := json.Marshal(key)
 		item = string(name) + ": " + item
 	}
