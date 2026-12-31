@@ -256,8 +256,8 @@ func (c cli) change(command string, args []string) error {
 	if run.only != "" && run.program {
 		return errors.New("--overwrite and --program do not go together")
 	}
-	if run.only != "" && !slices.Contains(setup.Parts(), run.only) {
-		return fmt.Errorf("there is no part %q. The parts are: %s", run.only, strings.Join(setup.Parts(), ", "))
+	if run.only != "" && !slices.Contains(setup.Parts(c.home), run.only) {
+		return fmt.Errorf("there is no part %q. The parts are: %s", run.only, strings.Join(setup.Parts(c.home), ", "))
 	}
 	return c.do(run)
 }

@@ -474,7 +474,7 @@ func TestModels(t *testing.T) {
 
 // TestHookNames: pf allows a call for a hook that it does not know, so a wrong name is silent.
 func TestHookNames(t *testing.T) {
-	for _, part := range setup.Parts() {
+	for _, part := range setup.Parts("") {
 		if _, name, _ := strings.Cut(part, "/"); name != "instructions" && name != "pathfinder" && part != "hermes/plugins.enabled" && !slices.Contains(config.SkillNames(), name) && !hook.Known(name) {
 			t.Errorf("pf has no hook %s", name)
 		}

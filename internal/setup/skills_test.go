@@ -28,7 +28,7 @@ func TestSkillTexts(t *testing.T) {
 	}
 	link := regexp.MustCompile(`\]\((?:\./)?([^):#]+)\)`)
 	for _, name := range names {
-		files := called("claude").shipped(name)
+		files := called("claude").shipped("", name)
 		text := files[skillFile]
 		top, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
 		_, about, _ := strings.Cut(top, "description:")

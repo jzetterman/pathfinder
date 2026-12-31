@@ -199,6 +199,7 @@ const (
 	Shared   State = "there already, since another harness reads the same file"
 	Taken    State = "you have your own with this name, so pf leaves it"
 	Covered  State = "Grok gets it from Claude Code"
+	Yours    State = "this is the folder with your own skills, so pf adds nothing to it"
 	Odd      State = "it has files that pf cannot keep a copy of, so pf leaves it"
 )
 

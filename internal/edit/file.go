@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -94,6 +95,24 @@ func WriteNew(target, text string, mode fs.FileMode) error {
 		return err
 	}
 	return syncFolder(target)
+}
+
+// Link puts a link to another file or folder at target, in one step. It can replace a link, and nothing else.
+func Link(to, target string) error {
+	if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink == 0 {
+		return fmt.Errorf("%s is there, and is not a link", target)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := makeFolder(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	temp := filepath.Join(filepath.Dir(target), tempName+strconv.FormatUint(uint64(rand.Uint32()), 10))
+	if err := os.Symlink(to, temp); err != nil {
+		return err
+	}
+	defer os.Remove(temp)
+	return Move(temp, target)
 }
 
 const tempName = ".pf-write-"

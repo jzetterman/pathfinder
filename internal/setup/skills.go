@@ -30,7 +30,8 @@ var skillFiles fs.FS = embedded // a test puts other versions here
 
 const skillFile = "SKILL.md"
 
-// content is a skill: the text of each file, by its path in the skill's folder. A nil one is not there.
+// content is a skill: the text of each file, by its path in the skill's folder. A nil one is not there. One of the
+// user's own is a link, see linked.
 type content map[string]string
 
 func (t content) same(other content) bool { return maps.Equal(t, other) }
@@ -60,12 +61,17 @@ func paths(trees ...content) (all []string) {
 	return slices.Compact(all)
 }
 
-// shipped gives a skill as this pf writes it. An extension can have skills in it.
-func (h harness) shipped(name string, skills ...string) content {
+// shipped gives a skill as this pf writes it. The user's own comes before one of pf's with the same name. An extension
+// can have skills in it.
+func (h harness) shipped(home, name string, skills ...string) content {
 	if len(skills) > 0 {
-		files := h.shipped(name)
+		files := h.shipped(home, name)
 		for _, skill := range skills {
-			for at, text := range h.shipped(skill) {
+			parts := h.shipped(home, skill)
+			if parts[linked] != "" {
+				parts = parts.ownFiles()
+			}
+			for at, text := range parts {
 				files["skills/"+skill+"/"+at] = text
 			}
 		}
@@ -78,6 +84,9 @@ func (h harness) shipped(name string, skills ...string) content {
 		return content{"plugin.json": antigravityManifest, "hooks.json": antigravityHooks}
 	case name == extension:
 		return content{"index.ts": piExtension}
+	}
+	if own := ownSkill(home, name); own != nil {
+		return own
 	}
 	files := content{}
 	root := path.Join("skills", name)
@@ -109,6 +118,9 @@ func look(dir string) (content, error) {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	}
+	if own, ok := lookLink(dir); ok {
+		return own, nil
 	}
 	if err == nil && !info.IsDir() {
 		err = errors.New("it is not a folder")
@@ -313,6 +325,12 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			continue
 		}
 		at := filepath.Join(f.Target, name)
+		if state := inOwn(home, at); state != "" {
+			done[at] = state
+			delete(notes, at)
+			f.Parts = append(f.Parts, Part{name, state})
+			continue
+		}
 		if theirs, err := edit.Real(filepath.Join(home, claudeFolder, "skills", name)); h.name == "grok" && grok.reads[skillCell] &&
 			err == nil && theirs != at { // one in the shared folder would hide this one, also the user's own
 			_, shared := done[at]
@@ -339,7 +357,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			f.Parts = append(f.Parts, Part{name, state})
 			continue
 		}
-		note, want := notes[at], h.shipped(name, shelf.with...)
+		note, want := notes[at], h.shipped(home, name, shelf.with...)
 		now, err := look(at)
 		state := Changed
 		switch {
@@ -350,6 +368,8 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 		case now == nil && note == nil && taken(dirs[1:], name):
 			state = Taken
 		case now == nil && (note == nil || anew || only != "" || shelf.t3): // that folder is T3 Code's, which can make it anew
+			state = Add
+		case now == nil && want[linked] != "" && note.Files[linked] == "": // they took out pf's, and now have their own
 			state = Add
 		case now == nil:
 			state = Gone
@@ -384,7 +404,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 // scripts gives the files of a skill that can run.
 func scripts(dir string, files content) (names []string) {
 	for _, name := range paths(files) {
-		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode()&0o100 != 0 {
+		if info, err := os.Stat(filepath.Join(dir, name)); name != linked && err == nil && info.Mode()&0o100 != 0 {
 			names = append(names, name)
 		}
 	}
@@ -408,7 +428,7 @@ func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
 
 // wanted reports whether the settings still name the skill and its harness. An extension is always on, but for T3 Code.
 func (note *skillNote) wanted(home string, cfg config.Config) bool {
-	return (cfg.T3 || !note.T3) && (note.Name == extension || slices.Contains(cfg.Skills.On(), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
+	return (cfg.T3 || !note.T3) && (note.Name == extension || slices.Contains(skillsOn(home, cfg), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
 }
 
 // stays reports whether a folder has a skill after the run, and whether that is pf's, or was before the user changed
@@ -423,7 +443,7 @@ func (n skillNotes) stays(at, name, home string, cfg config.Config, done map[str
 		}
 	}
 	now, err := look(at)
-	return now != nil || err != nil, n[at] != nil || now != nil && now.same(called("claude").shipped(name))
+	return now != nil || err != nil, n[at] != nil || now != nil && now.same(called("claude").shipped(home, name))
 }
 
 // dropSkills works out how to take out the skills that the settings do not name any more, and adds
@@ -488,13 +508,17 @@ func group(files []File, c skillChange, state State) []File {
 }
 
 // skill carries out one change. Each file is a step, and doing a part of them twice is harmless.
-// SKILL.md comes last on the way in and first on the way out, since a skill without it does not load.
+// SKILL.md comes last on the way in and first on the way out, since a skill without it does not load. A link goes
+// before the files that take its place, and comes when those that were there are gone.
 func (j *Job) skill(c skillChange, do func(error) error) error {
 	if j.undo {
 		c = c.turned()
 	}
-	for _, name := range append(paths(c.Before, c.After), skillFile) {
-		edit.Sweep(filepath.Join(c.Target, name))
+	edit.Sweep(c.Target)
+	if _, link := lookLink(c.Target); !link { // behind that are the user's own files
+		for _, name := range append(paths(c.Before, c.After), skillFile) {
+			edit.Sweep(filepath.Join(c.Target, name))
+		}
 	}
 	place, err := edit.Real(c.Target) // the user can have moved the folder above it since the plan of a rollback
 	if err != nil {
@@ -508,6 +532,10 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		order := func(name string) int {
 			_, stays := c.After[name]
 			switch {
+			case name == linked && stays:
+				return 3
+			case name == linked:
+				return -1
 			case name == skillFile:
 				return 1
 			case stays:
@@ -519,13 +547,22 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		for _, name := range names {
 			text, stays := c.After[name]
 			had, there := now[name]
+			if name == linked {
+				if text != had {
+					c.sweep()
+					if err := do(relink(place, had, text)); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			file := filepath.Join(c.Target, name)
 			at, real, exists, err := edit.Read(file)
 			switch {
 			case stays == there && text == had:
 				continue
 			case err == nil && (exists != there || at != had || real != filepath.Join(place, name)):
-				err = fmt.Errorf("%s changed while pf ran", file)
+				err = changedNow(file)
 			case err != nil:
 			case stays:
 				err = edit.Write(file, text)
@@ -547,12 +584,28 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			}
 		}
 	}
-	var dirs []string // the empty ones go, also those from a run that was cut off
+	c.sweep()
+	for _, dir := range c.Folders {
+		removeEmpty(dir)
+	}
+	return nil
+}
+
+func changedNow(path string) error { return fmt.Errorf("%s changed while pf ran", path) }
+
+// sweep removes the empty folders of a skill, also those from a run that was cut off. When the whole folder goes, so
+// does what a program made in it by itself.
+func (c skillChange) sweep() {
+	link := c.After[linked] != ""
+	var dirs []string
 	_ = filepath.WalkDir(c.Target, func(at string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			dirs = append(dirs, at)
 		}
-		if err == nil && c.After == nil && filepath.Base(filepath.Dir(at)) == pythonCache && cacheFile.MatchString(d.Name()) {
+		if err == nil && link && d.Name() == ".DS_Store" {
+			_ = edit.Remove(at)
+		}
+		if err == nil && (c.After == nil || link) && filepath.Base(filepath.Dir(at)) == pythonCache && cacheFile.MatchString(d.Name()) {
 			source, _ := filepath.Rel(c.Target, filepath.Join(filepath.Dir(filepath.Dir(at)), cacheFile.ReplaceAllString(d.Name(), "$1.py")))
 			if _, ours := c.Before[filepath.ToSlash(source)]; ours { // Python made it from a file that goes too
 				_ = edit.Remove(at)
@@ -561,10 +614,13 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		return nil
 	})
 	slices.Reverse(dirs) // so what is in a folder comes before the folder
-	for _, dir := range append(dirs, c.Folders...) {
-		if info, err := os.Lstat(dir); err == nil && info.IsDir() {
-			_ = edit.Remove(dir) // fails when something is in it
-		}
+	for _, dir := range dirs {
+		removeEmpty(dir)
 	}
-	return nil
+}
+
+func removeEmpty(dir string) {
+	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+		_ = edit.Remove(dir) // fails when something is in it
+	}
 }

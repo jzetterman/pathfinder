@@ -1,0 +1,316 @@
+package setup
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const own = "/" + OwnSkills + "/"
+
+// links gives where each link outside pf's own folder goes.
+func links(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSymlink != 0 {
+			to, _ := os.Readlink(path)
+			out[strings.TrimPrefix(path, dir)] = strings.TrimPrefix(to, dir)
+		}
+		return err
+	})
+	return out
+}
+
+// sameHome compares the files and the links.
+func sameHome(t *testing.T, what, dir string, files, to map[string]string) {
+	t.Helper()
+	same(t, what, tree(t, dir), files)
+	same(t, what+", links", links(t, dir), to)
+}
+
+// TestOwnSkills: each harness gets a link to a skill of the user's, and it goes with the skill.
+func TestOwnSkills(t *testing.T) {
+	skillsAre(t, oldSkills)
+	dir := home(t, map[string]string{
+		own[1:] + "mine/SKILL.md": "mine", own[1:] + "mine/run.sh": "#!/bin/sh", own[1:] + "check/SKILL.md": "the name of a hook",
+		own[1:] + "draft/notes.md": "no skill yet", own[1:] + ".git/SKILL.md": "", own[1:] + "pathfinder/SKILL.md": "", own[1:] + "a\nb/SKILL.md": "",
+	})
+	cfg := only("claude,codex,hermes", "unslop")
+	write(t, dir+"/.hermes/config.yaml", "a: b\n")
+	write(t, dir+"/.hermes/SOUL.md", "me\n")
+	before := tree(t, dir)
+	apply(t, dir, cfg, "")
+	want := map[string]string{}
+	for _, folder := range []string{"/.claude", "/.agents", "/.hermes"} {
+		for _, name := range []string{"mine", "check"} {
+			want[folder+"/skills/"+name] = own + name
+		}
+	}
+	same(t, "links", links(t, dir), want)
+	isSkill(t, dir+"/.claude/skills/unslop", oldSkills)
+	all := tree(t, dir)
+	if j := apply(t, dir, cfg, ""); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+	// A change counts at once, and is no change for pf.
+	write(t, dir+own+"mine/SKILL.md", "newer")
+	if text(dir+"/.claude/skills/mine/SKILL.md") != "newer" {
+		t.Error("the change is not there")
+	}
+	if j := apply(t, dir, cfg, ""); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+	write(t, dir+own+"mine/SKILL.md", "mine")
+	// skills.enabled is about pf's own.
+	off := cfg
+	off.Skills.Enabled = false
+	apply(t, dir, off, "").has(t, "unslop         take out")
+	same(t, "without pf's", links(t, dir), want)
+	undo(t, dir)
+	sameHome(t, "undone", dir, all, want)
+	// One link that the user takes out stays out, for that harness.
+	os.Remove(dir + "/.claude/skills/mine")
+	apply(t, dir, cfg, "").has(t, "mine           "+string(Gone))
+	apply(t, dir, cfg, "claude/mine")
+	sameHome(t, "back", dir, all, want)
+	// Without the skill, its links go, and pf leaves the other files.
+	os.Rename(dir+own+"mine", dir+"/away")
+	if j := apply(t, dir, cfg, ""); j.count(TakeOut) != 3 || len(links(t, dir)) != 3 {
+		t.Error(j.Text, links(t, dir))
+	}
+	os.Rename(dir+"/away", dir+own+"mine")
+	apply(t, dir, cfg, "")
+	sameHome(t, "there again", dir, all, want)
+	uninstall(t, dir)
+	sameHome(t, "out", dir, before, nil)
+}
+
+// TestOwnSkillHasHookName: --overwrite puts back all that has the name.
+func TestOwnSkillHasHookName(t *testing.T) {
+	dir := home(t, map[string]string{own[1:] + "check/SKILL.md": "mine", own[1:] + "guard/SKILL.md": "mine"})
+	cfg := only("claude")
+	apply(t, dir, cfg, "")
+	os.Remove(dir + "/.claude/skills/guard")
+	write(t, dir+"/"+claudeFile, "{}")
+	if j := apply(t, dir, cfg, "claude/guard"); j.Changes != 2 {
+		t.Error(j.Text)
+	}
+	if text(dir+"/.claude/skills/guard/SKILL.md") != "mine" || !strings.Contains(text(dir+"/"+claudeFile), "guard") {
+		t.Error("not both are back")
+	}
+	undo(t, dir)
+	apply(t, dir, cfg, "claude/guard")
+	uninstall(t, dir)
+	if len(links(t, dir)) != 0 {
+		t.Error(links(t, dir))
+	}
+	if parts := Parts(dir); len(slices.Compact(slices.Sorted(slices.Values(parts)))) != len(parts) {
+		t.Error(parts)
+	}
+}
+
+// TestOwnSkillFirst: the user's own wins over pf's with the same name, and not over what a harness has already.
+func TestOwnSkillFirst(t *testing.T) {
+	skillsAre(t, oldSkills)
+	dir := home(t, map[string]string{".codex/skills/mine/SKILL.md": "Codex's"})
+	cfg := only("claude,codex", "unslop", "correct")
+	apply(t, dir, cfg, "")
+	pfs := tree(t, dir)
+	write(t, dir+own+"unslop/SKILL.md", "mine")
+	write(t, dir+own+"mine/SKILL.md", "mine")
+	write(t, dir+"/.claude/skills/unslop/.DS_Store", "\xff")
+	before := tree(t, dir)
+	j := apply(t, dir, cfg, "")
+	j.has(t, "unslop         update", "mine           "+string(Taken))
+	want := map[string]string{"/.claude/skills/unslop": own + "unslop", "/.agents/skills/unslop": own + "unslop", "/.claude/skills/mine": own + "mine"}
+	same(t, "links", links(t, dir), want)
+	undo(t, dir)
+	delete(before, "/.claude/skills/unslop/.DS_Store")
+	sameHome(t, "undone", dir, before, nil)
+	apply(t, dir, cfg, "")
+	os.RemoveAll(dir + "/.config")
+	apply(t, dir, cfg, "")
+	sameHome(t, "pf's again", dir, pfs, nil)
+
+	// A user changes pf's and moves it to their own folder.
+	write(t, dir+"/.claude/skills/unslop/SKILL.md", "better")
+	os.MkdirAll(dir+own, 0o755)
+	os.Rename(dir+"/.claude/skills/unslop", dir+own+"unslop")
+	apply(t, dir, cfg, "").has(t, "unslop         add", "unslop         update")
+	if len(links(t, dir)) != 2 {
+		t.Error(links(t, dir))
+	}
+	// They put a folder in place of the link. It stays, until they ask for the link.
+	os.Remove(dir + "/.claude/skills/unslop")
+	write(t, dir+"/.claude/skills/unslop/SKILL.md", "for Claude")
+	apply(t, dir, cfg, "").has(t, "unslop         "+string(Changed))
+	apply(t, dir, cfg, "claude/unslop")
+	if text(dir+"/.claude/skills/unslop/SKILL.md") != "better" {
+		t.Error("no link")
+	}
+	undo(t, dir)
+	if text(dir+"/.claude/skills/unslop/SKILL.md") != "for Claude" || text(dir+own+"unslop/SKILL.md") != "better" {
+		t.Error("the user's is not back")
+	}
+}
+
+// TestOwnSkillStops stops a run after each step, and finishes and undoes it.
+func TestOwnSkillStops(t *testing.T) {
+	everyCase(t)
+	cfg := only("claude", "unslop", "correct")
+	mine := func(dir string) {
+		write(t, dir+own+"unslop/SKILL.md", "mine")
+		write(t, dir+own+"new/SKILL.md", "mine")
+	}
+	for name, c := range map[string]struct {
+		before func(dir string) // what is there before the run that stops
+		build  func(dir string) (*Job, error)
+	}{
+		"in":   {func(dir string) { apply(t, dir, cfg, ""); mine(dir) }, func(dir string) (*Job, error) { return Plan(dir, cfg, "") }},
+		"back": {func(dir string) { apply(t, dir, cfg, ""); mine(dir); apply(t, dir, cfg, "") }, func(dir string) (*Job, error) { return Undo(dir) }},
+		"gone": {func(dir string) { mine(dir); apply(t, dir, cfg, ""); os.RemoveAll(dir + "/.config") }, func(dir string) (*Job, error) { return Plan(dir, cfg, "") }},
+		"out":  {func(dir string) { mine(dir); apply(t, dir, cfg, "") }, Remove},
+	} {
+		skillsAre(t, oldSkills)
+		dir := home(t, nil)
+		c.before(dir)
+		before, beforeTo := tree(t, dir), links(t, dir)
+		do(t, func() (*Job, error) { return c.build(dir) })
+		after, afterTo := tree(t, dir), links(t, dir)
+		steps := 0
+		for n := 1; ; n++ {
+			dir = home(t, nil)
+			c.before(dir)
+			if !cut(t, n, func() (*Job, error) { return c.build(dir) }) {
+				break
+			}
+			steps++
+			what := fmt.Sprintf("%s: stopped at %d", name, n)
+			if open(t, dir) != "" {
+				resume(t, dir)
+			}
+			sameHome(t, what, dir, after, afterTo)
+
+			dir = home(t, nil)
+			c.before(dir)
+			cut(t, n, func() (*Job, error) { return c.build(dir) })
+			if open(t, dir) != "" && name != "back" {
+				undo(t, dir)
+				sameHome(t, what+", undone", dir, before, beforeTo)
+			}
+		}
+		if steps < 4 {
+			t.Errorf("%s has only %d steps", name, steps)
+		}
+	}
+}
+
+// TestOwnSkillsLinked: the user's folder and a harness's can be one, or links to each other. pf makes no link to itself.
+func TestOwnSkillsLinked(t *testing.T) {
+	skillsAre(t, oldSkills)
+	cfg := only("claude,codex", "unslop", "correct")
+	dir := home(t, nil)
+	apply(t, dir, cfg, "")
+	write(t, dir+"/.claude/skills/mine/SKILL.md", "mine")
+	os.MkdirAll(dir+"/.config/pathfinder", 0o755)
+	os.Rename(dir+"/.claude/skills", dir+own[:len(own)-1])
+	link(t, dir+own[:len(own)-1], dir+"/.claude/skills")
+	moved := tree(t, dir+own)
+	apply(t, dir, cfg, "")
+	if j := apply(t, dir, cfg, ""); j.Changes != 0 {
+		t.Error(j.Text)
+	}
+	same(t, "the user's folder", tree(t, dir+own), moved)
+	if len(links(t, dir+own)) != 0 || text(dir+"/.agents/skills/mine/SKILL.md") != "mine" {
+		t.Error(links(t, dir))
+	}
+	uninstall(t, dir)
+	same(t, "out", tree(t, dir+own), moved)
+
+	// With no skill of pf's in it, pf adds none.
+	dir = home(t, map[string]string{own[1:] + "mine/SKILL.md": "mine"})
+	link(t, dir+own[:len(own)-1], dir+"/.claude/skills")
+	apply(t, dir, cfg, "").has(t, "unslop         "+string(Yours))
+	if left := tree(t, dir+own); len(left) != 3 {
+		t.Error(left)
+	}
+
+	// One skill in it is a link to a harness's.
+	dir = home(t, map[string]string{".claude/skills/mine/SKILL.md": "mine"})
+	apply(t, dir, cfg, "")
+	link(t, dir+"/.claude/skills/mine", dir+own+"mine")
+	link(t, dir+"/.claude/skills/unslop", dir+own+"unslop")
+	files := tree(t, dir+"/.claude")
+	apply(t, dir, cfg, "")
+	same(t, "Claude Code's", tree(t, dir+"/.claude"), files)
+	if text(dir+"/.agents/skills/mine/SKILL.md") != "mine" || text(dir+"/.agents/skills/unslop/SKILL.md") != "one" {
+		t.Error(links(t, dir))
+	}
+	uninstall(t, dir)
+	if text(dir+own+"mine/SKILL.md") != "mine" {
+		t.Error("the user's skill is gone")
+	}
+}
+
+// TestOwnSkillsAuto: a harness that auto does not find keeps its links.
+func TestOwnSkillsAuto(t *testing.T) {
+	dir := home(t, map[string]string{own[1:] + "mine/SKILL.md": "mine", ".claude/x": "", ".codex/x": ""})
+	apply(t, dir, only("auto"), "")
+	os.Rename(dir+"/.codex", dir+"/away")
+	if j := apply(t, dir, only("auto"), ""); j.Changes != 0 || len(links(t, dir)) != 2 {
+		t.Error(j.Text, links(t, dir))
+	}
+}
+
+// TestRelink: a link that is not as the plan saw it stays.
+func TestRelink(t *testing.T) {
+	dir := home(t, map[string]string{"file": "mine"})
+	link(t, "theirs", dir+"/link")
+	for _, c := range [][3]string{{"link", "", "x"}, {"link", "ours", "x"}, {"link", "ours", ""}, {"file", "", "x"}, {"gone", "ours", "x"}} {
+		if err := relink(dir+"/"+c[0], c[1], c[2]); err == nil {
+			t.Errorf("%v: no error", c)
+		}
+	}
+	if links(t, dir)["/link"] != "theirs" || text(dir+"/file") != "mine" || len(tree(t, dir)) != 3 {
+		t.Error(tree(t, dir), links(t, dir))
+	}
+}
+
+// TestOwnSkillsGrok: Grok reads what Claude Code has, so it gets no link of its own.
+func TestOwnSkillsGrok(t *testing.T) {
+	skillsAre(t, oldSkills)
+	dir := home(t, map[string]string{own[1:] + "mine/SKILL.md": "mine"})
+	apply(t, dir, only("grok"), "")
+	same(t, "alone", links(t, dir), map[string]string{"/.agents/skills/mine": own + "mine"})
+	apply(t, dir, only("claude,grok"), "")
+	same(t, "with Claude Code", links(t, dir), map[string]string{"/.claude/skills/mine": own + "mine"})
+	apply(t, dir, only("grok"), "")
+	same(t, "alone again", links(t, dir), map[string]string{"/.agents/skills/mine": own + "mine"})
+}
+
+// TestOwnSkillsT3: the plugin in T3 Code's folder has a copy, since that folder is not the user's.
+func TestOwnSkillsT3(t *testing.T) {
+	dir := home(t, map[string]string{t3Settings[1:]: agyOn, own[1:] + "mine/SKILL.md": "mine", own[1:] + "picture/SKILL.md": "x", own[1:] + "picture/a.png": "\xff"})
+	apply(t, dir, agyInT3(), "")
+	for id, plugin := range t3Plugins(t, dir) {
+		if plugin["skills/mine/SKILL.md"] != "mine" || plugin["skills/picture/SKILL.md"] != "" {
+			t.Errorf("%s: %v", id, plugin)
+		}
+	}
+	write(t, dir+own+"mine/SKILL.md", "newer")
+	apply(t, dir, agyInT3(), "")
+	for id, plugin := range t3Plugins(t, dir) {
+		if plugin["skills/mine/SKILL.md"] != "newer" {
+			t.Errorf("%s: %v", id, plugin)
+		}
+	}
+	uninstall(t, dir)
+	if len(links(t, dir)) != 0 || len(t3Plugins(t, dir)) != 0 {
+		t.Error(links(t, dir))
+	}
+}

@@ -280,16 +280,18 @@ func (r *record) load(home, name string) (ok bool, err error) {
 }
 
 // Parts are the names that Plan's only can have, such as claude/stop.
-func Parts() (names []string) {
+func Parts(home string) (names []string) {
 	for _, d := range docs() {
 		for _, want := range d.wants("") {
 			names = append(names, d.name+"/"+want.name)
 		}
 	}
 	for _, h := range harnesses {
-		for _, shelf := range h.shelves("", config.SkillNames()) {
+		for _, shelf := range h.shelves(home, skillNames(home)) {
 			for _, name := range shelf.names {
-				names = append(names, h.name+"/"+name)
+				if part := h.name + "/" + name; !slices.Contains(names, part) { // the user's own can have the name of a hook
+					names = append(names, part)
+				}
 			}
 		}
 	}
@@ -307,7 +309,10 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	notes, skills := maps.Clone(old), maps.Clone(oldSkills)
 	skills.settle()
 	_, part, _ := strings.Cut(only, "/")
-	onlySkill := slices.Contains(config.SkillNames(), part) || part == extension
+	skill := slices.Contains(skillNames(home), part) || part == extension
+	onlySkill := skill && !slices.ContainsFunc(docs(), func(d doc) bool {
+		return slices.ContainsFunc(d.wants(""), func(w want) bool { return d.name+"/"+w.name == only })
+	})
 	r := record{Version: fileVersion, Kind: Apply}
 	auto := slices.Contains(cfg.Harnesses, config.Auto)
 	var files []File
@@ -423,10 +428,10 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 	}
 	states := map[string]State{}
 	for _, h := range harnesses {
-		if !h.chosen(home, cfg) || only != "" && !(onlySkill && strings.HasPrefix(only, h.name+"/")) {
+		if !h.chosen(home, cfg) || only != "" && !(skill && strings.HasPrefix(only, h.name+"/")) {
 			continue
 		}
-		shelves := h.shelves(home, cfg.Skills.On())
+		shelves := h.shelves(home, skillsOn(home, cfg))
 		if cfg.T3 {
 			shelves = append(shelves, h.t3Shelves(home, h.t3Skills(home, cfg, old, skills))...)
 		}
@@ -490,10 +495,10 @@ func Remove(home string) (*Job, error) {
 	}
 	all := maps.Clone(skills)
 	for _, h := range harnesses { // a skill can be there without a note too
-		for _, shelf := range append(h.shelves(home, config.SkillNames()), h.t3Shelves(home, cfg.Skills.On())...) {
+		for _, shelf := range append(h.shelves(home, skillNames(home)), h.t3Shelves(home, skillsOn(home, cfg))...) {
 			for _, name := range shelf.names {
 				at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
-				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(h.shipped(name, shelf.with...)) {
+				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(h.shipped(home, name, shelf.with...)) {
 					all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
 				}
 			}

@@ -137,12 +137,12 @@ func TestPiExtensionOfYours(t *testing.T) {
 		t.Errorf("left %v", j.Left())
 	}
 	for _, part := range []string{"pi/pathfinder", "pi/instructions", "pi/unslop"} {
-		if !slices.Contains(Parts(), part) {
+		if !slices.Contains(Parts(""), part) {
 			t.Errorf("no part %s", part)
 		}
 	}
-	if slices.Contains(Parts(), "pi/guard") || slices.Contains(Parts(), "codex/pathfinder") {
-		t.Error(Parts())
+	if slices.Contains(Parts(""), "pi/guard") || slices.Contains(Parts(""), "codex/pathfinder") {
+		t.Error(Parts(""))
 	}
 }
 
