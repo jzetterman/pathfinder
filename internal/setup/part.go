@@ -49,6 +49,8 @@ func find(text, name string) (spots []spot) {
 		return findBlock(text)
 	case listed:
 		return findListed(text)
+	case apart:
+		return findApart(text)
 	}
 	var events map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(edit.GetJSON(text, "hooks")), &events) // AppendJSON reports a wrong shape
@@ -88,6 +90,8 @@ func put(text, name string, want *Hook, goal string) (string, error) {
 		return putBlock(text, want)
 	case listed:
 		return putListed(text, want, goal)
+	case apart:
+		return putApart(text, want, goal)
 	}
 	spots := find(text, name)
 	if len(spots) > 1 {

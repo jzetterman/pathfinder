@@ -67,6 +67,7 @@ type change struct {
 	Harness    string       `json:"harness"`
 	Profile    string       `json:"profile,omitempty"` // "" is the default one
 	Block      bool         `json:"block,omitempty"`   // the file has the instructions, not the hooks
+	Apart      bool         `json:"apart,omitempty"`   // the file has Grok's settings, see apart.go
 	Path       string       `json:"path"`
 	Target     string       `json:"target"`
 	NewFolder  bool         `json:"newFolder,omitempty"` // pf made the file's folder
@@ -184,7 +185,7 @@ func (c change) turned() change {
 // leaves. A part that is neither as it was nor as it will be is the user's by now.
 func (c change) on(text *string) (parts []Part, result *string, err error) {
 	now, goal := deref(text), deref(c.After)
-	if err := valid(now, c.Harness, c.Block); err != nil {
+	if err := valid(now, c.Harness, c.Block, c.Apart); err != nil {
 		return nil, nil, err
 	}
 	for _, p := range c.Parts {
@@ -212,6 +213,8 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 				state = Add
 			case p.After == nil:
 				state = TakeOut
+			case c.NoteAfter == nil: // the part is no longer pf's
+				state = PutBack
 			default:
 				state = Update
 			}
@@ -232,12 +235,16 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 }
 
 // valid reports a file that pf cannot read. An empty one is fine.
-func valid(text, harness string, block bool) error {
+func valid(text, harness string, block, apart bool) error {
 	if !utf8.ValidString(text) { // pf's records cannot hold it
 		return errors.New("it is not UTF-8 text")
 	}
 	if block {
 		_, _, err := span(text)
+		return err
+	}
+	if apart {
+		_, err := parseTOML(text)
 		return err
 	}
 	if harness == "hermes" {
@@ -493,7 +500,7 @@ func (p *planner) give(cfg config.Config) grok {
 	// out. The plan for it comes before Grok's.
 	stays := func(path string, h doc, part string) bool {
 		if p.leaves(h) {
-			notes.settle(h)
+			notes.settle(home, h)
 		}
 		text, target, _, _ := edit.Read(path)
 		if slices.ContainsFunc(p.files, func(f File) bool { return f.Target == target && f.Err == nil }) {
@@ -509,7 +516,7 @@ func (p *planner) give(cfg config.Config) grok {
 		return len(find(text, part)) > 0
 	}
 	for _, h := range docs(p.harnesses(cfg)) {
-		if only != "" && (!strings.HasPrefix(only, h.id()+"/") || h.block != (part == block) || p.onlySkill()) {
+		if only != "" && (!strings.HasPrefix(only, h.id()+"/") || h.block != (part == block) || h.apart != (part == apart) || p.onlySkill()) {
 			continue
 		}
 		if !h.chosen(home, cfg) {
@@ -520,6 +527,14 @@ func (p *planner) give(cfg config.Config) grok {
 		}
 		if h.othersPlugin(home, p.skills) { // the plan says so for the folder
 			continue
+		}
+		if h.apart {
+			if f, skip := p.sharesSettings(h); skip {
+				if f.Hint != "" {
+					p.files = append(p.files, f)
+				}
+				continue
+			}
 		}
 		f, c := h.plan(home, only, h.wants(text), notes)
 		if !h.block && f.Target != "" {
@@ -552,7 +567,7 @@ func (p *planner) give(cfg config.Config) grok {
 			}
 		}
 		p.files = append(p.files, f)
-		p.calls = p.calls || !h.block
+		p.calls = p.calls || !h.block && !h.apart
 		if len(c.Parts) > 0 {
 			p.record.Files = append(p.record.Files, c)
 		} else if f.Err == nil && c.NoteAfter != nil { // the parts can be there without a note, as from another machine
@@ -571,7 +586,7 @@ func (p *planner) takeBack(cfg config.Config, grok grok) {
 		if twice && !(h.name == "grok" && grok.gets[h.cell()]) || !twice && !p.leaves(h) {
 			continue
 		}
-		notes.settle(h)
+		notes.settle(home, h)
 		_, reads, _, _ := edit.Read(h.path(home))
 		if _, handled := p.done[reads]; twice && !handled && !slices.ContainsFunc(notes.of(h), func(path string) bool { return notes[path].Target == reads }) {
 			// The file can have our parts without a note, as from another machine.
@@ -646,7 +661,7 @@ func Remove(home string) (*Job, error) {
 	for _, cfg := range profiles {
 		text, _ := Instructions(home, cfg)
 		for _, h := range docs(in(cfg)) {
-			notes.settle(h)
+			notes.settle(home, h)
 			for _, path := range notes.of(h) {
 				if seen[path] || notes[path].Profile != h.profile {
 					continue
@@ -707,7 +722,7 @@ func (j *Job) show(files []File) {
 	}
 	for _, f := range files {
 		j.shown[f.Path] = slices.DeleteFunc(slices.Clone(f.Parts), func(p Part) bool {
-			return p.State != Add && p.State != Update && p.State != TakeOut
+			return p.State != Add && p.State != Update && p.State != TakeOut && p.State != PutBack
 		})
 	}
 }
@@ -773,7 +788,7 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		}
 		for i, p := range f.Parts {
 			wants := c.Parts[i].After != nil
-			calls = calls || !c.Block && (p.State == Add || wants && r.Kind == Apply && !undo)
+			calls = calls || !c.Block && !c.Apart && (p.State == Add || wants && r.Kind == Apply && !undo)
 			f.Parts[i].State = r.label(p.State, undo)
 		}
 		files = append(files, f)
@@ -1045,7 +1060,7 @@ func (j *Job) Left() (paths []string) {
 	}
 	for _, h := range harnesses {
 		if h.hooks != "" {
-			paths = append(paths, doc{h, false}.path(j.home))
+			paths = append(paths, doc{harness: h}.path(j.home))
 		}
 		var plugins []string
 		if path := h.extensionDir(j.home); path != "" {
@@ -1134,7 +1149,7 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			// here before, and what it did then is not a part of the text from before the run.
 			// It writes a file in one go, so a hook that it still has to change tells that it was not.
 			back := text
-			if !slices.ContainsFunc(parts, func(p Part) bool { return p.State == TakeOut || p.State == Update }) {
+			if !slices.ContainsFunc(parts, func(p Part) bool { return p.State == TakeOut || p.State == Update || p.State == PutBack }) {
 				if _, back, err = c.turned().on(text); err != nil { // as with "Stop": null, where pf cannot add a hook
 					back = text
 				}

@@ -123,12 +123,12 @@ func TestOverwriteInProfile(t *testing.T) {
 // TestStopWithProfiles stops each kind of run after each change, with a second profile that has files of the user's in it.
 func TestStopWithProfiles(t *testing.T) {
 	everyCase(t)
-	first, work := pair(only("claude,codex", "unslop"))
+	first, work := pair(only("claude,codex,grok", "unslop"))
 	first.Instructions.Enabled, work.Instructions.Enabled = true, true
 	work.Skills.Unslop, work.Adopt = false, true
 	own := ".config/pathfinder/profiles/work/skills/private/SKILL.md"
 	start := func() string {
-		return home(t, map[string]string{claudeFile: mine, workClaude: loose, ".claude-work/CLAUDE.md": "# Work\n", own: "secret"})
+		return home(t, map[string]string{claudeFile: mine, workClaude: loose, ".claude-work/CLAUDE.md": "# Work\n", grokConfig: "[ui]\nx = 1\n", own: "secret"})
 	}
 	plan := func(dir string) func() (*Job, error) {
 		return func() (*Job, error) { return Plan(dir, first, "", work) }

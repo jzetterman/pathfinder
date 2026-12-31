@@ -33,7 +33,7 @@ func TestProfile(t *testing.T) {
 	}
 	out, err := pf(home, "profile add work --guard root=block --name Ada", "y\n")
 	for _, want := range []string{"Settings: ~/.config/pathfinder/config.toml (new file)\n  profiles = work\n", "Settings: ~/.config/pathfinder/profiles/work/config.toml (new file)\n  instructions.name = Ada\n  guard.root = block\n",
-		"Profile work\n", "Done.\n", "  CLAUDE_CONFIG_DIR=~/.claude-work claude\n"} {
+		"Profile work\n", "Done.\n", "  pf claude work\n"} {
 		if err != nil || !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s%v", want, out, err)
 		}

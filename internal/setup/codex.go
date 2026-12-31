@@ -108,7 +108,7 @@ func (all Approvals) Settle() string {
 func (j *Job) approvals(h harness) *approvals {
 	a := &approvals{harness: h, home: j.home, folder: h.root(j.home)}
 	for _, f := range j.files {
-		if f.Harness != h.name || f.Profile != h.profile || f.Path != (doc{h, false}).path(j.home) {
+		if f.Harness != h.name || f.Profile != h.profile || f.Path != (doc{harness: h}).path(j.home) {
 			continue
 		}
 		a.target = f.Target

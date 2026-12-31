@@ -71,7 +71,7 @@ func (g grok) has(home string, d doc, stays func(path string, d doc, part string
 	if d.name != "grok" || !g.reads[d.cell()] {
 		return false
 	}
-	theirs := doc{called("claude", ""), d.block}
+	theirs := doc{harness: called("claude", ""), block: d.block}
 	name, part := theirs.hooks, "" // any of the hooks
 	if d.block {
 		name, part = theirs.rules, block

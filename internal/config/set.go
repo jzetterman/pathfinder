@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2/unstable"
+	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
 // field is one setting in a Config.
@@ -163,7 +163,7 @@ func Set(text, key, value string) (string, error) {
 	default:
 		return "", fmt.Errorf("%s has more than one part. Change it in the file", key)
 	}
-	out, err := place([]byte(text), key, literal(v))
+	out, err := edit.SetTOML(text, key, literal(v))
 	if err != nil {
 		return "", err
 	}
@@ -178,80 +178,4 @@ func Set(text, key, value string) (string, error) {
 		return "", fmt.Errorf("pf cannot change %s in a file written this way. Change it by hand", key)
 	}
 	return out, nil
-}
-
-// place puts value at key: over the old value, at the end of the key's table, or in a
-// new table at the end.
-func place(text []byte, key, value string) (string, error) {
-	line := "\n"
-	if bytes.Contains(text, []byte("\r\n")) {
-		line = "\r\n"
-	}
-	want := strings.Split(key, ".")
-	parent, name := want[:len(want)-1], want[len(want)-1]
-	p := unstable.Parser{KeepComments: true}
-	p.Reset(text)
-	var table []string
-	inList := false // under [[...]]
-	end := -1       // where the last line about parent ends
-	for p.NextExpression() {
-		e := p.Expression()
-		if e.Kind == unstable.Comment {
-			continue
-		}
-		var parts []string
-		last := 0
-		for it := e.Key(); it.Next(); {
-			k := it.Node()
-			parts = append(parts, string(k.Data))
-			last = int(k.Raw.Offset + k.Raw.Length)
-		}
-		equals := last
-		if e.Kind == unstable.KeyValue {
-			last = int(e.Raw.Offset + e.Raw.Length)
-			here := slices.Concat(table, parts)
-			if !inList && slices.Equal(here, want) {
-				for it := e.Value().Children(); it.Next(); {
-					if it.Node().Kind == unstable.Comment {
-						return "", fmt.Errorf("%s has comments inside its list, which pf would lose. Change it in the file", key)
-					}
-				}
-				return string(text[:equals]) + " = " + value + string(text[last:]), nil
-			}
-			parts = here[:len(here)-1]
-		} else {
-			table, inList = parts, e.Kind == unstable.ArrayTable
-		}
-		if !inList && slices.Equal(parts, parent) {
-			name = strings.Join(want[len(table):], ".") // a dotted key, as in guard.root = "allow"
-			end = len(text)
-			if i := bytes.IndexByte(text[last:], '\n'); i >= 0 {
-				end = last + i + 1
-			}
-		}
-	}
-	if err := p.Error(); err != nil {
-		return "", err
-	}
-	added := name + " = " + value + line
-	head := string(text)
-	if end >= 0 && end < len(head) {
-		return head[:end] + added + head[end:], nil
-	}
-	if len(parent) == 0 && end < 0 { // the top of the file, before any table
-		if head != "" {
-			added += line
-		}
-		return added + head, nil
-	}
-	if head != "" && !strings.HasSuffix(head, "\n") {
-		head += line
-	}
-	if end < 0 {
-		if head != "" {
-			head += line
-		}
-		head += "[" + strings.Join(parent, ".") + "]" + line
-	}
-	return head + added, nil
 }

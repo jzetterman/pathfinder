@@ -146,13 +146,13 @@ func (c cli) start(cfg config.Config) string {
 	var lines strings.Builder
 	for _, place := range setup.Places(c.home, cfg) {
 		if place.Chosen {
-			fmt.Fprintf(&lines, "  %s=%s %s\n", place.Variable, c.short(place.Folder), place.Program)
+			fmt.Fprintf(&lines, "  pf %s %s\n", place.Name, cfg.Profile)
 		}
 	}
 	if lines.Len() == 0 {
 		return ""
 	}
-	return "To start an agent in this profile, and sign in the first time:\n" + lines.String()
+	return "To start an agent in this profile. It asks you to sign in the first time:\n" + lines.String()
 }
 
 // stays tells what is left of a profile that goes.
