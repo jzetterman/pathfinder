@@ -234,14 +234,17 @@ func TestOwnSkillsLinked(t *testing.T) {
 
 	// The same without an apply in between.
 	for name, back := range map[string]func(*testing.T, string) *Job{"uninstall": uninstall, "rollback": undo} {
-		dir = home(t, nil)
-		apply(t, dir, cfg, "")
-		os.MkdirAll(dir+"/.config/pathfinder", 0o755)
-		os.Rename(dir+"/.claude/skills", dir+own[:len(own)-1])
-		link(t, dir+own[:len(own)-1], dir+"/.claude/skills")
-		moved = tree(t, dir+own)
-		back(t, dir).has(t, "unslop         "+string(Yours))
-		same(t, name, tree(t, dir+own), moved)
+		for _, to := range []string{own[:len(own)-1], own + "mine/more"} {
+			dir = home(t, nil)
+			apply(t, dir, cfg, "")
+			os.MkdirAll(filepath.Dir(dir+to), 0o755)
+			os.Rename(dir+"/.claude/skills", dir+to)
+			link(t, dir+to, dir+"/.claude/skills")
+			write(t, dir+to+"/unslop/.pf-write-7", "mine")
+			moved = tree(t, dir+own)
+			back(t, dir).has(t, "unslop         "+string(Yours))
+			same(t, name+to, tree(t, dir+own), moved)
+		}
 	}
 
 	// With no skill of pf's in it, pf adds none.
@@ -299,6 +302,25 @@ func TestOwnSkillLinkOfYours(t *testing.T) {
 	if text(dir+"/.claude/skills/mine/.pf-write-7") != "mine" {
 		t.Error("a file behind the user's link is gone")
 	}
+	// A link in a skill of pf's.
+	skillsAre(t, oldSkills)
+	dir = home(t, map[string]string{"else/.pf-write-7": "mine"})
+	apply(t, dir, only("claude", "unslop"), "")
+	os.RemoveAll(dir + "/.claude/skills/unslop/a")
+	link(t, dir+"/else", dir+"/.claude/skills/unslop/a")
+	uninstall(t, dir)
+	if text(dir+"/else/.pf-write-7") != "mine" {
+		t.Error("a file behind a link in the skill is gone")
+	}
+	// The user put the link in place of pf's skill.
+	dir = home(t, nil)
+	apply(t, dir, only("claude", "unslop"), "")
+	write(t, dir+own+"unslop/SKILL.md", "mine")
+	os.RemoveAll(dir + "/.claude/skills/unslop")
+	link(t, dir+own+"unslop", dir+"/.claude/skills/unslop")
+	apply(t, dir, only("claude", "unslop"), "")
+	uninstall(t, dir)
+	same(t, "in place of pf's", links(t, dir), map[string]string{"/.claude/skills/unslop": own + "unslop"})
 }
 
 // TestOwnSkillOtherCase: pf's goes also for a name that is the same only without its capitals.
@@ -313,6 +335,48 @@ func TestOwnSkillOtherCase(t *testing.T) {
 	uninstall(t, dir)
 	if _, err := os.Stat(dir + "/.claude"); err == nil {
 		t.Error("something stayed")
+	}
+}
+
+// TestT3FileForFolder: in the copy, a file can take the place of a folder, and a folder that of a file.
+func TestT3FileForFolder(t *testing.T) {
+	everyCase(t)
+	file, folder := map[string]string{"x": "file"}, map[string]string{"x/one.md": "1", "x/y/two.md": "2"}
+	for _, way := range [][2]map[string]string{{file, folder}, {folder, file}} {
+		for n := 1; ; n++ {
+			dir := home(t, map[string]string{t3Settings[1:]: agyOn, own[1:] + "mine/SKILL.md": "mine"})
+			put := func(files map[string]string) {
+				os.RemoveAll(dir + own + "mine/x")
+				for name, text := range files {
+					write(t, dir+own+"mine/"+name, text)
+				}
+			}
+			is := func(files map[string]string) {
+				t.Helper()
+				for _, plugin := range t3Plugins(t, dir) {
+					for name, text := range files {
+						if plugin["skills/mine/"+name] != text {
+							t.Errorf("stopped at %d: %v", n, keys(plugin))
+						}
+					}
+				}
+			}
+			put(way[0])
+			apply(t, dir, agyInT3(), "")
+			put(way[1])
+			stopped := cut(t, n, func() (*Job, error) { return Plan(dir, agyInT3(), "") })
+			if open(t, dir) != "" {
+				resume(t, dir)
+			}
+			if !stopped || open(t, dir) == "" && n > 2 {
+				is(way[1])
+				undo(t, dir)
+				is(way[0])
+			}
+			if !stopped {
+				break
+			}
+		}
 	}
 }
 
@@ -366,6 +430,11 @@ func TestOwnSkillsT3(t *testing.T) {
 	write(t, dir+own+"many/SKILL.md", "many")
 	write(t, dir+own+"more/SKILL.md", "more")
 	apply(t, dir, agyInT3(), "").has(t, "so it goes without: more, picture")
+	write(t, dir+t3Settings, "{}")
+	write(t, dir+own+"picture/a.png", "")
+	write(t, dir+own+"picture/SKILL.md", "")
+	os.RemoveAll(dir + own + "more/1.md")
+	apply(t, dir, agyInT3(), "").has(t, "so it goes without: more\n  note: Antigravity is off")
 	if j := apply(t, dir, agyInT3(), ""); j.Changes != 0 || j.Skipped {
 		t.Error(j.Text)
 	}

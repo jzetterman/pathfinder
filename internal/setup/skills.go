@@ -34,6 +34,8 @@ const skillFile = "SKILL.md"
 // user's own is a link, see linked.
 type content map[string]string
 
+func has(t content, name string) bool { _, ok := t[name]; return ok }
+
 func (t content) same(other content) bool { return maps.Equal(t, other) }
 
 // between reports whether each file is as in one of the two. That is also what a run that was
@@ -398,16 +400,19 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 				f.Hint = cmp.Or(f.Hint, h.t3Hint(home))
 			}
 		}
-		if out := slices.DeleteFunc(slices.Clone(shelf.with), func(skill string) bool { return want["skills/"+skill+"/"+skillFile] != "" }); len(out) > 0 {
-			f.Hint = cmp.Or(f.Hint, fmt.Sprintf("the plugin can hold %d files, all of them text, so it goes without: %s", maxPlugin, strings.Join(out, ", ")))
+		if out := slices.DeleteFunc(slices.Clone(shelf.with), func(skill string) bool { return has(want, "skills/"+skill+"/"+skillFile) }); len(out) > 0 {
+			left := fmt.Sprintf("the plugin can hold %d files, all of them text, so it goes without: %s", maxPlugin, strings.Join(out, ", "))
+			f.Hint = strings.TrimSuffix(left+"\n  note: "+f.Hint, "\n  note: ")
 		}
 		after := &skillNote{h.name, name, want, notes.made(at, files), shelf.t3}
 		switch state {
 		case Add, Update:
 			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, scripts(at, now), note, after})
 		case Present:
-			if note != nil || want[linked] == "" { // the user can have made this very link
+			if want[linked] == "" || note != nil && note.Files.same(want) {
 				notes[at] = after
+			} else { // the user made this very link
+				delete(notes, at)
 			}
 		}
 	}
@@ -527,17 +532,20 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 	if j.undo {
 		c = c.turned()
 	}
-	edit.Sweep(c.Target)
-	if info, err := os.Lstat(c.Target); err == nil && info.IsDir() { // behind a link are files of the user's
-		for _, name := range append(paths(c.Before, c.After), skillFile) {
-			edit.Sweep(filepath.Join(c.Target, name))
-		}
-	}
 	place, err := edit.Real(c.Target) // the user can have moved the folder above it since the plan of a rollback
 	if err != nil {
 		return err
 	}
 	now, state := c.on(j.home)
+	if state != Yours {
+		edit.Sweep(place)
+		for _, name := range append(paths(c.Before, c.After), skillFile) {
+			file := filepath.Join(place, name)
+			if real, err := filepath.EvalSymlinks(filepath.Dir(file)); err == nil && real == filepath.Dir(file) { // behind a link are files of the user's
+				edit.Sweep(file)
+			}
+		}
+	}
 	if j.record.label(state, j.undo) != j.skills[c.Target] {
 		return fmt.Errorf("%s changed while pf ran, and is not what the plan showed", c.Target)
 	}
@@ -547,7 +555,7 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			switch {
 			case name == linked && stays:
 				return 3
-			case name == linked:
+			case name == linked || !stays && c.After.blocks(name):
 				return -1
 			case name == skillFile:
 				return 1
@@ -570,6 +578,9 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 				continue
 			}
 			file := filepath.Join(c.Target, name)
+			if info, err := os.Lstat(file); stays && err == nil && info.IsDir() { // its files are gone by now
+				c.sweep()
+			}
 			at, real, exists, err := edit.Read(file)
 			switch {
 			case stays == there && text == had:
@@ -602,6 +613,14 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		removeEmpty(dir)
 	}
 	return nil
+}
+
+// blocks reports whether a file with this name is in the way of one in t: it has the name of a folder there, or is in a
+// folder that is a file there.
+func (t content) blocks(name string) bool {
+	return slices.ContainsFunc(paths(t), func(other string) bool {
+		return strings.HasPrefix(other, name+"/") || strings.HasPrefix(name, other+"/")
+	})
 }
 
 func changedNow(path string) error { return fmt.Errorf("%s changed while pf ran", path) }

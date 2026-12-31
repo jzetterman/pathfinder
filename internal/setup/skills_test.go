@@ -606,7 +606,7 @@ func TestSkillSavedDuringUpdate(t *testing.T) {
 	}
 }
 
-// TestOverwriteFileForFolder: pf does not finish this one, and a rollback gives all back.
+// TestOverwriteFileForFolder: a file of the user's has the name of a folder in the skill.
 func TestOverwriteFileForFolder(t *testing.T) {
 	skillsAre(t, oldSkills)
 	cfg := only("claude", "unslop")
@@ -615,10 +615,8 @@ func TestOverwriteFileForFolder(t *testing.T) {
 	os.RemoveAll(dir + "/.claude/skills/unslop/a")
 	write(t, dir+"/.claude/skills/unslop/a", "mine")
 	before := tree(t, dir)
-	j, _ := Plan(dir, cfg, "claude/unslop")
-	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "pf rollback") {
-		t.Error(err)
-	}
+	apply(t, dir, cfg, "claude/unslop")
+	isSkill(t, dir+"/.claude/skills/unslop", oldSkills)
 	undo(t, dir)
 	same(t, "undone", tree(t, dir), before)
 }
