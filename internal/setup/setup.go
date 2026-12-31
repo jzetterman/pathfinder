@@ -54,7 +54,7 @@ func (h harness) root(home string) string {
 	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.extensions != "" { // Pi and Hermes read the ~ themselves
 		dir = filepath.Join(home, rest)
 	}
-	if filepath.IsAbs(dir) && !slices.ContainsFunc(h.others, func(name string) bool { return filepath.Clean(dir) == usual+"-"+name }) {
+	if filepath.IsAbs(dir) && !slices.ContainsFunc(h.others, func(name string) bool { return sameFile(filepath.Clean(dir), usual+"-"+name) }) {
 		return dir
 	}
 	return usual

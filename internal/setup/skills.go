@@ -428,9 +428,10 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 		case Add, Update:
 			changes = append(changes, skillChange{h.name, h.profile, name, at, after.Folders, now, want, scripts(at, now), note, after})
 		case Present:
-			if want[linked] == "" || note != nil && note.Files.same(want) {
+			own := h.profile != "" || h.shares() && !shelf.t3 && name != extension && !p.sharedAt(f.Target)
+			if note != nil && note.Files.same(want) || want[linked] == "" && (note != nil || !own) {
 				notes[at] = after
-			} else { // the user made this very link
+			} else { // the user made this very link, or brought this very skill to a folder that only this harness reads
 				delete(notes, at)
 			}
 		}

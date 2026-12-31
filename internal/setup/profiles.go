@@ -76,7 +76,8 @@ type Folder struct{ Profile, Path string }
 // newPlanner starts a run for these settings of each profile.
 func newPlanner(home, only string, all []config.Config, notes Notes, skills skillNotes) *planner {
 	p := &planner{home: home, only: only, notes: notes, skills: skills, done: map[string]File{}, hooked: map[string]bool{}, states: map[string]State{}}
-	p.all = withGone(all, notes, skills)
+	now, _ := config.Load(home)
+	p.all = withGone(all, notes, skills, now.Profiles...)
 	roots := map[string]string{} // the harness that has each real folder
 	for _, cfg := range p.all {
 		for _, h := range in(cfg) {
@@ -113,8 +114,9 @@ func newPlanner(home, only string, all []config.Config, notes Notes, skills skil
 	return p
 }
 
-// withGone adds a profile without harnesses for each one that pf has a note of and the settings do not name any more.
-func withGone(all []config.Config, notes Notes, skills skillNotes) []config.Config {
+// withGone adds a profile without harnesses for each one that pf has a note of and the settings do not name any more. was
+// has the names that the settings file still has: this run can take one out.
+func withGone(all []config.Config, notes Notes, skills skillNotes, was ...string) []config.Config {
 	all = slices.Clone(all)
 	var gone []string
 	add := func(name string) {
@@ -127,6 +129,9 @@ func withGone(all []config.Config, notes Notes, skills skillNotes) []config.Conf
 	}
 	for _, note := range skills {
 		add(note.Profile)
+	}
+	for _, name := range was {
+		add(name)
 	}
 	slices.Sort(gone)
 	for _, name := range gone {
@@ -203,48 +208,57 @@ func (h harness) shares() bool { return h.name != "claude" && h.name != "hermes"
 // does a skill of which an added profile has the user's own version: that one would get both.
 func (p *planner) common(name string) bool {
 	var wanted []content
-	first := false // the default profile reads the folder
+	first, added, theirs := false, false, false
 	for _, cfg := range p.all {
 		readers := slices.DeleteFunc(in(cfg), func(h harness) bool { return !h.shares() || !h.chosen(p.home, cfg) })
 		if len(readers) == 0 {
 			continue
 		}
-		if slices.ContainsFunc(readers, func(h harness) bool { return p.theirs(h, name) }) {
-			return false
-		}
-		first = first || cfg.Profile == ""
+		first, added = first || cfg.Profile == "", added || cfg.Profile != ""
+		theirs = theirs || slices.ContainsFunc(readers, func(h harness) bool { return p.theirs(h, name) })
 		var want content
 		if slices.Contains(skillsOn(p.home, cfg), name) {
-			want = called("", cfg.Profile).shipped(p.home, name)
+			want = readers[0].shipped(p.home, name)
 		}
 		wanted = append(wanted, want)
 	}
-	return len(wanted) == 0 || first && !slices.ContainsFunc(wanted, func(want content) bool { return !want.same(wanted[0]) })
+	return !added || first && !theirs && !slices.ContainsFunc(wanted, func(want content) bool { return !want.same(wanted[0]) })
 }
 
-// theirs reports whether an added profile has the user's own version of a skill in the harness's own folder.
+// sharedAt reports whether this is the real folder that several harnesses read.
+func (p *planner) sharedAt(folder string) bool {
+	real, err := edit.Real(filepath.Join(p.home, sharedSkills, skillFile))
+	return err == nil && filepath.Dir(real) == folder
+}
+
+// theirs reports whether a harness has the user's own version of a skill in its own folder, or one of pf's that they changed.
 func (p *planner) theirs(h harness, name string) bool {
-	if h.profile == "" {
-		return false
-	}
 	at, err := edit.Real(filepath.Join(h.root(p.home), "skills", name))
-	if shared, _ := edit.Real(filepath.Join(p.home, sharedSkills, name)); err != nil || at == shared || p.skills[at] != nil {
+	if shared, _ := edit.Real(filepath.Join(p.home, sharedSkills, name)); err != nil || at == shared {
 		return false
 	}
 	now, err := look(at)
-	return err != nil || now != nil && !now.same(h.shipped(p.home, name))
+	note := p.skills[at]
+	return err != nil || now != nil && (note == nil || !now.same(note.Files))
 }
 
-// mixes reports whether this folder of an added profile is also that of another profile, through a link, and the other one
-// does not have the same skill.
+// mixes reports whether this skill in this folder of an added profile would also be there for another profile, through a
+// link, and that one does not have the same.
 func (p *planner) mixes(h harness, folder, name string) bool {
-	return h.profile != "" && slices.ContainsFunc(p.all, func(cfg config.Config) bool {
+	if h.profile == "" {
+		return false
+	}
+	is := func(dir string) bool {
+		real, err := edit.Real(filepath.Join(dir, skillFile))
+		return err == nil && filepath.Dir(real) == folder
+	}
+	if p.sharedAt(folder) {
+		return h.shares() && !p.common(name)
+	}
+	return slices.ContainsFunc(p.all, func(cfg config.Config) bool {
 		return cfg.Profile != h.profile && slices.ContainsFunc(in(cfg), func(other harness) bool {
-			reads := other.chosen(p.home, cfg) && slices.ContainsFunc(other.skillDirs(p.home), func(dir string) bool {
-				real, err := edit.Real(filepath.Join(dir, skillFile))
-				return err == nil && filepath.Dir(real) == folder
-			})
-			return reads && !(slices.Contains(skillsOn(p.home, cfg), name) && other.shipped(p.home, name).same(h.shipped(p.home, name)))
+			return is(filepath.Join(other.root(p.home), "skills")) && !(other.chosen(p.home, cfg) &&
+				slices.Contains(skillsOn(p.home, cfg), name) && other.shipped(p.home, name).same(h.shipped(p.home, name)))
 		})
 	})
 }
@@ -259,6 +273,8 @@ func (p *planner) wants(at string, note *skillNote) bool {
 	case note.Name == extension:
 		return true
 	case !slices.Contains(skillsOn(p.home, cfg), note.Name):
+		return false
+	case !note.T3 && p.mixes(h, filepath.Dir(at), note.Name):
 		return false
 	case !h.shares():
 		return true

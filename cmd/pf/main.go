@@ -398,22 +398,29 @@ func (c cli) watch(run *request) error {
 		}
 		run.files = append(run.files, file)
 	}
+	for i, file := range run.files {
+		for _, other := range run.files[:i] {
+			if file.target == other.target && (file.before != file.after || other.before != other.after) {
+				return fmt.Errorf("%s and %s are one file, through a link. Each profile needs its own", c.short(other.path), c.short(file.path))
+			}
+		}
+	}
 	return nil
 }
 
-// takeBack puts the settings files back as they were, after a run that did not start.
-func (run request) takeBack() (err error) {
+// changed gives the settings files that the run saves.
+func (run request) changed() (files []setup.SettingsFile) {
 	for _, file := range run.files {
-		now, target, _, readErr := edit.Read(file.path)
-		switch {
-		case file.before == file.after || readErr != nil || now != file.after || target != file.target:
-		case file.there:
-			err = errors.Join(err, edit.Write(file.target, file.before))
-		default:
-			err = errors.Join(err, edit.Remove(file.target))
+		if file.before == file.after {
+			continue
 		}
+		one := setup.SettingsFile{Path: file.path, Target: file.target, After: &file.after}
+		if file.there {
+			one.Before = &file.before
+		}
+		files = append(files, one)
 	}
-	return err
+	return files
 }
 
 // unsaved gives the texts of the settings files after the run, also of those that stay as they were. So the plan is about
@@ -648,19 +655,10 @@ func (c cli) do(run request) error {
 				return errors.New("your settings changed since the plan, so pf did nothing. Try again")
 			}
 		}
-		for _, file := range slices.Backward(run.files) { // the shared one goes last, since it names the profiles
-			if file.before != file.after {
-				if err := edit.Write(file.target, file.after); err != nil {
-					return err
-				}
-			}
-		}
+		now.Settings = run.changed()
 	}
 	now.Forget = forget
 	if err := now.Do(); err != nil {
-		if open, cut := setup.Cut(c.home); run.saves && cut == nil && open == "" { // it did not start, so there is nothing to finish
-			err = errors.Join(err, run.takeBack())
-		}
 		return err
 	}
 	if left := approvals.Settle(); left != "" {

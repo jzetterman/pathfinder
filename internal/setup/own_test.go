@@ -482,3 +482,15 @@ func TestOwnSkillsT3(t *testing.T) {
 		t.Error(links(t, dir))
 	}
 }
+
+// TestOwnSkillsByCase: two names that differ only in their capitals are two skills, where a disk can hold both.
+func TestOwnSkillsByCase(t *testing.T) {
+	dir := home(t, map[string]string{".config/pathfinder/skills/Two/SKILL.md": "a", ".config/pathfinder/skills/two/SKILL.md": "b"})
+	if text(dir+"/.config/pathfinder/skills/Two/SKILL.md") == "b" {
+		t.Skip("this disk cannot")
+	}
+	apply(t, dir, only("claude"), "")
+	if text(dir+"/.claude/skills/Two/SKILL.md") != "a" || text(dir+"/.claude/skills/two/SKILL.md") != "b" {
+		t.Error(skillsAt(dir, ".claude/skills"))
+	}
+}

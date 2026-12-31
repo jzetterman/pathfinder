@@ -41,6 +41,7 @@ func ownFolders(home, profile string) []string {
 func ownSkills(folders []string) (names []string, at map[string]string) {
 	at = map[string]string{}
 	for _, folder := range folders {
+		var here []string
 		there, _ := os.ReadDir(folder)
 		for _, d := range there {
 			name := d.Name()
@@ -49,10 +50,12 @@ func ownSkills(folders []string) (names []string, at map[string]string) {
 				continue
 			}
 			if info, err := os.Stat(filepath.Join(folder, name, skillFile)); err == nil && info.Mode().IsRegular() {
-				names = append(dropName(names, name), name)
+				names = dropName(names, name)
+				here = append(here, name)
 				at[name] = filepath.Join(folder, name)
 			}
 		}
+		names = append(names, here...)
 	}
 	return names, at
 }

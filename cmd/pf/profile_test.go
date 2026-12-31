@@ -113,6 +113,16 @@ func TestProfileBack(t *testing.T) {
 	if readFile(shared) != with || !strings.Contains(readFile(work), "--profile work") || readFile(home+"/.local/state/pathfinder/models/work.md") == "" {
 		t.Error(readFile(shared), readFile(work))
 	}
+	// Also when the run changes no file of an agent, and only once the settings can be read.
+	tryAll(t, home, []try{{"profile add home --harness , --yes", "", "Done.", ""}})
+	list := readFile(shared)
+	os.WriteFile(shared, []byte(list+"[unfinished"), 0o600)
+	tryAll(t, home, []try{{"rollback --yes", "", "", "Fix it and try again"}})
+	os.WriteFile(shared, []byte(list), 0o600)
+	tryAll(t, home, []try{{"rollback --yes", "", "  profiles = work\n", ""}})
+	if readFile(shared) != with || !strings.Contains(readFile(work), "--profile work") {
+		t.Error(readFile(shared))
+	}
 	// A later change of the list is the user's.
 	tryAll(t, home, []try{{"profile remove work --yes", "", "Done.", ""}, {"config set profiles play", "", "set up", ""}, {"rollback --yes", "", "put back", ""}, {"config get profiles", "", "play\n", ""}})
 }
@@ -157,6 +167,15 @@ func TestProfileFiles(t *testing.T) {
 		t.Error("pf did not stop")
 	}
 	os.MkdirAll(config.ProfileFolder(home, "work"), 0o755)
+	os.Symlink(config.Path(home), config.ProfilePath(home, "work"))
+	if err := os.Remove(config.ProfilePath(home, "work")); err != nil {
+		t.Error(err)
+	}
+	os.MkdirAll(config.ProfileFolder(home, "play"), 0o755)
+	os.WriteFile(config.ProfilePath(home, "play"), nil, 0o600)
+	os.Symlink(config.ProfilePath(home, "play"), config.ProfilePath(home, "work"))
+	tryAll(t, home, []try{{"config set profiles work,play", "", "set up these", ""}, {"configure --profile work --name Ada --yes", "", "", "are one file, through a link"}})
+	os.Remove(config.ProfilePath(home, "work"))
 	os.Symlink(config.Path(home), config.ProfilePath(home, "work"))
 	tryAll(t, home, []try{{"config set --profile work guard.root block", "", "", "Remove that link"}, {"profile add work --name Ada --yes", "", "", "Remove that link"}})
 	if text := readFile(config.Path(home)); strings.Contains(text, "Ada") || strings.Contains(text, "block") {
