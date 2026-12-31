@@ -67,7 +67,7 @@ func TestT3Guard(t *testing.T) {
 
 	// A tool of another server can have the same words. Grok puts the name of the tool next to what it gets.
 	m = start(two, entries)
-	for tool, code := range map[string]int{"mcp__other__run": 0, "mcp__t3-code__delegate_task": 2, "mcp__t3_code__delegate_task": 2, "delegate_task": 2} {
+	for tool, code := range map[string]int{"mcp__other__run": 0, "mcp__t3_notes__add": 0, "mcp__t3-code__delegate_task": 2, "mcp__t3_code__delegate_task": 2, "delegate_task": 2} {
 		for _, event := range []obj{{"tool_name": tool, "tool_input": id("codex_work")}, {"tool_name": "use_tool", "tool_input": obj{"tool_name": tool, "tool_input": id("codex_work")}}} {
 			if got := m.hook("guard", event, "--agent", "claude", "--profile", "default"); got.code != code {
 				t.Errorf("%v: %d %s", event, got.code, got.err)

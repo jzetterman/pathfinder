@@ -347,6 +347,7 @@ func TestEntriesElsewhere(t *testing.T) {
 	if uninstall(t, dir); text(file(dir)) != theirs {
 		t.Error("uninstall:", text(file(dir)))
 	}
+	dir = start()
 	os.RemoveAll(dir + "/there")
 	applyFor(t, dir, on)
 	if _, err := os.Stat(dir + "/there"); err == nil {
@@ -370,5 +371,65 @@ func TestEntriesElsewhere(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(state(dir, "")); len(left) > 0 {
 		t.Error("left", left)
+	}
+}
+
+// TestEntriesOnlyAsPlanned: a file that the plan could not show, or that is another one by now, stays as it is.
+func TestEntriesOnlyAsPlanned(t *testing.T) {
+	on := withT3("claude")
+	dir := home(t, map[string]string{t3Settings[1:]: "{broken"})
+	j, err := planFor(t, dir, on)()
+	if err != nil || !j.Skipped {
+		t.Fatal(j, err)
+	}
+	write(t, dir+t3Settings, theirs) // T3 Code saves it again
+	if err := j.Do(); err != nil || text(dir+t3Settings) != theirs {
+		t.Error(err, text(dir+t3Settings))
+	}
+
+	dir = home(t, map[string]string{"one": theirs, "two": theirs, ".t3/userdata/x": ""})
+	link(t, dir+"/one", dir+t3Settings)
+	applyFor(t, dir, on)
+	with := text(dir + "/one")
+	write(t, dir+"/two", with)
+	if j, err = Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(dir + t3Settings)
+	link(t, dir+"/two", dir+t3Settings)
+	if err := j.Do(); err != nil || text(dir+"/one") != with || text(dir+"/two") != with {
+		t.Error("pf changed a file that the plan did not show", err)
+	}
+	if _, err := os.Readlink(t3Links(dir) + "/claude-work"); err != nil {
+		t.Error("the entry there has no link any more")
+	}
+}
+
+// TestLinksGo: only an entry keeps pf's links, and not another setting with the same text, nor a file that pf cannot read.
+func TestLinksGo(t *testing.T) {
+	on := withT3("claude")
+	dir := home(t, map[string]string{t3Settings[1:]: "{}"})
+	note := `{"note": "` + t3Links(dir) + `/claude-work"}`
+	write(t, dir+t3Settings, note)
+	applyFor(t, dir, on)
+	uninstall(t, dir)
+	if left, _ := os.ReadDir(state(dir, "")); len(left) > 0 || text(dir+t3Settings) != note {
+		t.Error("left", left, text(dir+t3Settings))
+	}
+	if os.Getuid() == 0 {
+		return // root reads everything
+	}
+	applyFor(t, dir, on)
+	os.Chmod(dir+"/.t3/userdata", 0)
+	defer os.Chmod(dir+"/.t3/userdata", 0o755)
+	if j := uninstall(t, dir); !j.Skipped {
+		t.Error(j.Text)
+	}
+	if _, err := os.Readlink(t3Links(dir) + "/claude-work"); err != nil {
+		t.Error("an entry that pf cannot see has no link any more")
+	}
+	os.Chmod(dir+"/.t3/userdata", 0o755)
+	if uninstall(t, dir); text(dir+t3Settings) != note {
+		t.Error(text(dir + t3Settings))
 	}
 }

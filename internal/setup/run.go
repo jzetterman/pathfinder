@@ -282,17 +282,18 @@ type Job struct {
 	Settings []SettingsFile // set it to the settings files that an apply saves
 	Waiting  []Folder       // the plan leaves these out until the user says yes to them
 
-	home   string
-	files  []File
-	record record
-	only   bool // it changes one part
-	saved  bool // run.json holds the record already
-	undo   bool // it takes back a run that was cut off
-	noted  bool // the notes changed, even if no file does
-	shown  map[string][]Part
-	skip   map[string]bool  // files that the plan said it cannot change
-	remove map[string]bool  // files that the plan said it deletes
-	skills map[string]State // what the plan said about each skill
+	home    string
+	files   []File
+	record  record
+	only    bool // it changes one part
+	saved   bool // run.json holds the record already
+	undo    bool // it takes back a run that was cut off
+	noted   bool // the notes changed, even if no file does
+	shown   map[string][]Part
+	entries map[string]string // the settings files of T3 Code that the plan showed, and where each one leads
+	skip    map[string]bool   // files that the plan said it cannot change
+	remove  map[string]bool   // files that the plan said it deletes
+	skills  map[string]State  // what the plan said about each skill
 
 	from     string // for a new upgrade: where the new program is
 	replaces bool   // the plan said that it replaces the program
@@ -877,14 +878,14 @@ var step = func() {}
 func (j *Job) Do() error {
 	out := j.record.Kind == Uninstall && !j.undo
 	if out { // while the links are still there, which go with all that is pf's
-		if err := doEntries(j.home, nil); err != nil {
+		if err := j.doEntries(nil); err != nil {
 			return err
 		}
 	}
 	err := j.do()
 	if all, broken := config.All(j.home, nil); err == nil && !out && !j.only && broken == nil {
 		notes, _, _ := loadNotes(j.home)
-		err = doEntries(j.home, accounts(j.home, all, notes))
+		err = j.doEntries(accounts(j.home, all, notes))
 	}
 	if err == nil && !j.cleaned {
 		dropPrograms(j.home)

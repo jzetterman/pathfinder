@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -57,7 +58,7 @@ func t3Files(home string) (paths []string) {
 	before, _ := os.ReadFile(state(home, t3List))
 	for path := range strings.Lines(string(before)) {
 		path = strings.TrimSuffix(path, "\n")
-		if _, err := os.Stat(path); err == nil && !slices.Contains(paths, path) {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) && !slices.Contains(paths, path) { // one that pf cannot read counts
 			paths = append(paths, path)
 		}
 	}
@@ -68,7 +69,19 @@ func t3Files(home string) (paths []string) {
 func t3Needs(home string) bool {
 	return slices.ContainsFunc(t3Files(home), func(path string) bool {
 		text, _, _, err := edit.Read(path)
-		return err != nil || strings.Contains(text, t3Links(home)+"/")
+		if err != nil {
+			return true
+		}
+		there, err := readEntries(text)
+		if err != nil {
+			return strings.Contains(text, t3Links(home)+"/")
+		}
+		for _, e := range there {
+			if _, _, ok := Linked(home, e.Config.Program); ok {
+				return true
+			}
+		}
+		return false
 	})
 }
 
@@ -242,10 +255,11 @@ func entriesFiles(home string, want []account) (files []File) {
 // t3Rounds is how often pf tries again when T3 Code saves its settings at the same moment.
 const t3Rounds = 3
 
-// doEntries changes T3 Code's entries. T3 can be open: it reads the changed file by itself.
-func doEntries(home string, want []account) error {
-	files := entriesFiles(home, want)
-	files = slices.DeleteFunc(files, func(f File) bool { return f.Err != nil }) // the plan told why
+// doEntries changes T3 Code's entries, in the files for which the plan showed that. T3 can be open: it reads the changed
+// file by itself.
+func (j *Job) doEntries(want []account) error {
+	home := j.home
+	files := slices.DeleteFunc(entriesFiles(home, want), func(f File) bool { return f.Err != nil || j.entries[f.Path] != f.Target })
 	if len(files) == 0 {
 		return nil
 	}
@@ -262,7 +276,7 @@ func doEntries(home string, want []account) error {
 		}
 	}
 	for _, f := range files {
-		if err := writeEntries(home, f.Path, want); err != nil {
+		if err := writeEntries(home, f, want); err != nil {
 			return err
 		}
 	}
@@ -274,18 +288,21 @@ func sameText(path, text string) bool {
 	return err == nil && string(now) == text
 }
 
-func writeEntries(home, path string, want []account) error {
+func writeEntries(home string, f File, want []account) error {
 	for range t3Rounds {
-		text, target, _, err := edit.Read(path)
+		text, target, _, err := edit.Read(f.Path)
 		if err != nil {
 			return err
+		}
+		if target != f.Target {
+			return fmt.Errorf("%s changed while pf ran. Run: pf apply", f.Path)
 		}
 		after, _, err := setEntries(home, text, want)
 		if err != nil || after == text {
 			return err
 		}
 		done, err := edit.WriteIf(target, after, func() bool {
-			now, real, _, err := edit.Read(path)
+			now, real, _, err := edit.Read(f.Path)
 			return err == nil && now == text && real == target
 		})
 		if done {
@@ -316,7 +333,13 @@ func linkTo(path, target string) error {
 func (j *Job) t3(want []account) {
 	for _, f := range entriesFiles(j.home, want) {
 		j.files = append(j.files, f)
-		j.Skipped = j.Skipped || f.Err != nil
+		if j.Skipped = j.Skipped || f.Err != nil; f.Err != nil {
+			continue
+		}
+		if j.entries == nil {
+			j.entries = map[string]string{}
+		}
+		j.entries[f.Path] = f.Target
 		for _, p := range f.Parts {
 			if p.State == Add || p.State == TakeOut {
 				j.Changes++
