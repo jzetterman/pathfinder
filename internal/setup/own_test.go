@@ -232,6 +232,18 @@ func TestOwnSkillsLinked(t *testing.T) {
 	uninstall(t, dir)
 	same(t, "out", tree(t, dir+own), moved)
 
+	// The same without an apply in between.
+	for name, back := range map[string]func(*testing.T, string) *Job{"uninstall": uninstall, "rollback": undo} {
+		dir = home(t, nil)
+		apply(t, dir, cfg, "")
+		os.MkdirAll(dir+"/.config/pathfinder", 0o755)
+		os.Rename(dir+"/.claude/skills", dir+own[:len(own)-1])
+		link(t, dir+own[:len(own)-1], dir+"/.claude/skills")
+		moved = tree(t, dir+own)
+		back(t, dir).has(t, "unslop         "+string(Yours))
+		same(t, name, tree(t, dir+own), moved)
+	}
+
 	// With no skill of pf's in it, pf adds none.
 	dir = home(t, map[string]string{own[1:] + "mine/SKILL.md": "mine"})
 	link(t, dir+own[:len(own)-1], dir+"/.claude/skills")
@@ -264,6 +276,43 @@ func TestOwnSkillsAuto(t *testing.T) {
 	os.Rename(dir+"/.codex", dir+"/away")
 	if j := apply(t, dir, only("auto"), ""); j.Changes != 0 || len(links(t, dir)) != 2 {
 		t.Error(j.Text, links(t, dir))
+	}
+}
+
+// TestOwnSkillLinkOfYours: a link that the user made stays, whatever it goes to, and so does all behind it.
+func TestOwnSkillLinkOfYours(t *testing.T) {
+	cfg := only("claude")
+	for _, first := range []bool{true, false} {
+		dir := home(t, map[string]string{own[1:] + "mine/SKILL.md": "mine"})
+		link(t, dir+own+"mine", dir+"/.claude/skills/mine")
+		if first {
+			apply(t, dir, cfg, "")
+		}
+		uninstall(t, dir)
+		same(t, "the same link", links(t, dir), map[string]string{"/.claude/skills/mine": own + "mine"})
+	}
+	dir := home(t, map[string]string{own[1:] + "mine/SKILL.md": "mine", "else/.pf-write-7": "mine"})
+	apply(t, dir, cfg, "")
+	os.Remove(dir + "/.claude/skills/mine")
+	link(t, dir+"/else", dir+"/.claude/skills/mine")
+	uninstall(t, dir)
+	if text(dir+"/.claude/skills/mine/.pf-write-7") != "mine" {
+		t.Error("a file behind the user's link is gone")
+	}
+}
+
+// TestOwnSkillOtherCase: pf's goes also for a name that is the same only without its capitals.
+func TestOwnSkillOtherCase(t *testing.T) {
+	skillsAre(t, oldSkills)
+	dir := home(t, map[string]string{own[1:] + "Unslop/SKILL.md": "mine"})
+	cfg := only("claude", "unslop", "correct")
+	apply(t, dir, cfg, "")
+	if there, _ := os.ReadDir(dir + "/.claude/skills"); len(there) != 2 || text(dir+"/.claude/skills/Unslop/SKILL.md") != "mine" {
+		t.Error(there)
+	}
+	uninstall(t, dir)
+	if _, err := os.Stat(dir + "/.claude"); err == nil {
+		t.Error("something stayed")
 	}
 }
 
@@ -307,6 +356,39 @@ func TestOwnSkillsT3(t *testing.T) {
 	for id, plugin := range t3Plugins(t, dir) {
 		if plugin["skills/mine/SKILL.md"] != "newer" {
 			t.Errorf("%s: %v", id, plugin)
+		}
+	}
+	// The plugin has no more files than pf can read again.
+	for i := range 2 * maxPlugin / 3 {
+		write(t, fmt.Sprintf("%s%smany/%d.md", dir, own, i), "x")
+		write(t, fmt.Sprintf("%s%smore/%d.md", dir, own, i), "x")
+	}
+	write(t, dir+own+"many/SKILL.md", "many")
+	write(t, dir+own+"more/SKILL.md", "more")
+	apply(t, dir, agyInT3(), "").has(t, "so it goes without: more, picture")
+	if j := apply(t, dir, agyInT3(), ""); j.Changes != 0 || j.Skipped {
+		t.Error(j.Text)
+	}
+	for id, plugin := range t3Plugins(t, dir) {
+		if plugin["skills/many/SKILL.md"] != "many" || plugin["skills/more/SKILL.md"] != "" {
+			t.Errorf("%s: %v", id, keys(plugin))
+		}
+	}
+	// A stop halfway leaves the files of both.
+	os.RemoveAll(dir + own + "many")
+	for _, id := range []string{"first", "second"} {
+		if !cut(t, 2*maxPlugin/3+4, func() (*Job, error) { return Plan(dir, agyInT3(), "") }) {
+			t.Fatal("no stop")
+		}
+		if id == "first" {
+			undo(t, dir)
+		} else {
+			resume(t, dir)
+		}
+		for _, plugin := range t3Plugins(t, dir) {
+			if first := plugin["skills/many/SKILL.md"] == "many"; first != (id == "first") || first == (plugin["skills/more/SKILL.md"] == "more") {
+				t.Errorf("%s: %v", id, keys(plugin))
+			}
 		}
 	}
 	uninstall(t, dir)

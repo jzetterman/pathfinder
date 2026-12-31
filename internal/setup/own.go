@@ -44,13 +44,13 @@ func skillsOn(home string, cfg config.Config) []string { return withOwn(home, cf
 // skillNames gives the name of each skill that there is.
 func skillNames(home string) []string { return withOwn(home, config.SkillNames()) }
 
+// withOwn puts the user's own after the others, and takes out the one with the same name. On a Mac, Unslop and unslop are one folder.
 func withOwn(home string, names []string) []string {
-	for _, own := range ownSkills(home) {
-		if !slices.Contains(names, own) {
-			names = append(names, own)
-		}
-	}
-	return names
+	own := ownSkills(home)
+	names = slices.DeleteFunc(names, func(name string) bool {
+		return slices.ContainsFunc(own, func(mine string) bool { return strings.EqualFold(mine, name) })
+	})
+	return append(names, own...)
 }
 
 // ownSkill gives one of the user's own skills as a harness gets it, or nil when it is not there.

@@ -267,9 +267,9 @@ that `pf` sets up then has it.
   `~/.config/pathfinder/skills` to have it everywhere.
 - `pf` leaves out a folder without a `SKILL.md`, one with a name that starts with a dot, and one named `pathfinder`, since that
   is the name of `pf`'s extension.
-- With `--t3`, the plugin for [T3 Code](#t3-code) has a copy, so there a change needs `pf apply`. A skill goes in only when it
-  is a few text files, and its scripts do not run by their name alone there.
-- `pf uninstall` takes the links out, and leaves your folder alone.
+- With `--t3`, the plugin for [T3 Code](#t3-code) has a copy, so there a change needs `pf apply`. The plugin can
+  hold 100 files, all of them text, and the plan names a skill that does not go in. A script in it does not run by its name alone.
+- `pf uninstall` takes out the links that `pf` made, and leaves your folder alone.
 
 ## Models for delegated work
 

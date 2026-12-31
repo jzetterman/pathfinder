@@ -498,7 +498,7 @@ func Remove(home string) (*Job, error) {
 		for _, shelf := range append(h.shelves(home, skillNames(home)), h.t3Shelves(home, skillsOn(home, cfg))...) {
 			for _, name := range shelf.names {
 				at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
-				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now.same(h.shipped(home, name, shelf.with...)) {
+				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now[linked] == "" && now.same(h.shipped(home, name, shelf.with...)) {
 					all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
 				}
 			}
@@ -506,7 +506,7 @@ func Remove(home string) (*Job, error) {
 	}
 	var folders []File
 	for _, at := range slices.Sorted(maps.Keys(all)) {
-		c, state := takeOutSkill(at, all[at])
+		c, state := takeOutSkill(home, at, all[at])
 		c.NoteBefore = skills[at]
 		folders = group(folders, c, state)
 		r.Skills = append(r.Skills, c)
@@ -525,7 +525,7 @@ func Remove(home string) (*Job, error) {
 // show keeps the parts of a new run that it changes, to compare them again before each write.
 func (j *Job) show(files []File) {
 	for _, c := range j.record.Skills {
-		_, j.skills[c.Target] = c.on()
+		_, j.skills[c.Target] = c.on(j.home)
 	}
 	for _, f := range files {
 		j.shown[f.Path] = slices.DeleteFunc(slices.Clone(f.Parts), func(p Part) bool {
@@ -607,7 +607,7 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		if undo {
 			c = c.turned()
 		}
-		_, state := c.on()
+		_, state := c.on(home)
 		calls = calls || c.Name == extension && c.After != nil && (state == Add || r.Kind == Apply && !undo)
 		state = r.label(state, undo)
 		skills[c.Target] = state

@@ -71,6 +71,9 @@ func (h harness) shipped(home, name string, skills ...string) content {
 			if parts[linked] != "" {
 				parts = parts.ownFiles()
 			}
+			if len(files)+len(parts) > maxPlugin { // pf could not read the plugin again
+				continue
+			}
 			for at, text := range parts {
 				files["skills/"+skill+"/"+at] = text
 			}
@@ -100,10 +103,12 @@ func (h harness) shipped(home, name string, skills ...string) content {
 	return files
 }
 
-// More than this is not a skill of pf's, and pf does not read on.
+// More than this is not a skill of pf's, and pf does not read on. While an update of the plugin with skills in it runs,
+// its folder can have the files of both versions.
 const (
-	maxFiles = 100
-	maxSize  = 1 << 20
+	maxFiles  = 2 * maxPlugin
+	maxPlugin = 100
+	maxSize   = 1 << 20
 )
 
 // pythonCache is a folder that Python makes next to a file that it loads, as Hermes does with our plugin.
@@ -249,14 +254,17 @@ func (c skillChange) restores() bool {
 // keeps gives the reason to keep the record of c, or nil: it has the user's version, and something
 // else is in its place.
 func (c skillChange) keeps(state State) error {
-	if c.restores() && (state == Changed || state == Odd) {
+	if c.restores() && (state == Changed || state == Odd || state == Yours) {
 		return errors.New("you changed it since, and pf still has the version from before. Move this one away to get that one")
 	}
 	return nil
 }
 
 // on works out what c does to the skill as it is now.
-func (c skillChange) on() (now content, state State) {
+func (c skillChange) on(home string) (now content, state State) {
+	if place, err := edit.Real(c.Target); err == nil && inOwn(home, place) != "" { // the user moved it there since
+		return nil, Yours
+	}
 	now, err := look(c.Target)
 	switch {
 	case err != nil:
@@ -390,12 +398,17 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 				f.Hint = cmp.Or(f.Hint, h.t3Hint(home))
 			}
 		}
+		if out := slices.DeleteFunc(slices.Clone(shelf.with), func(skill string) bool { return want["skills/"+skill+"/"+skillFile] != "" }); len(out) > 0 {
+			f.Hint = cmp.Or(f.Hint, fmt.Sprintf("the plugin can hold %d files, all of them text, so it goes without: %s", maxPlugin, strings.Join(out, ", ")))
+		}
 		after := &skillNote{h.name, name, want, notes.made(at, files), shelf.t3}
 		switch state {
 		case Add, Update:
 			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, scripts(at, now), note, after})
 		case Present:
-			notes[at] = after
+			if note != nil || want[linked] == "" { // the user can have made this very link
+				notes[at] = after
+			}
 		}
 	}
 	return f, changes
@@ -420,9 +433,9 @@ func taken(dirs []string, name string) bool {
 }
 
 // takeOutSkill works out the change that takes a skill out.
-func takeOutSkill(at string, note *skillNote) (c skillChange, state State) {
+func takeOutSkill(home, at string, note *skillNote) (c skillChange, state State) {
 	c = skillChange{Harness: note.Harness, Name: note.Name, Target: at, Folders: note.Folders, Before: note.Files, NoteBefore: note}
-	_, state = c.on()
+	_, state = c.on(home)
 	return c, state
 }
 
@@ -438,7 +451,7 @@ func (n skillNotes) stays(at, name, home string, cfg config.Config, done map[str
 		return true, true
 	}
 	if note := n[at]; note != nil && !note.wanted(home, cfg) {
-		if _, state := takeOutSkill(at, note); state == TakeOut {
+		if _, state := takeOutSkill(home, at, note); state == TakeOut {
 			return false, true
 		}
 	}
@@ -456,7 +469,7 @@ func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]S
 		if plan != Covered && (handled || note.wanted(home, cfg)) {
 			continue
 		}
-		c, state := takeOutSkill(at, note)
+		c, state := takeOutSkill(home, at, note)
 		if plan == Covered && state != TakeOut { // the note keeps what the user did, for when Grok needs its own again
 			continue
 		}
@@ -515,7 +528,7 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 		c = c.turned()
 	}
 	edit.Sweep(c.Target)
-	if _, link := lookLink(c.Target); !link { // behind that are the user's own files
+	if info, err := os.Lstat(c.Target); err == nil && info.IsDir() { // behind a link are files of the user's
 		for _, name := range append(paths(c.Before, c.After), skillFile) {
 			edit.Sweep(filepath.Join(c.Target, name))
 		}
@@ -524,7 +537,7 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 	if err != nil {
 		return err
 	}
-	now, state := c.on()
+	now, state := c.on(j.home)
 	if j.record.label(state, j.undo) != j.skills[c.Target] {
 		return fmt.Errorf("%s changed while pf ran, and is not what the plan showed", c.Target)
 	}
@@ -574,7 +587,7 @@ func (j *Job) skill(c skillChange, do func(error) error) error {
 			}
 		}
 	}
-	if state == Changed || state == Gone || state == Odd {
+	if state == Changed || state == Gone || state == Odd || state == Yours {
 		return nil
 	}
 	if c.restores() {
