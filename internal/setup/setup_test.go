@@ -65,14 +65,28 @@ func parts(cfg config.Config) int { return 2 * (len(hooks) + 1 + len(cfg.Skills.
 // home is a new home folder with these files, and no harness on PATH.
 func home(t *testing.T, files map[string]string) string {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+"/bin")
+	dir := folder(t, files)
+	clean(t, dir+"/bin")
+	return dir
+}
+
+// clean sets PATH, and takes out the variables that name a harness's folder. A test that runs parts
+// side by side calls it once, and gives each part its own folder.
+func clean(t *testing.T, path string) {
+	t.Helper()
+	t.Setenv("PATH", path)
 	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "HERMES_HOME", "GROK_CLAUDE_HOOKS_ENABLED", "GROK_CLAUDE_AGENTS_ENABLED",
 		"GROK_CLAUDE_SKILLS_ENABLED", "T3CODE_HOME"} {
 		t.Setenv(name, "")
+	}
+}
+
+// folder is a new folder with these files.
+func folder(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
 	for name, text := range files {
 		write(t, dir+"/"+name, text)
@@ -152,10 +166,17 @@ func (j *Job) keeps(name string) bool {
 // do works out a job and carries it out.
 func do(t *testing.T, build func() (*Job, error)) *Job {
 	t.Helper()
+	return during(t, nil, build)
+}
+
+// during works out a job and carries it out, and calls step after each change on the disk.
+func during(t *testing.T, step func(), build func() (*Job, error)) *Job {
+	t.Helper()
 	j, err := build()
 	if err != nil || j == nil {
 		t.Fatal(j, err)
 	}
+	j.step = step
 	if err := j.Do(); err != nil {
 		t.Fatal(err)
 	}
@@ -200,13 +221,12 @@ func cut(t *testing.T, n int, build func() (*Job, error)) (stopped bool) {
 		t.Fatal(j, err)
 	}
 	count := 0
-	step = func() {
+	j.step = func() {
 		if count++; count == n {
 			panic("stop")
 		}
 	}
 	defer func() {
-		step = func() {}
 		if r := recover(); r != nil && r != "stop" {
 			panic(r)
 		} else {
@@ -217,6 +237,13 @@ func cut(t *testing.T, n int, build func() (*Job, error)) (stopped bool) {
 		t.Fatal(err)
 	}
 	return false
+}
+
+// steps counts the steps of a run, and carries it out.
+func steps(t *testing.T, build func() (*Job, error)) (n int) {
+	t.Helper()
+	during(t, func() { n++ }, build)
+	return n
 }
 
 func (j *Job) has(t *testing.T, wants ...string) {
@@ -286,8 +313,11 @@ func TestUndoIsExact(t *testing.T) {
 func TestStopAnywhere(t *testing.T) {
 	full := full
 	full.Skills = config.Skills{Enabled: true, CreateVerificationSkill: true, Unslop: true}
-	start := func() string { return home(t, map[string]string{claudeFile: mine, claudeRules: "# Mine\n"}) } // pf makes ~/.codex
-	dir := start()
+	clean(t, t.TempDir())
+	start := func(t *testing.T) string {
+		return folder(t, map[string]string{claudeFile: mine, claudeRules: "# Mine\n"})
+	} // pf makes ~/.codex
+	dir := start(t)
 	before := tree(t, dir)
 	apply(t, dir, full, "")
 	after := tree(t, dir)
@@ -297,33 +327,39 @@ func TestStopAnywhere(t *testing.T) {
 		if way != Apply {
 			done, undone = before, after
 		}
-		steps := 0
-		for n := 1; ; n++ {
-			run := func() (string, bool) {
-				dir := start()
-				if way != Apply {
-					apply(t, dir, full, "")
+		ready := func(t *testing.T) (string, func() (*Job, error)) {
+			dir := start(t)
+			if way != Apply {
+				apply(t, dir, full, "")
+			}
+			return dir, map[string]func() (*Job, error){
+				Apply:     func() (*Job, error) { return Plan(dir, full, "") },
+				Rollback:  func() (*Job, error) { return Undo(dir) },
+				Uninstall: func() (*Job, error) { return Remove(dir) },
+			}[way]
+		}
+		dir, build := ready(t)
+		count := steps(t, build)
+		same(t, way, tree(t, dir), done)
+		if count < 5 {
+			t.Errorf("%s has only %d steps", way, count)
+		}
+		at := func(t *testing.T, n int) {
+			run := func() string {
+				dir, build := ready(t)
+				if !cut(t, n, build) {
+					t.Fatalf("%s did not stop at %d", way, n)
 				}
-				return dir, cut(t, n, func() (*Job, error) {
-					return map[string]func() (*Job, error){
-						Apply:     func() (*Job, error) { return Plan(dir, full, "") },
-						Rollback:  func() (*Job, error) { return Undo(dir) },
-						Uninstall: func() (*Job, error) { return Remove(dir) },
-					}[way]()
-				})
+				return dir
 			}
-			dir, stopped := run()
-			if !stopped {
-				break
-			}
-			steps++
+			dir := run()
 			name := fmt.Sprintf("%s stopped at %d", way, n)
 			if kind := open(t, dir); kind == "" { // it was as good as done
 				same(t, name, tree(t, dir), done)
 				if way == Uninstall && text(state(dir, notesFile)) != "" {
 					t.Errorf("%s: the notes stayed", name)
 				}
-				continue
+				return
 			} else if kind != way {
 				t.Errorf("%s: open is %q", name, kind)
 			}
@@ -340,7 +376,7 @@ func TestStopAnywhere(t *testing.T) {
 				t.Errorf("%s: left %v", name, left)
 			}
 
-			dir, _ = run()
+			dir = run()
 			write(t, dir+"/.claude/.pf-write-1", "a write that was killed")
 			undo(t, dir) // of a rollback, this is the rest
 			want := undone
@@ -354,7 +390,7 @@ func TestStopAnywhere(t *testing.T) {
 			}
 
 			// An app saves its settings its own way before the next command.
-			dir, _ = run()
+			dir = run()
 			var settings map[string]any
 			json.Unmarshal([]byte(text(dir+"/"+claudeFile)), &settings)
 			settings["theme"] = "light"
@@ -374,8 +410,11 @@ func TestStopAnywhere(t *testing.T) {
 				t.Errorf("%s, rules saved, undone:\n%s", name, now)
 			}
 		}
-		if steps < 5 {
-			t.Errorf("%s has only %d steps", way, steps)
+		for n := 1; n <= count; n++ {
+			t.Run(fmt.Sprintf("%s/%d", way, n), func(t *testing.T) {
+				t.Parallel()
+				at(t, n)
+			})
 		}
 	}
 }
@@ -383,18 +422,16 @@ func TestStopAnywhere(t *testing.T) {
 // TestAppSavesDuringRun: the app writes between the plan and pf's own write.
 func TestAppSavesDuringRun(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
-	saves := func(content string) {
+	saves := func(content string) func() {
 		count := 0
-		step = func() {
+		return func() {
 			if count++; count == 1 { // the record is on the disk, the file is not
 				write(t, dir+"/"+claudeFile, content)
 			}
 		}
-		t.Cleanup(func() { step = func() {} })
 	}
 	claude := config.Config{Harnesses: config.Names{"claude"}}
-	saves(loose)
-	apply(t, dir, claude, "")
+	during(t, saves(loose), func() (*Job, error) { return Plan(dir, claude, "") })
 	if now := text(dir + "/" + claudeFile); !strings.Contains(now, "light") || strings.Count(now, "pf hook") != len(hooks) {
 		t.Errorf("got\n%s", now)
 	}
@@ -403,11 +440,11 @@ func TestAppSavesDuringRun(t *testing.T) {
 		t.Errorf("undone:\n%s", now)
 	}
 	// Now the save has a hook of ours that the plan did not show.
-	saves(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "pf hook stop --mine"}]}]}}`)
 	j, err := Plan(dir, claude, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	j.step = saves(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "pf hook stop --mine"}]}]}}`)
 	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "stop is not what the plan showed") {
 		t.Errorf("got %v", err)
 	}
@@ -1224,9 +1261,9 @@ func TestNoSurpriseDelete(t *testing.T) {
 func TestSkippedResume(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine})
 	j, _ := Plan(dir, both, "")
-	step = func() { panic("stop") }
+	j.step = func() { panic("stop") }
 	func() {
-		defer func() { step = func() {}; recover() }()
+		defer func() { recover() }()
 		j.Do()
 	}()
 	write(t, dir+"/"+claudeFile, mine[1:])

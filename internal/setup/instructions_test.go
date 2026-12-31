@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -77,38 +78,42 @@ func TestInstructionsFollowSettings(t *testing.T) {
 func TestBlockIsExact(t *testing.T) {
 	want, _ := Instructions(home(t, nil), full)
 	for _, before := range []string{"", "\n", "\n\n\n", "# Mine", "# Mine\n", "# Mine\n\n", "a\r\nb\r\n", "a\r\nb", "\ufeff# Mine\n", "a\r\nb\nc\n"} {
-		dir := home(t, map[string]string{claudeRules: before})
-		file := dir + "/" + claudeRules
-		for way, back := range map[string]func(*testing.T, string) *Job{"undo": undo, "uninstall": uninstall} {
-			apply(t, dir, full, "")
-			now := text(file)
-			if !strings.HasPrefix(now, before) || strings.Count(unixLines(now), want) != 1 {
-				t.Errorf("%q became %q", before, now)
+		t.Run(fmt.Sprintf("%q", before), func(t *testing.T) {
+			t.Parallel()
+			dir := folder(t, map[string]string{claudeRules: before})
+			file := dir + "/" + claudeRules
+			for way, back := range map[string]func(*testing.T, string) *Job{"undo": undo, "uninstall": uninstall} {
+				apply(t, dir, full, "")
+				now := text(file)
+				if !strings.HasPrefix(now, before) || strings.Count(unixLines(now), want) != 1 {
+					t.Errorf("%q became %q", before, now)
+				}
+				if before != "" && !strings.Contains(unixLines(now), "\n\n<!-- pathfinder:begin") {
+					t.Errorf("%q: no empty line above the block: %q", before, now)
+				}
+				if strings.Contains(before, "\r\n") && strings.Count(now, "\n")-strings.Count(now, "\r\n") != strings.Count(before, "\n")-strings.Count(before, "\r\n") {
+					t.Errorf("%q got other line ends: %q", before, now)
+				}
+				if j := apply(t, dir, full, ""); j.Changes != 0 {
+					t.Errorf("%q, again:\n%s", before, j.Text)
+				}
+				if back(t, dir); text(file) != before {
+					t.Errorf("%q, %s: came back as %q", before, way, text(file))
+				}
+				if _, err := os.Stat(file); err != nil {
+					t.Error(err)
+				}
+				if _, err := os.Stat(dir + "/.codex"); err == nil {
+					t.Errorf("%s: the folder that pf made stayed", way)
+				}
 			}
-			if before != "" && !strings.Contains(unixLines(now), "\n\n<!-- pathfinder:begin") {
-				t.Errorf("%q: no empty line above the block: %q", before, now)
-			}
-			if strings.Contains(before, "\r\n") && strings.Count(now, "\n")-strings.Count(now, "\r\n") != strings.Count(before, "\n")-strings.Count(before, "\r\n") {
-				t.Errorf("%q got other line ends: %q", before, now)
-			}
-			if j := apply(t, dir, full, ""); j.Changes != 0 {
-				t.Errorf("%q, again:\n%s", before, j.Text)
-			}
-			if back(t, dir); text(file) != before {
-				t.Errorf("%q, %s: came back as %q", before, way, text(file))
-			}
-			if _, err := os.Stat(file); err != nil {
-				t.Error(err)
-			}
-			if _, err := os.Stat(dir + "/.codex"); err == nil {
-				t.Errorf("%s: the folder that pf made stayed", way)
-			}
-		}
+		})
 	}
 }
 
 // TestBlockAmongYourText: the user edits the file around the block.
 func TestBlockAmongYourText(t *testing.T) {
+	clean(t, t.TempDir())
 	for _, c := range []struct{ before, above, below, want string }{
 		{"# Mine\n", "", "\n# Later\n", "# Mine\n\n# Later\n"},
 		{"# Mine\n", "# First\n", "", "# First\n# Mine\n"},
@@ -119,25 +124,28 @@ func TestBlockAmongYourText(t *testing.T) {
 		{"a", "", "\nb\n", "a\n\nb\n"},
 		{"a\r\n", "", "\r\nb\r\n", "a\r\n\r\nb\r\n"},
 	} {
-		for _, back := range []func(*testing.T, string) *Job{undo, uninstall} {
-			dir := home(t, nil)
-			if c.before != "" {
-				write(t, dir+"/"+claudeRules, c.before)
-			}
-			apply(t, dir, full, "")
-			write(t, dir+"/"+claudeRules, c.above+text(dir+"/"+claudeRules)+c.below)
-			// A new setting changes the block where it is.
-			named := full
-			named.Instructions.Name = "Ada"
-			if j := apply(t, dir, named, ""); j.Changes != 2 || !strings.HasSuffix(text(dir+"/"+claudeRules), c.below) ||
-				!strings.HasPrefix(text(dir+"/"+claudeRules), c.above+c.before) {
-				t.Errorf("%+v:\n%s\n%s", c, j.Text, text(dir+"/"+claudeRules))
-			}
-			apply(t, dir, full, "")
-			back(t, dir)
-			if uninstall(t, dir); text(dir+"/"+claudeRules) != c.want {
-				t.Errorf("%+v: got %q", c, text(dir+"/"+claudeRules))
-			}
+		for way, back := range map[string]func(*testing.T, string) *Job{"undo": undo, "uninstall": uninstall} {
+			t.Run(fmt.Sprintf("%q %s", c.above+c.before+c.below, way), func(t *testing.T) {
+				t.Parallel()
+				dir := folder(t, nil)
+				if c.before != "" {
+					write(t, dir+"/"+claudeRules, c.before)
+				}
+				apply(t, dir, full, "")
+				write(t, dir+"/"+claudeRules, c.above+text(dir+"/"+claudeRules)+c.below)
+				// A new setting changes the block where it is.
+				named := full
+				named.Instructions.Name = "Ada"
+				if j := apply(t, dir, named, ""); j.Changes != 2 || !strings.HasSuffix(text(dir+"/"+claudeRules), c.below) ||
+					!strings.HasPrefix(text(dir+"/"+claudeRules), c.above+c.before) {
+					t.Errorf("%+v:\n%s\n%s", c, j.Text, text(dir+"/"+claudeRules))
+				}
+				apply(t, dir, full, "")
+				back(t, dir)
+				if uninstall(t, dir); text(dir+"/"+claudeRules) != c.want {
+					t.Errorf("%+v: got %q", c, text(dir+"/"+claudeRules))
+				}
+			})
 		}
 	}
 }
