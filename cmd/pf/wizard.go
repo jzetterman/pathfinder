@@ -294,8 +294,8 @@ func skillPage(c cli, a *answers, _ config.Config) *huh.Group {
 	}
 	return huh.NewGroup(huh.NewMultiSelect[string]().
 		Title("Skills").
-		Description("Instructions that your agents load when a task needs them.").
-		Options(options...).Height(2 + len(options)).Filterable(false).Value(&a.skills))
+		Description("Instructions that your agents load when a task needs them.\nYour own go in ~/.config/pathfinder/skills, and are always on.").
+		Options(options...).Height(3 + len(options)).Filterable(false).Value(&a.skills))
 }
 
 func guardPage(c cli, a *answers, _ config.Config) *huh.Group {

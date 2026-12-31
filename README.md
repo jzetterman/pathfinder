@@ -29,7 +29,7 @@ curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/ins
 - `pf version` shows which one you have. `licenses.txt` in the release has the licenses of the libraries in it.
 - To get a newer version, use [`pf upgrade`](#upgrade). The script can replace an older `pf` too, but `pf rollback` does
   not take that back.
-- To take it all out: `pf uninstall`, then delete `~/.local/bin/pf` and your settings in `~/.config/pathfinder`.
+- To take it all out: `pf uninstall`, then delete `~/.local/bin/pf` and `~/.config/pathfinder`, which has your settings and your own skills.
 
 ## Upgrade
 
@@ -240,7 +240,7 @@ pf config set skills.enabled off        # none of them
 pf apply                                # add them, or take them out
 ```
 
-- They go to `~/.claude/skills` for Claude Code, to `~/.hermes/skills` for Hermes, and to `~/.agents/skills` for Antigravity, Codex, Grok and Pi. Other agents read
+- `pf`'s skills go to `~/.claude/skills` for Claude Code, to `~/.hermes/skills` for Hermes, and to `~/.agents/skills` for Antigravity, Codex, Grok and Pi. Other agents read
   that last folder too.
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
   older `~/.codex/skills`, for Grok in `~/.grok/skills` and `~/.claude/skills`, for Pi in
@@ -253,6 +253,23 @@ pf apply                                # add them, or take them out
 - A review uses the quota of the account that runs it. Agents offer one, and start it only when you say yes, or when
   you ask for `full-stop`.
 - Several are adapted from the work of others. Each of those has its license in its folder.
+
+### Your own skills
+
+Put a skill of your own in `~/.config/pathfinder/skills/NAME`, with a `SKILL.md` in it, and run `pf apply`. Every harness
+that `pf` sets up then has it.
+
+- Each harness gets a link to your folder and not a copy. So a change that you make there counts at once, without `pf apply`.
+- They are all on, also when `skills.enabled` is off. That setting is about `pf`'s skills. To turn one of yours off,
+  move it out of the folder and run `pf apply`. Its links go, and your files stay as they are.
+- One with the name of a skill of `pf`'s takes its place. When you move yours out, `pf`'s comes back.
+- If a harness already has a skill of yours with the same name in its own folder, that one stays there. Move it to
+  `~/.config/pathfinder/skills` to have it everywhere.
+- `pf` leaves out a folder without a `SKILL.md`, one with a name that starts with a dot, and one named `pathfinder`, since that
+  is the name of `pf`'s extension.
+- With `--t3`, the plugin for [T3 Code](#t3-code) has a copy, so there a change needs `pf apply`. The plugin can
+  hold 100 files, all of them text, and the plan names a skill that does not go in. A script in it does not run by its name alone.
+- `pf uninstall` takes out the links that `pf` made, and leaves your folder alone.
 
 ## Models for delegated work
 
@@ -333,7 +350,7 @@ timezone = ""
 style = ""             # how agents should write, in one line
 
 [skills]
-enabled = true         # off means none of them
+enabled = true         # off means none of pf's; your own in ~/.config/pathfinder/skills stay on
 babysit-pr = true
 blast-radius = true
 catch-up = true

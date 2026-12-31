@@ -28,7 +28,7 @@ func TestSkillTexts(t *testing.T) {
 	}
 	link := regexp.MustCompile(`\]\((?:\./)?([^):#]+)\)`)
 	for _, name := range names {
-		files := called("claude").shipped(name)
+		files := called("claude").shipped("", name)
 		text := files[skillFile]
 		top, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
 		_, about, _ := strings.Cut(top, "description:")
@@ -606,7 +606,7 @@ func TestSkillSavedDuringUpdate(t *testing.T) {
 	}
 }
 
-// TestOverwriteFileForFolder: pf does not finish this one, and a rollback gives all back.
+// TestOverwriteFileForFolder: a file of the user's has the name of a folder in the skill.
 func TestOverwriteFileForFolder(t *testing.T) {
 	skillsAre(t, oldSkills)
 	cfg := only("claude", "unslop")
@@ -615,10 +615,8 @@ func TestOverwriteFileForFolder(t *testing.T) {
 	os.RemoveAll(dir + "/.claude/skills/unslop/a")
 	write(t, dir+"/.claude/skills/unslop/a", "mine")
 	before := tree(t, dir)
-	j, _ := Plan(dir, cfg, "claude/unslop")
-	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "pf rollback") {
-		t.Error(err)
-	}
+	apply(t, dir, cfg, "claude/unslop")
+	isSkill(t, dir+"/.claude/skills/unslop", oldSkills)
 	undo(t, dir)
 	same(t, "undone", tree(t, dir), before)
 }
@@ -654,6 +652,17 @@ func TestSkillWithScript(t *testing.T) {
 	}
 	if stops < 5 {
 		t.Errorf("only %d stops", stops)
+	}
+	// One that the run did not get to keeps its mode.
+	dir := home(t, nil)
+	apply(t, dir, cfg, "")
+	run := dir + "/.claude/skills/unslop/run.sh"
+	write(t, run, "echo")
+	os.Chmod(run, 0o755)
+	cut(t, 1, func() (*Job, error) { return Plan(dir, cfg, "claude/unslop") })
+	undo(t, dir)
+	if info, err := os.Stat(run); err != nil || info.Mode().Perm() != 0o755 {
+		t.Error(info, err)
 	}
 }
 

@@ -70,7 +70,7 @@ func t3Accounts(home string) (names []string) {
 // t3Skills gives the skills for the plugin there: those that pf has for the harness, and not one that the user
 // changed, took out or has their own of.
 func (h harness) t3Skills(home string, cfg config.Config, files Notes, notes skillNotes) (names []string) {
-	f, _ := h.planSkills(home, "", shelf{dirs: h.skillDirs(home), names: cfg.Skills.On()}, cfg, files, maps.Clone(notes), map[string]State{}, grok{})
+	f, _ := h.planSkills(home, "", shelf{dirs: h.skillDirs(home), names: skillsOn(home, cfg)}, cfg, files, maps.Clone(notes), map[string]State{}, grok{})
 	for _, p := range f.Parts {
 		if (p.State == Add || p.State == Update || p.State == Present) && !taken(h.skillDirs(home)[1:], p.Name) {
 			names = append(names, p.Name)
