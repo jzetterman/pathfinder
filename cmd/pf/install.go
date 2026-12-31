@@ -1,24 +1,29 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jzetterman/pathfinder/internal/config"
-	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
 // install does "pf install", and "pf configure" too, which asks about one part. It takes the choices from the
 // options, or from a person in the wizard. It shows them in the plan of an apply, and after one yes it saves the
-// settings and applies them.
-func (c cli) install(command string, args []string) error {
+// settings and applies them. With a profile, the choices go in its own file.
+func (c cli) install(command, profile string, args []string) error {
 	run := request{command: setup.Apply, saves: true}
+	full := command
+	if profile != "" {
+		full += " --profile " + profile
+	}
 	part := ""
 	if command == configure && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		part, args = args[0], args[1:]
@@ -35,7 +40,7 @@ func (c cli) install(command string, args []string) error {
 		}
 		return err
 	}
-	before, err := config.Load(c.home)
+	before, err := c.load(profile, nil)
 	if err != nil {
 		return err
 	}
@@ -43,7 +48,8 @@ func (c cli) install(command string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if run.file, run.target, _, err = edit.Read(config.Path(c.home)); err != nil {
+	file, err := c.saving(profile)
+	if err != nil {
 		return err
 	}
 	wizard := len(args) == 0 && c.terminal
@@ -56,6 +62,7 @@ func (c cli) install(command string, args []string) error {
 		}
 	}
 	start := newAnswers(c.home, before)
+	start.one = profile != ""
 	a := *start
 	for {
 		if wizard {
@@ -72,22 +79,15 @@ func (c cli) install(command string, args []string) error {
 			}
 			chosen = config.Diff(before, a.settings(before, start))
 		}
-		all, err := setAll(run.file, chosen)
+		after, err := c.choose(&file, nil, before, chosen)
 		if err != nil {
 			return err
 		}
-		after, err := config.Parse(all)
-		if err != nil {
-			return err
-		}
-		// Save only what changes in the end. The plan shows the same list.
-		if run.settings, err = setAll(run.file, config.Diff(before, after)); err != nil {
-			return err
-		}
+		run.files = []saving{file}
 		if run.back = wizard; wizard {
-			run.again = asOptions(command, config.Default(), after)
+			run.again = asOptions(full, config.Default(), after)
 			if command == configure {
-				run.again = asOptions(command, before, after)
+				run.again = asOptions(full, before, after)
 			}
 		}
 		if err := c.do(run); !errors.Is(err, errBack) {
@@ -95,6 +95,23 @@ func (c cli) install(command string, args []string) error {
 		}
 		part = "" // from here on the menu, to change another part too
 	}
+}
+
+// choose puts the chosen settings in the file, and gives the settings after that. before are those from before it. unsaved
+// has the other files of the run.
+func (c cli) choose(file *saving, unsaved map[string]string, before config.Config, chosen []config.Setting) (after config.Config, err error) {
+	all, err := setAll(file.before, chosen)
+	if err != nil {
+		return after, err
+	}
+	texts := map[string]string{file.path: all}
+	maps.Copy(texts, unsaved)
+	if after, err = c.load(file.profile, texts); err != nil {
+		return after, err
+	}
+	// Save only what changes in the end. The plan shows the same list.
+	file.after, err = setAll(file.before, config.Diff(before, after))
+	return after, err
 }
 
 // setAll gives the text of a settings file with these settings changed, one after the other.
@@ -162,6 +179,7 @@ func installOptions(args []string, enabled bool, run *request) (chosen []config.
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&run.preview, "dry-run", false, "")
 	flags.BoolVar(&run.yes, "yes", false, "")
+	flags.BoolVar(&run.adopt, "existing", false, "")
 	flags.Func("harness", "", func(names string) error { set("harnesses", names); return nil })
 	flags.BoolFunc("t3", "", func(yes string) error { set(t3, yes); return nil })
 	flags.BoolFunc("no-t3", "", func(yes string) error {
@@ -192,7 +210,7 @@ func asOptions(command string, from, to config.Config) string {
 	words := []string{"pf " + command}
 	var on, off, guard, rest []string
 	changes := config.Diff(from, to)
-	if len(changes) == 0 && command == configure {
+	if len(changes) == 0 && strings.HasPrefix(command, configure) {
 		return ""
 	}
 	for _, s := range changes {
@@ -240,6 +258,7 @@ func (c cli) command(run request) {
 	case run.again != "":
 		fmt.Fprintf(c.out, "To change one part later: pf configure\nTo set up another machine like this one:\n  %s\n", run.again)
 	}
+	fmt.Fprint(c.out, run.then)
 }
 
 // quote writes a word so that a shell takes it as it is.
@@ -252,20 +271,35 @@ func quote(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
-// settingsPlan shows what a run saves in the settings file.
-func settingsPlan(run request, cfg config.Config) string {
+// settingsPlan shows what a run saves in the settings files.
+func (c cli) settingsPlan(run request) string {
 	var b strings.Builder
-	before, _ := config.Parse(run.file)
-	if changes := config.Diff(before, cfg); len(changes) > 0 {
-		b.WriteString("Settings: ~/.config/pathfinder/config.toml")
-		if run.file == "" {
+	for _, file := range run.files {
+		texts := run.unsaved()
+		after, _ := c.load(file.profile, texts)
+		texts[file.path] = file.before
+		before, _ := c.load(file.profile, texts)
+		changes := config.Diff(before, after)
+		if len(changes) == 0 {
+			continue
+		}
+		b.WriteString("Settings: " + c.short(file.path))
+		if file.before == "" {
 			b.WriteString(" (new file)")
 		}
 		b.WriteString("\n")
 		for _, s := range changes {
-			fmt.Fprintf(&b, "  %s = %s\n", s.Key, s.Value)
+			fmt.Fprintf(&b, "  %s = %s\n", s.Key, cmp.Or(s.Value, "(empty)"))
 		}
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// short writes a path with ~ for the home folder.
+func (c cli) short(path string) string {
+	if rest, ok := strings.CutPrefix(path, c.home+"/"); ok {
+		return "~/" + rest
+	}
+	return path
 }

@@ -80,11 +80,11 @@ func TestSet(t *testing.T) {
 
 // TestString: what `pf config get` prints is a settings file with the same settings.
 func TestString(t *testing.T) {
-	c, wrong, err := parse([]byte(sample))
+	c, wrong, err := parse(Default(), []byte(sample))
 	if err != nil || len(wrong) > 0 {
 		t.Fatal(wrong, err)
 	}
-	again, wrong, err := parse([]byte(c.String()))
+	again, wrong, err := parse(Default(), []byte(c.String()))
 	if err != nil || len(wrong) > 0 || again.String() != c.String() {
 		t.Errorf("%v %v\n%s", wrong, err, c)
 	}
@@ -97,7 +97,7 @@ func TestString(t *testing.T) {
 
 // TestOneName: a name without brackets must not make the guard forget its rules.
 func TestOneName(t *testing.T) {
-	c, wrong, err := parse([]byte("harnesses = \"codex\"\n[guard]\nroot = \"block\"\npaths = \"~/a\"\nbanned-models = \"mini\"\n"))
+	c, wrong, err := parse(Default(), []byte("harnesses = \"codex\"\n[guard]\nroot = \"block\"\npaths = \"~/a\"\nbanned-models = \"mini\"\n"))
 	one := func(list Names, want string) bool { return len(list) == 1 && list[0] == want }
 	if err != nil || len(wrong) > 0 || c.Guard.Root != RootBlock || !one(c.Harnesses, "codex") || !one(c.Guard.Paths, "~/a") ||
 		!one(c.Guard.BannedModels, "mini") {

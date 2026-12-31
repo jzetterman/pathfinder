@@ -27,39 +27,54 @@ var instructions = template.Must(template.New("instructions").Parse(instructions
 // block is the name of the part that holds the instructions.
 const block = "instructions"
 
-// OwnRules is the user's file with rules for every harness. They go into the block, after ours.
+// OwnRules is the user's file with rules for every harness. They go into the block, after ours. Those of one profile
+// come after them.
 const OwnRules = "~/.config/pathfinder/AGENTS.md"
 
 // ModelsFile tells agents which model to use for work that they hand to another agent.
-const ModelsFile = "~/.local/state/pathfinder/models.md"
+func ModelsFile(cfg config.Config) string {
+	if cfg.Profile != "" {
+		return "~/.local/state/pathfinder/models/" + cfg.Profile + ".md"
+	}
+	return "~/.local/state/pathfinder/models.md"
+}
 
 // Instructions gives the block for these settings, with its marked lines.
 func Instructions(home string, cfg config.Config) (string, error) {
-	own, _, _, err := edit.Read(ownRules(home))
-	if err == nil && !utf8.ValidString(own) {
-		err = errors.New("it is not UTF-8 text")
-	}
-	own = emptyStart.ReplaceAllString(strings.TrimPrefix(unixLines(own), "\ufeff"), "") // an indent stays
-	if err == nil && marks.MatchString(own) {
-		err = errors.New("it has a line that starts with <!-- pathfinder:, which marks pf's own block")
-	}
-	if err != nil {
-		return "", fmt.Errorf("pf cannot use your rules in %s: %w", OwnRules, err)
+	var rules []string
+	for _, path := range ownRules(home, cfg) {
+		own, _, _, err := edit.Read(path)
+		if err == nil && !utf8.ValidString(own) {
+			err = errors.New("it is not UTF-8 text")
+		}
+		own = emptyStart.ReplaceAllString(strings.TrimPrefix(unixLines(own), "\ufeff"), "") // an indent stays
+		if err == nil && marks.MatchString(own) {
+			err = errors.New("it has a line that starts with <!-- pathfinder:, which marks pf's own block")
+		}
+		if err != nil {
+			return "", fmt.Errorf("pf cannot use your rules in %s: %w", strings.Replace(path, home+"/", "~/", 1), err)
+		}
+		if own = strings.TrimRight(own, " \t\n"); own != "" {
+			rules = append(rules, own)
+		}
 	}
 	about := struct {
 		config.Instructions
 		Root, Models, Own string
 		ForcePush         bool
-	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.TrimRight(own, " \t\n"), cfg.Guard.ForcePush}
+	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.Join(rules, "\n\n"), cfg.Guard.ForcePush}
 	if slices.ContainsFunc(cfg.Models.Jobs(), func(job config.Job) bool { return *job.Model != config.NoModel }) {
-		about.Models = ModelsFile
+		about.Models = ModelsFile(cfg)
 	}
 	var b strings.Builder
-	err = instructions.Execute(&b, about)
+	err := instructions.Execute(&b, about)
 	return strings.TrimSpace(b.String()), err
 }
 
-func ownRules(home string) string { return filepath.Join(home, strings.TrimPrefix(OwnRules, "~/")) }
+// ownRules gives the user's files with rules for a profile: the shared one, and that of the profile.
+func ownRules(home string, cfg config.Config) []string {
+	return []string{filepath.Join(home, strings.TrimPrefix(OwnRules, "~/")), filepath.Join(config.ProfileFolder(home, cfg.Name()), "AGENTS.md")}
+}
 
 var emptyStart = regexp.MustCompile(`\A(?:[ \t]*\n)+`)
 

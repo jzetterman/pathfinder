@@ -17,7 +17,8 @@ const notesFile = "installed.json"
 // Note is what pf has put in one file, and what the file would be without it.
 type Note struct {
 	Harness   string           `json:"harness"`
-	Block     bool             `json:"block,omitempty"` // the file has the instructions, not the hooks
+	Profile   string           `json:"profile,omitempty"` // "" is the default one
+	Block     bool             `json:"block,omitempty"`   // the file has the instructions, not the hooks
 	Target    string           `json:"target"`
 	NewFolder bool             `json:"newFolder,omitempty"` // pf made the file's folder
 	Unsure    bool             `json:"unsure,omitempty"`    // the run was cut off, and nobody can tell whether it wrote the file
@@ -70,12 +71,15 @@ func sameJSON(a, b any) bool {
 	return bytes.Equal(x, y)
 }
 
+// is reports whether the note is for this harness in this profile.
+func (n *Note) is(h harness) bool { return n.Harness == h.name && n.Profile == h.profile }
+
 // of gives the paths of a harness's files of one kind. One harness has more than one when it runs
 // with different folders, as with CODEX_HOME. Harnesses can share a file with instructions, so
 // those of every harness are together.
 func (n Notes) of(h doc) (paths []string) {
 	for path, note := range n {
-		if note.Block == h.block && (h.block || note.Harness == h.name) {
+		if note.Block == h.block && (h.block || note.is(h.harness)) {
 			paths = append(paths, path)
 		}
 	}
@@ -217,10 +221,10 @@ func (n *Note) moved(target string) *Note {
 func (n Notes) settle(h doc) {
 	for _, path := range n.of(h) {
 		if _, target, _, err := edit.Read(path); err == nil {
-			harness := n[path].Harness
+			harness, profile := n[path].Harness, n[path].Profile
 			if note := n.at(h, path, target); note != nil {
 				own := *note // it can be the note of another harness that has the same file
-				own.Harness = harness
+				own.Harness, own.Profile = harness, profile
 				n[path] = &own
 			}
 		}

@@ -198,7 +198,7 @@ func TestChoices(t *testing.T) {
 		t.Errorf("a setting would read a family with a digit as one model: %v", got)
 	}
 	m.codex("gpt-6.2-sol", "gpt-6.10-sol-fast", "gpt-6-luna low")
-	if Picked(m.home) {
+	if Picked(m.home, "") {
 		t.Error("a preview saved the picks")
 	}
 	for _, choice := range choices {

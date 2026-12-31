@@ -72,7 +72,13 @@ var parts = []struct {
 		}
 		return "not for Antigravity there"
 	}, t3Page},
+	{"profiles", "Profiles", func(_ cli, a *answers) string {
+		return strings.Join(append([]string{config.DefaultProfile}, names(a.profiles)...), ", ")
+	}, profilePage},
 }
+
+// ofAll reports whether a part is about all profiles together, so it is not a setting of one of them.
+func ofAll(part string) bool { return part == t3 || part == "profiles" }
 
 func partNames() (names []string) {
 	for _, part := range parts {
@@ -92,10 +98,12 @@ type answers struct {
 	instructions config.Instructions
 	models       config.Models
 	t3           bool
+	profiles     string // the added ones, with commas between them
+	one          bool   // these are the settings of one profile
 }
 
 func newAnswers(home string, cfg config.Config) *answers {
-	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models, t3: cfg.T3}
+	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models, t3: cfg.T3, profiles: strings.Join(cfg.Profiles, ", ")}
 	for _, place := range setup.Places(home, cfg) {
 		if place.Chosen {
 			a.harnesses = append(a.harnesses, place.Name)
@@ -118,6 +126,9 @@ func (a *answers) settings(cfg config.Config, was *answers) config.Config {
 	}
 	if !same(a.harnesses, was.harnesses) {
 		cfg.Harnesses = slices.Clone(a.harnesses)
+	}
+	if a.profiles != was.profiles {
+		cfg.Profiles = names(a.profiles)
 	}
 	if !same(a.skills, was.skills) {
 		cfg.Skills.Choose(a.skills)
@@ -172,7 +183,7 @@ func (c cli) ask(a *answers, cfg config.Config) error {
 		Value(&a.each))
 	var pages []*huh.Group
 	for _, part := range parts {
-		if part.name != "instructions" && part.name != t3 { // a first install does without; "pf configure" has it
+		if part.name != "instructions" && !ofAll(part.name) { // a first install does without; "pf configure" has it
 			pages = append(pages, part.page(c, a, cfg))
 		}
 	}
@@ -215,7 +226,7 @@ func (c cli) askPart(a *answers, cfg config.Config, given string) error {
 	pages := []*huh.Group{}
 	add := func(name string) {
 		for _, part := range parts {
-			if name == "" || name == part.name {
+			if name == "" && !(a.one && ofAll(part.name)) || name == part.name {
 				pages = append(pages, part.page(c, a, cfg).WithHideFunc(func() bool { return part.name != a.part }))
 			}
 		}
@@ -233,6 +244,9 @@ func (c cli) askPart(a *answers, cfg config.Config, given string) error {
 	rows := func() bool {
 		var options []huh.Option[string]
 		for _, part := range parts {
+			if a.one && ofAll(part.name) {
+				continue
+			}
 			options = append(options, huh.NewOption(c.fit(fmt.Sprintf("%-18s  %s", part.title, part.now(c, a))), part.name))
 		}
 		if !slices.Equal(options, shown) { // huh also asks after each key, and new options move the cursor
@@ -357,6 +371,33 @@ func t3Page(_ cli, a *answers, _ config.Config) *huh.Group {
 		Title("Also set up Antigravity in T3 Code?").
 		Description("T3 Code gives Antigravity a folder of its own, without your hooks and skills.\nWith yes, pf adds its plugin there too. Your other agents need nothing more in T3 Code.").
 		Options(huh.NewOption("yes", true), huh.NewOption("no", false)).Value(&a.t3))
+}
+
+func profilePage(_ cli, a *answers, _ config.Config) *huh.Group {
+	title := "Added profiles, with commas between them"
+	if plain() && a.profiles != "" { // huh does not show it there
+		title += " (now " + a.profiles + "; Enter keeps it)"
+	}
+	return huh.NewGroup(huh.NewInput().Title(title).Value(&a.profiles).Validate(func(text string) error {
+		for _, name := range names(text) {
+			if err := config.ProfileName(name); err != nil {
+				return fmt.Errorf("%q: %w", name, err)
+			}
+		}
+		return nil
+	})).
+		Title("Profiles").
+		Description("A profile is a second account of Claude Code, Codex or Grok, with folders of its own.\nThe profile work, for one, uses ~/.claude-work. The profile default is always there. Empty means only that one.")
+}
+
+// names takes a list with commas apart.
+func names(list string) (all config.Names) {
+	for name := range strings.SplitSeq(list, ",") {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return all
 }
 
 // modelsNow gives the model of each job in one line.

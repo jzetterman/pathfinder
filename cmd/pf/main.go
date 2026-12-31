@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -37,6 +38,10 @@ const usage = `usage: pf COMMAND
       --set KEY=VALUE    any other setting; see pf config get
   configure [PART]       change one part of that: harnesses, skills, guard, instructions, models or t3. Without a part,
                          it asks for one. It also takes the options of install
+  profile                a second account of Claude Code, Codex or Grok, with folders of its own such as ~/.claude-work
+      list               show the profiles, and where each agent lives
+      add NAME           make one. It takes the options of install, for what differs from your other settings
+      remove NAME        take pf's parts out of it. Your sign-in and sessions stay
   apply                  add pf's hooks, instructions and skills to each harness
       --overwrite PART   only put back a part that you changed, such as claude/stop
   rollback               undo the last apply
@@ -51,9 +56,12 @@ const usage = `usage: pf COMMAND
   version                show which pf this is
   hook NAME              what the harnesses call; not for people
 
-install, configure, apply, rollback, uninstall and upgrade show their plan and ask first. They also take:
+install, configure, profile, apply, rollback, uninstall and upgrade show their plan and ask first. They also take:
   --dry-run              only show the plan
   --yes                  do not ask
+
+configure, config, models and instructions take --profile NAME, for the settings of one profile. install, configure,
+profile add and apply take --existing, to let a profile use a folder that was there before it.
 `
 
 // configure is the command that changes one part of the settings.
@@ -122,9 +130,16 @@ type cli struct {
 
 func (c cli) run(args []string) error {
 	command := strings.Join(args[:min(1, len(args))], "")
-	changes := slices.Contains([]string{"install", configure, setup.Apply, setup.Rollback, setup.Uninstall}, command)
+	changes := slices.Contains([]string{"install", configure, "profile", setup.Apply, setup.Rollback, setup.Uninstall}, command)
 	if open, _ := setup.Cut(c.home); open != "" && !changes {
 		fmt.Fprintln(c.log, "pf: "+setup.Ways(open)+".")
+	}
+	profile := ""
+	if slices.Contains([]string{configure, "config", "models", "instructions"}, command) {
+		var err error
+		if args, profile, err = c.takeProfile(args); err != nil {
+			return err
+		}
 	}
 	switch {
 	case command == "help" || command == "-h" || command == "--help":
@@ -136,7 +151,9 @@ func (c cli) run(args []string) error {
 	case command == "upgrade":
 		return c.upgrade(args[1:])
 	case command == "install" || command == configure:
-		return c.install(command, args[1:])
+		return c.install(command, profile, args[1:])
+	case command == "profile":
+		return c.profile(args[1:])
 	case changes:
 		return c.change(command, args[1:])
 	case command == "models" && len(args) == 1:
@@ -145,14 +162,19 @@ func (c cli) run(args []string) error {
 			return err
 		}
 		defer unlock()
-		report, err := c.models()
+		picks, err := c.models(profile)
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(c.out, report)
+		for i, pick := range picks {
+			if len(picks) > 1 {
+				fmt.Fprintf(c.out, "%sProfile %s\n\n", strings.Repeat("\n", min(i, 1)), pick.cfg.Name())
+			}
+			fmt.Fprint(c.out, pick.Report)
+		}
 		return nil
 	case command == "instructions" && len(args) == 1:
-		cfg, broken := config.Load(c.home)
+		cfg, broken := config.LoadProfile(c.home, cmp.Or(profile, config.DefaultProfile))
 		text, err := setup.Instructions(c.home, cfg)
 		if err != nil {
 			return err
@@ -163,7 +185,7 @@ func (c cli) run(args []string) error {
 		}
 		return broken
 	case command == "config" && len(args) > 1 && args[1] == "get" && len(args) < 4:
-		cfg, broken := config.Load(c.home) // still the settings that the hooks use
+		cfg, broken := c.load(profile, nil) // still the settings that the hooks use
 		if len(args) == 2 {
 			fmt.Fprint(c.out, cfg)
 			return broken
@@ -172,26 +194,32 @@ func (c cli) run(args []string) error {
 		fmt.Fprint(c.out, text)
 		return errors.Join(err, broken)
 	case command == "config" && len(args) == 4 && args[1] == "set":
-		return c.set(args[2], args[3])
+		return c.set(profile, args[2], args[3])
 	}
 	return errors.New("I do not know that command\n\n" + usage)
 }
 
-func (c cli) set(key, value string) error {
+func (c cli) set(profile, key, value string) error {
 	unlock, err := edit.Lock(c.home, lockLimit)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	text, target, _, err := edit.Read(config.Path(c.home))
+	file, err := c.saving(profile)
 	if err != nil {
 		return err
 	}
 	before := c.instructions()
-	if text, err = config.Set(text, key, value); err != nil {
+	if file.after, err = config.Set(file.before, key, value); err != nil {
 		return err
 	}
-	if err := edit.Write(target, text); err != nil {
+	unsaved := map[string]string{file.path: file.after}
+	if _, err := c.load(profile, nil); err == nil { // a mistake that was there already does not stop another setting
+		if _, err := c.load(profile, unsaved); err != nil {
+			return err
+		}
+	}
+	if err := edit.Write(file.target, file.after); err != nil {
 		return err
 	}
 	switch {
@@ -200,40 +228,92 @@ func (c cli) set(key, value string) error {
 		fmt.Fprintln(c.out, "Run `pf apply` to add skills, or take them out, by this setting.")
 	case key == "harnesses":
 		fmt.Fprintln(c.out, "Run `pf apply` to set up these harnesses, and to clean up the others.")
-	case c.instructions() != before:
+	case key == "profiles":
+		fmt.Fprintln(c.out, "Run `pf apply` to set up these profiles, and to clean up the others.")
+	case !slices.Equal(c.instructions(), before):
 		fmt.Fprintln(c.out, "The text that your agents read changes with this. Run `pf apply` to update it.")
 	}
 	mine := strings.HasPrefix(key, "models.")
-	if mine || (key == "guard.banned-models" || key == "harnesses") && models.Picked(c.home) {
-		report, err := c.models()
+	if mine || (key == "guard.banned-models" || key == "harnesses") && models.Picked(c.home, "") {
+		picks, err := c.models(profile)
 		if err != nil {
 			return fmt.Errorf("the setting is saved, but pf did not pick the models: %w", err)
 		}
-		if mine || report.Changed {
-			fmt.Fprint(c.out, report.Lines())
-		}
+		fmt.Fprint(c.out, picks.lines(func(r *models.Report) bool { return mine && len(picks) == 1 || r.Changed }))
 	}
 	return nil
 }
 
-// instructions gives the text that agents should read by the settings, or "" for none.
-func (c cli) instructions() string {
-	cfg, _ := config.Load(c.home)
-	text, err := setup.Instructions(c.home, cfg)
-	if err != nil || !cfg.Instructions.Enabled {
-		return ""
+// instructions gives the text that the agents of each profile should read by the settings, or "" for none.
+func (c cli) instructions() (texts []string) {
+	all, _ := config.All(c.home, nil)
+	for _, cfg := range all {
+		text, err := setup.Instructions(c.home, cfg)
+		if err != nil || !cfg.Instructions.Enabled {
+			text = ""
+		}
+		texts = append(texts, text)
 	}
-	return text
+	return texts
 }
 
-// models picks the models. The caller holds the lock. Half the settings could move a job to
+// pick has the models of one profile.
+type pick struct {
+	*models.Report
+	cfg config.Config
+}
+
+type picks []pick
+
+// lines shows the models of each profile for which show says so.
+func (all picks) lines(show func(*models.Report) bool) string {
+	var b strings.Builder
+	for _, p := range all {
+		if !show(p.Report) {
+			continue
+		}
+		if len(all) > 1 {
+			fmt.Fprintf(&b, "%sProfile %s\n", strings.Repeat("\n", min(b.Len(), 1)), p.cfg.Name())
+		}
+		b.WriteString(p.Lines())
+	}
+	return b.String()
+}
+
+// preview picks the models of each profile, and saves nothing.
+func (c cli) preview(cfgs []config.Config) (all picks) {
+	for _, cfg := range cfgs {
+		all = append(all, pick{models.Preview(c.home, cfg), cfg})
+	}
+	return all
+}
+
+// save writes the picks down, and removes those of a profile that is gone. The caller holds the lock.
+func (c cli) save(all picks) error {
+	for _, p := range all {
+		if err := p.Save(c.home); err != nil {
+			return err
+		}
+	}
+	shared, err := config.Load(c.home)
+	if err == nil {
+		models.Drop(c.home, shared.Profiles)
+	}
+	return nil
+}
+
+// models picks the models of one profile, or with "" of each. The caller holds the lock. Half the settings could move a job to
 // another account, so a mistake in them stops it.
-func (c cli) models() (*models.Report, error) {
-	cfg, err := config.Load(c.home)
+func (c cli) models(profile string) (picks, error) {
+	all, err := config.All(c.home, nil)
 	if err != nil {
 		return nil, err
 	}
-	return models.Update(c.home, cfg)
+	if profile != "" {
+		all = slices.DeleteFunc(all, func(cfg config.Config) bool { return cfg.Name() != profile })
+	}
+	picks := c.preview(all)
+	return picks, c.save(picks)
 }
 
 // change reads the options of apply, rollback or uninstall, and does it.
@@ -246,6 +326,7 @@ func (c cli) change(command string, args []string) error {
 	switch command {
 	case setup.Apply:
 		flags.StringVar(&run.only, "overwrite", "", "")
+		flags.BoolVar(&run.adopt, "existing", false, "")
 		flags.BoolVar(&run.program, "program", false, "") // for `pf upgrade`; not in the usage
 	case setup.Rollback:
 		flags.BoolVar(&run.forget, "forget", false, "")
@@ -256,8 +337,9 @@ func (c cli) change(command string, args []string) error {
 	if run.only != "" && run.program {
 		return errors.New("--overwrite and --program do not go together")
 	}
-	if run.only != "" && !slices.Contains(setup.Parts(c.home), run.only) {
-		return fmt.Errorf("there is no part %q. The parts are: %s", run.only, strings.Join(setup.Parts(c.home), ", "))
+	all, _ := config.All(c.home, nil) // do reports a mistake in them
+	if parts := setup.Parts(c.home, all...); run.only != "" && !slices.Contains(parts, run.only) {
+		return fmt.Errorf("there is no part %q. The parts are: %s", run.only, strings.Join(parts, ", "))
 	}
 	return c.do(run)
 }
@@ -269,12 +351,54 @@ type request struct {
 	only                 string // the one part to put back
 	program              bool   // this pf also takes the place of the one that is there
 
-	// For an install: the text of the settings file before, and the text to save.
-	saves          bool
-	target         string // the real file, behind any link
-	file, settings string
-	back           bool   // a person can go back to the wizard
-	again          string // the command that makes the same choices
+	adopt bool // a profile can use a folder that was there before it
+
+	// For a run that also changes settings.
+	saves bool
+	files []saving
+	must  bool   // stop when a folder of a profile needs a yes that nobody gives
+	back  bool   // a person can go back to the wizard
+	again string // the command that makes the same choices
+	then  string // what a person can do next
+}
+
+// saving is a settings file, as it was and as it will be.
+type saving struct {
+	profile       string // "" is the file for every profile
+	path, target  string // target is the real file, behind any link
+	before, after string
+}
+
+// saving reads a settings file.
+func (c cli) saving(profile string) (file saving, err error) {
+	file = saving{profile: profile, path: config.Path(c.home)}
+	if profile != "" {
+		file.path = config.ProfilePath(c.home, profile)
+	}
+	file.before, file.target, _, err = edit.Read(file.path)
+	file.after = file.before
+	return file, err
+}
+
+// unsaved gives the texts of the settings files after the run, also of those that stay as they were. So the plan is about
+// what pf has read, and not about a later change.
+func (run request) unsaved() map[string]string {
+	texts := map[string]string{}
+	for _, file := range run.files {
+		texts[file.path] = file.after
+	}
+	return texts
+}
+
+// load reads the settings of a profile, or with "" those that every profile shares.
+func (c cli) load(profile string, unsaved map[string]string) (config.Config, error) {
+	if profile != "" {
+		return config.ReadProfile(c.home, profile, unsaved)
+	}
+	if text, ok := unsaved[config.Path(c.home)]; ok {
+		return config.Parse(text)
+	}
+	return config.Load(c.home)
 }
 
 var errBack = errors.New("the user wants to go back")
@@ -298,14 +422,14 @@ func (c cli) do(run request) error {
 		case command == setup.Uninstall:
 			return setup.Remove(c.home)
 		}
-		cfg, err := config.Load(c.home)
-		if run.saves {
-			cfg, err = config.Parse(run.settings)
-		}
+		all, err := config.All(c.home, run.unsaved())
 		if err != nil {
 			return nil, err // a plan from half the settings would mislead
 		}
-		plan := func() (*setup.Job, error) { return setup.Plan(c.home, cfg, only) }
+		for i := range all {
+			all[i].Adopt = run.adopt
+		}
+		plan := func() (*setup.Job, error) { return setup.Plan(c.home, all[0], only, all[1:]...) }
 		if !run.program {
 			return plan()
 		}
@@ -340,6 +464,35 @@ func (c cli) do(run request) error {
 		fmt.Fprintln(c.out, "There is no run to undo.")
 		return nil
 	}
+	in := bufio.NewReader(c.in)
+	yes := func(question string) (bool, string) {
+		fmt.Fprint(c.out, question)
+		answer, _ := in.ReadString('\n')
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		return answer == "y" || answer == "yes", answer
+	}
+	if len(job.Waiting) > 0 && run.saves && !run.preview {
+		var folders []string
+		for _, folder := range job.Waiting {
+			folders = append(folders, fmt.Sprintf("  %s, for the profile %s\n", c.short(folder.Path), folder.Profile))
+		}
+		there := "This was there before the profile, and pf did not make it:\n" + strings.Join(folders, "")
+		if len(folders) > 1 {
+			there = "These were there before the profile, and pf did not make them:\n" + strings.Join(folders, "")
+		}
+		switch {
+		case !run.yes && c.terminal:
+			fmt.Fprint(c.out, there+"With yes, pf adds its parts there, as it does in your usual folders. Your sign-in and all your own files stay.\n")
+			if run.adopt, _ = yes("Use it? [y/N] "); run.adopt {
+				if job, err = build(); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintln(c.out)
+		case run.must:
+			return errors.New("nothing changed. " + there + "To let the profile use it, add --existing")
+		}
+	}
 	switch {
 	case open == command:
 		fmt.Fprintf(c.out, "The last %s is not finished. This finishes it:\n\n", open)
@@ -356,11 +509,12 @@ func (c cli) do(run request) error {
 		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses antigravity,claude,codex,grok,hermes,pi`, or auto for each one it finds.")
 	}
 	fmt.Fprint(c.out, job.Text)
-	var picks *models.Report // for an install
+	var picks picks // for an install
+	every := func(*models.Report) bool { return true }
 	if run.saves {
-		cfg, _ := config.Parse(run.settings) // the plan is made of it
-		picks = models.Preview(c.home, cfg)
-		fmt.Fprintf(c.out, "%sModels for work that an agent hands to another agent:\n\n%s\n", settingsPlan(run, cfg), picks.Lines())
+		all, _ := config.All(c.home, run.unsaved()) // the plan is made of them
+		picks = c.preview(all)
+		fmt.Fprintf(c.out, "%sModels for work that an agent hands to another agent:\n\n%s\n", c.settingsPlan(run), picks.lines(every))
 	}
 	switch {
 	case job.Clears && job.Skipped:
@@ -372,7 +526,7 @@ func (c cli) do(run request) error {
 	approvalPlan := approvals.Plan()
 	fmt.Fprint(c.out, approvalPlan+job.Unchanged)
 	idle := job.Changes == 0 && open == "" && command != setup.Rollback && !job.Clears && !approvals.Waits() &&
-		run.file == run.settings && (picks == nil || !picks.Stale && !picks.Changed)
+		!slices.ContainsFunc(run.files, func(f saving) bool { return f.before != f.after }) && !slices.ContainsFunc(picks, func(p pick) bool { return p.Stale || p.Changed })
 	var ready, skipped error
 	if job.Calls { // hooks that are there already call it too
 		ready = setup.Ready(c.home)
@@ -399,13 +553,11 @@ func (c cli) do(run request) error {
 		if run.back {
 			question = "Go on? [y/N, or b to go back] "
 		}
-		fmt.Fprint(c.out, question)
-		answer, _ := bufio.NewReader(c.in).ReadString('\n')
-		answer = strings.ToLower(strings.TrimSpace(answer))
+		ok, answer := yes(question)
 		if run.back && (answer == "b" || answer == "back") {
 			return errBack
 		}
-		if answer != "y" && answer != "yes" {
+		if !ok {
 			fmt.Fprintln(c.out, "Nothing changed.")
 			return nil
 		}
@@ -437,21 +589,25 @@ func (c cli) do(run request) error {
 		}
 	}
 	if run.saves {
-		cfg, _ := config.Parse(run.settings)
-		if models.Preview(c.home, cfg).Lines() != picks.Lines() {
+		all, _ := config.All(c.home, run.unsaved())
+		if c.preview(all).lines(every) != picks.lines(every) {
 			return errors.New("a harness has other models since the plan, so pf did nothing. Try again")
 		}
 		// This goes last, since the checks above ask the harnesses, and that takes time.
-		text, target, _, err := edit.Read(config.Path(c.home))
-		if err != nil {
-			return err
-		}
-		if text != run.file || target != run.target {
-			return errors.New("your settings changed since the plan, so pf did nothing. Try again")
-		}
-		if run.settings != run.file {
-			if err := edit.Write(target, run.settings); err != nil {
+		for _, file := range run.files {
+			now, err := c.saving(file.profile)
+			if err != nil {
 				return err
+			}
+			if now.before != file.before || now.target != file.target {
+				return errors.New("your settings changed since the plan, so pf did nothing. Try again")
+			}
+		}
+		for _, file := range slices.Backward(run.files) { // the shared one goes last, since it names the profiles
+			if file.before != file.after {
+				if err := edit.Write(file.target, file.after); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -463,14 +619,14 @@ func (c cli) do(run request) error {
 		fmt.Fprintln(c.log, left)
 	}
 	if run.saves {
-		if err := picks.Save(c.home); err != nil { // what the plan showed, also if a harness has a newer one by now
+		if err := c.save(picks); err != nil { // what the plan showed, also if a harness has a newer one by now
 			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
 		}
 	} else if command == setup.Apply && (!now.Upgrades() || setup.Applied(c.home)) {
-		if report, err := c.models(); err != nil {
+		if picks, err := c.models(""); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
-		} else if report.Changed {
-			fmt.Fprintf(c.out, "Models for work that an agent hands to another agent:\n\n%s\n", report.Lines())
+		} else if text := picks.lines(func(r *models.Report) bool { return r.Changed }); text != "" {
+			fmt.Fprintf(c.out, "Models for work that an agent hands to another agent:\n\n%s\n", text)
 		}
 	}
 	if now.GaveUp != nil {

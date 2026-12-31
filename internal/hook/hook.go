@@ -76,13 +76,23 @@ func Run(name string, args []string, stdin io.Reader) (result Result) {
 	if err != nil {
 		return failed(err)
 	}
-	cfg, broken := config.Load(home)
-	h := &Hook{cfg: cfg, home: home, start: start}
+	h := &Hook{home: home, start: start}
+	profile := config.DefaultProfile
 	for i, a := range args {
-		if a == "--agent" && i+1 < len(args) {
+		if i+1 == len(args) {
+			break
+		}
+		switch a {
+		case "--agent":
 			h.agent = args[i+1]
+		case "--profile":
+			if config.ProfileName(args[i+1]) == nil { // it becomes a part of a path
+				profile = args[i+1]
+			}
 		}
 	}
+	var broken error
+	h.cfg, broken = config.LoadProfile(home, profile)
 	if h.agent == "antigravity" {
 		return h.antigravityHook(name, run, data, broken)
 	}

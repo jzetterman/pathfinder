@@ -8,23 +8,29 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
 	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
-// Approvals is what Codex knows about the hooks in its file, around a job that changes it.
+// Approvals has those of each profile whose hooks a job touches.
+type Approvals []*approvals
+
+// approvals is what Codex knows about the hooks in its file, around a job that changes it.
 //
 // Codex runs a hook only after the user approves it. It keeps each approval in its own
 // config.toml, under the hook's place in the file and with a hash of the hook. So a new hook of
 // ours needs one, and a hook of the user's that moves up when ours goes would lose its own.
 // Only Codex makes the hashes and writes that file: pf asks its app server, as the /hooks
 // screen does.
-type Approvals struct {
+type approvals struct {
+	harness
 	home, folder string // the user's, and Codex's
 	target       string // the real file with the hooks
 	before       []codexHook
@@ -55,12 +61,54 @@ func (h codexHook) stored() bool {
 
 var codexLimit = 30 * time.Second // for all that pf asks Codex at one time
 
-// Approvals asks Codex about its hooks as they are now. It gives nil when the job does not
-// touch them.
-func (j *Job) Approvals() *Approvals {
-	a := &Approvals{home: j.home, folder: codex().root(j.home)}
+// Approvals asks Codex about its hooks as they are now. It leaves out a profile whose hooks the job does not touch.
+func (j *Job) Approvals() (all Approvals) {
+	cfg, _ := config.Load(j.home)
+	names := []string{""}
+	for _, f := range j.files { // the settings can be older or newer than the job
+		names = append(names, f.Profile)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for _, name := range names {
+		if a := j.approvals(called("codex", name, slices.Concat(cfg.Profiles, names[1:])...)); a != nil {
+			all = append(all, a)
+		}
+	}
+	return all
+}
+
+// Plan tells what pf does about the approvals, or "" for nothing.
+func (all Approvals) Plan() string {
+	var b strings.Builder
+	for _, a := range all {
+		b.WriteString(a.plan())
+	}
+	return b.String()
+}
+
+// Waits reports whether pf has a hook to approve.
+func (all Approvals) Waits() bool { return slices.ContainsFunc(all, (*approvals).waits) }
+
+// Settle approves our hooks after the job, and gives a hook that moved the state that it had.
+// It returns what is left for the user to do, or "".
+func (all Approvals) Settle() string {
+	var left []string
+	for _, a := range all {
+		if text := a.settle(); text != "" {
+			if a.profile != "" {
+				text = a.title + ": " + text
+			}
+			left = append(left, text)
+		}
+	}
+	return strings.Join(left, "\n")
+}
+
+func (j *Job) approvals(h harness) *approvals {
+	a := &approvals{harness: h, home: j.home, folder: h.root(j.home)}
 	for _, f := range j.files {
-		if f.Harness != "codex" || f.Path != (doc{codex(), false}).path(j.home) {
+		if f.Harness != h.name || f.Profile != h.profile || f.Path != (doc{h, false}).path(j.home) {
 			continue
 		}
 		a.target = f.Target
@@ -78,7 +126,7 @@ func (j *Job) Approvals() *Approvals {
 			return nil
 		}
 		if _, err := os.Stat(a.folder); err != nil { // Codex would make it, also for a preview
-			_, a.err = codexProgram()
+			_, a.err = a.path()
 			return a
 		}
 		a.err = a.ask(func(s *codexServer) (err error) {
@@ -89,7 +137,7 @@ func (j *Job) Approvals() *Approvals {
 			return slices.ContainsFunc(a.before, func(h codexHook) bool { return h.name() == name && !h.Enabled })
 		})
 		for _, name := range there {
-			waits := func(h codexHook) bool { return h.Command == hookCommand(name, "codex") && h.Enabled && !h.approved() }
+			waits := func(h codexHook) bool { return h.Command == a.call(name) && h.Enabled && !h.approved() }
 			if !j.only && slices.ContainsFunc(a.before, waits) {
 				a.approve = append(a.approve, name)
 			}
@@ -99,40 +147,34 @@ func (j *Job) Approvals() *Approvals {
 	return nil
 }
 
-func codex() harness {
-	return harnesses[slices.IndexFunc(harnesses, func(h harness) bool { return h.name == "codex" })]
-}
-
-func codexProgram() (string, error) {
-	program, err := wsl.LookPath(codex().program)
+// path finds the program.
+func (a *approvals) path() (string, error) {
+	program, err := wsl.LookPath(a.program)
 	if err != nil {
 		return "", errors.New("it finds no codex command")
 	}
 	return program, nil
 }
 
-// Plan tells what pf does about the approvals, or "" for nothing. pf approves only the hooks
+// plan tells what pf does about the approvals, or "" for nothing. pf approves only the hooks
 // that it names here.
-func (a *Approvals) Plan() string {
+func (a *approvals) plan() string {
 	switch {
-	case a == nil || !a.wants:
+	case !a.wants:
 	case a.err != nil:
-		return fmt.Sprintf("Codex runs a hook only after you approve it. pf cannot do that for you: %v. "+
+		return a.title + fmt.Sprintf(" runs a hook only after you approve it. pf cannot do that for you: %v. "+
 			"Open Codex and type /hooks.\n\n", a.err)
 	case len(a.approve) > 0:
-		return fmt.Sprintf("Codex runs a hook only after you approve it. pf approves these for you, as /hooks in Codex does: %s.\n\n",
+		return a.title + fmt.Sprintf(" runs a hook only after you approve it. pf approves these for you, as /hooks in Codex does: %s.\n\n",
 			strings.Join(a.approve, ", "))
 	}
 	return ""
 }
 
-// Waits reports whether pf has a hook to approve.
-func (a *Approvals) Waits() bool { return a != nil && a.err == nil && len(a.approve) > 0 }
+func (a *approvals) waits() bool { return a.err == nil && len(a.approve) > 0 }
 
-// Settle approves our hooks after the job, and gives a hook that moved the state that it had.
-// It returns what is left for the user to do, or "".
-func (a *Approvals) Settle() string {
-	if a == nil || a.wants && a.err != nil { // the plan said it
+func (a *approvals) settle() string {
+	if a.wants && a.err != nil { // the plan said it
 		return ""
 	}
 	if _, err := os.Stat(a.folder); err != nil { // it went with our hooks
@@ -189,10 +231,10 @@ type codexState struct {
 // edits gives what Codex has to change when it lists these hooks. A hook that is exactly as pf
 // writes it gets an approval, and one that moved gets the state that it had. A hook that the
 // user turned off stays off, also when pf replaces it.
-func (a *Approvals) edits(now []codexHook) (edits []codexEdit) {
+func (a *approvals) edits(now []codexHook) (edits []codexEdit) {
 	exact := map[string]bool{}
 	for _, command := range a.exact() {
-		exact[command] = slices.ContainsFunc(a.approve, func(name string) bool { return command == hookCommand(name, "codex") })
+		exact[command] = slices.ContainsFunc(a.approve, func(name string) bool { return command == a.call(name) })
 	}
 	states := map[string]codexState{}
 	for _, h := range now {
@@ -225,11 +267,11 @@ func (a *Approvals) edits(now []codexHook) (edits []codexEdit) {
 }
 
 // exact gives the commands of the hooks that are in the file exactly as pf writes them.
-func (a *Approvals) exact() (commands []string) {
+func (a *approvals) exact() (commands []string) {
 	text, _, _, _ := edit.Read(a.target)
 	for i, hook := range hooks {
-		if spots := find(text, hook.name); len(spots) == 1 && spots[0].hook.same(codex().want(i)) {
-			commands = append(commands, hookCommand(hook.name, "codex"))
+		if spots := find(text, hook.name); len(spots) == 1 && spots[0].hook.same(a.want(i)) {
+			commands = append(commands, a.call(hook.name))
 		}
 	}
 	return commands
@@ -237,7 +279,7 @@ func (a *Approvals) exact() (commands []string) {
 
 // was finds a hook in the list from before the job. Copies of one hook have the same hash, and
 // keep their order. One that pf replaced has another hash, and calls the same hook of ours.
-func (a *Approvals) was(h codexHook, now []codexHook) *codexHook {
+func (a *approvals) was(h codexHook, now []codexHook) *codexHook {
 	replaced := h.name() != "" && !slices.ContainsFunc(a.before, func(b codexHook) bool { return b.CurrentHash == h.CurrentHash })
 	same := func(list []codexHook) (at []int) {
 		for i, other := range list {
@@ -260,7 +302,7 @@ func (a *Approvals) was(h codexHook, now []codexHook) *codexHook {
 }
 
 // empty gives the places that had a state and have no hook any more.
-func (a *Approvals) empty(now []codexHook) (edits []codexEdit) {
+func (a *approvals) empty(now []codexHook) (edits []codexEdit) {
 	for _, b := range a.before {
 		if b.stored() && !slices.ContainsFunc(now, func(h codexHook) bool { return h.Key == b.Key }) {
 			edits = append(edits, forget(b.Key))
@@ -274,7 +316,7 @@ func forget(key string) codexEdit {
 }
 
 // list gives the hooks in our file, as Codex sees them.
-func (a *Approvals) list(s *codexServer) (list []codexHook, err error) {
+func (a *approvals) list(s *codexServer) (list []codexHook, err error) {
 	var got struct {
 		Data []struct {
 			Hooks    []codexHook
@@ -310,7 +352,7 @@ func (a *Approvals) list(s *codexServer) (list []codexHook, err error) {
 }
 
 // filled reports whether the file has a hook, of anyone's.
-func (a *Approvals) filled() bool {
+func (a *approvals) filled() bool {
 	text, _, _, _ := edit.Read(a.target)
 	var events map[string][]any
 	_ = json.Unmarshal([]byte(edit.GetJSON(text, "hooks")), &events)
@@ -336,8 +378,8 @@ type codexServer struct {
 }
 
 // ask starts the app server for one conversation.
-func (a *Approvals) ask(talk func(*codexServer) error) error {
-	program, err := codexProgram()
+func (a *approvals) ask(talk func(*codexServer) error) error {
+	program, err := a.path()
 	if err != nil {
 		return err
 	}
@@ -345,6 +387,9 @@ func (a *Approvals) ask(talk func(*codexServer) error) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, "app-server")
 	cmd.Dir, cmd.Env = a.home, append(os.Environ(), "HOME="+a.home)
+	if usual := filepath.Join(a.home, a.harness.folder); a.folder != usual || os.Getenv(a.folderVar) != "" {
+		cmd.Env = append(cmd.Env, a.folderVar+"="+a.folder) // in a session of another profile, the variable names that one's
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err

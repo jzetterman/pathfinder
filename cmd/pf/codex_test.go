@@ -31,7 +31,15 @@ type trust struct {
 	Enabled *bool  `json:"enabled"`
 }
 
-func trustFile() string { return os.Getenv("HOME") + "/trust.json" }
+// codexFolder is the folder of the profile that Codex runs in.
+func codexFolder() string {
+	if folder := os.Getenv("CODEX_HOME"); folder != "" {
+		return folder
+	}
+	return os.Getenv("HOME") + "/.codex"
+}
+
+func trustFile() string { return codexFolder() + "/trust.json" }
 
 func loadTrust() map[string]trust {
 	all := map[string]trust{}
@@ -42,7 +50,7 @@ func loadTrust() map[string]trust {
 
 // codexHooks lists the hooks as Codex 0.180 does: the key has the place, and the hash has not.
 func codexHooks() (list []map[string]any) {
-	path := os.Getenv("HOME") + "/.codex/hooks.json"
+	path := codexFolder() + "/hooks.json"
 	var file struct {
 		Hooks map[string][]struct {
 			Matcher string
@@ -89,11 +97,11 @@ func fakeCodex() {
 		answer := map[string]any{"id": m.ID, "result": map[string]any{}}
 		switch m.Method {
 		case "initialize":
-			folder := os.Getenv("HOME") + "/.codex"
+			folder := codexFolder()
 			if mode == "elsewhere" {
 				folder = os.Getenv("HOME")
 			}
-			os.MkdirAll(folder, 0o755)
+			os.MkdirAll(folder+"/skills/.system", 0o755) // Codex has skills of its own, and puts them there when it starts
 			answer["result"] = map[string]any{"codexHome": folder}
 		case "initialized":
 			continue

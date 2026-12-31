@@ -1023,7 +1023,7 @@ func TestMovedAndSwitched(t *testing.T) {
 
 // Two links to one file have two notes. The one for the file as it is now wins.
 func TestBestNote(t *testing.T) {
-	hook := func(i int) *Hook { return harnesses[0].want(i) }
+	hook := func(i int) *Hook { return called("claude", "").want(i) }
 	now, err := put(mine, "stop", hook(4), "")
 	if err != nil {
 		t.Fatal(err)
@@ -1524,7 +1524,7 @@ func TestCodexHangs(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if a := j.Approvals(); a.err == nil || !strings.Contains(a.err.Error(), "did not answer") || time.Since(start) > 2*time.Second {
+	if a := j.Approvals()[0]; a.err == nil || !strings.Contains(a.err.Error(), "did not answer") || time.Since(start) > 2*time.Second {
 		t.Errorf("after %v: %v", time.Since(start), a.err)
 	}
 }
@@ -1607,7 +1607,7 @@ func TestWindowsHarness(t *testing.T) {
 			t.Errorf("%+v", place)
 		}
 	}
-	if program, err := codexProgram(); program != dir+"/bin/codex" {
+	if program, err := (&approvals{harness: called("codex", "")}).path(); program != dir+"/bin/codex" {
 		t.Errorf("pf would start %q, %v", program, err)
 	}
 }

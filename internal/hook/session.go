@@ -9,7 +9,7 @@ import (
 // sessionStart looks for newer models in the lists on disk, and tells the user what changed.
 func (h *Hook) sessionStart(Event) Result {
 	// Without earlier picks, pf is not in use, or was taken out while this session was open.
-	if !h.cfg.Hooks.Models || !models.Picked(h.home) {
+	if !h.cfg.Hooks.Models || !models.Picked(h.home, h.cfg.Profile) {
 		return Result{}
 	}
 	unlock, err := edit.Lock(h.home, 0)
@@ -18,8 +18,8 @@ func (h *Hook) sessionStart(Event) Result {
 	}
 	defer unlock()
 	// Another pf can have changed the settings or left since. Run tells about a mistake in them.
-	cfg, err := config.Load(h.home)
-	if err != nil || !cfg.Hooks.Models || !models.Picked(h.home) {
+	cfg, err := config.LoadProfile(h.home, h.cfg.Name())
+	if err != nil || !cfg.Hooks.Models || !models.Picked(h.home, h.cfg.Profile) {
 		return Result{}
 	}
 	report, err := models.Update(h.home, cfg)

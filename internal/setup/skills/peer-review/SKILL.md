@@ -55,8 +55,8 @@ should look without your view of it.
 
 ## 3. Pick the reviewer
 
-`~/.local/state/pathfinder/models.md` has a line `review` with a harness, a model and an effort.
-Use these. If it says that there is no model for reviews, or the file is not there, tell the user
+`~/.local/state/pathfinder/models.md` has a line `review` with a harness, a model and an effort. If
+your instructions name another file for models, use that one. Use what the line says. If it says that there is no model for reviews, or the file is not there, tell the user
 and ask what to use.
 
 **The harness is the one you run in.** Start a subagent with that model and with fresh context. In
