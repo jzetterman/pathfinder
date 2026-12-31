@@ -3,6 +3,7 @@ package hook_test
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -81,6 +82,96 @@ func TestForcePushBehindWrappers(t *testing.T) {
 		"git.exe push -f", "$'git' push -f", `"git" push "-f"`, "git \\\n push -f", "if true; then git push -f; fi",
 		"case x in x) git push -f;; esac", `bash -lc "git push -f"`, `eval "git push -f"`,
 		"print -l *(.om[1]); git push -f", "echo ) ; (\ngit push -f")
+}
+
+// TestBehindOp: every rule sees the command that 1Password's `op run` starts, also through a wrapper such as op-work.
+func TestBehindOp(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, strings.Replace(strict, "[[guard.deny]]\nprogram = \"op\"\n", "", 1))
+	m.keys()
+	for _, op := range []string{"op", "op-work", "~/.local/bin/op-work"} {
+		m.expect("deny",
+			op+" run -- git push -f", op+" run -- sudo ls", op+" run -- cat ~/.ssh/id_rsa", op+" run -- git commit --no-gpg-sign -m x",
+			op+" run -- claude --model haiku", op+" run -- git switch -c x", op+" run -- git commit -m 'a \u2014 b'",
+			// Without the --, and with options in front of the command.
+			op+" run git push --mirror", op+" run --no-masking git push origin +main",
+			op+" run --env-file .env --environment abc -- git push -f", op+" run --env-file=.env -- git push -f",
+			op+" --account x --format=json run -- git push -f", op+" plugin run -- git push -f",
+			// Behind more than one program.
+			"env A=1 "+op+" run -- git push -f", op+" run -- env A=1 timeout 5 git push -f", op+" run -- sh -c 'git push -f'",
+			op+" run -- sh <<'EOF'\ngit push -f\nEOF", "G=git; "+op+" run -- $G push -f",
+			// The options can name a file too.
+			op+" run --env-file ~/.config/op-dev/a -- ls", op+" run --env-file=$HOME/.config/op-dev/a -- echo x",
+			op+" run --env-file ~/.config/op-dev/a", "env -C ~/.config/op-dev "+op+" run --env-file a -- ls")
+		m.expect("allow",
+			op+" run -- git push", op+" run --env-file .env -- bin/dev", op+" run -- sh -c 'echo $X'", op+" run", op+" run --help", op,
+			op+" read op://a/b/c", op+" item get run -- sudo", op+" item create sudo", op+" vault list")
+	}
+	m.expect("allow", "npm run x -- sudo", "opx run -- sudo ls", "echo op run -- sudo ls")
+}
+
+// TestPathsOfOp: `op run` opens its files in its own folder, and not in that of the command it starts.
+func TestPathsOfOp(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[guard]\npaths = [\"~/repo/.env\", \"~/tools\"]\n")
+	m.write(m.repo+"/.env", "x")
+	m.write(m.repo+"/app/.env", "x")
+	m.write(m.home+"/tools/op-work", "x")
+	m.expect("deny", "op run --env-file .env -- git -C app status", "op run --env-file .env -- env -C app printenv A",
+		"cd app && op run --env-file ../.env -- ls", "env -C app op run --env-file ../.env -- env -C /tmp ls",
+		"~/tools/op-work run -- true", "timeout 5 ~/tools/op-work run -- true")
+	m.expect("allow", "op run --env-file app/.env -- git -C app status", "env -C app op run --env-file .env -- env -C .. ls")
+}
+
+// TestDenyExcept: a rule can leave out the agents that may run the program.
+func TestDenyExcept(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, `
+[[guard.deny]]
+program = "op"
+[[guard.deny]]
+program = "op-codex"
+reason = "Use your own."
+except = "codex"
+[[guard.deny]]
+program = "op-both"
+except = ["claude", "codex"]
+`)
+	for command, allowed := range map[string][]string{
+		"op-codex read x": {"codex"}, "op-codex run -- ls": {"codex"}, "sh -c 'op-codex read x'": {"codex"},
+		"op-both read x": {"claude", "codex"}, "op read x": nil,
+		"ls": {"antigravity", "claude", "codex", "grok", "hermes", "pi", ""},
+	} {
+		for _, agent := range []string{"claude", "codex", "grok", "hermes", "pi", ""} {
+			got := m.guard(command, "--agent", agent)
+			if (got.code == 0) != slices.Contains(allowed, agent) {
+				t.Errorf("%s in %q: %+v", command, agent, got)
+			}
+		}
+	}
+	m.contains(m.guard("op-codex read x", "--agent", "claude").err, "Use your own.")
+
+	// Grok also runs the hooks of Claude Code, which say that they are Claude Code's.
+	m = newMachine(t, "[[guard.deny]]\nprogram = \"op-grok\"\nexcept = \"grok\"\n[[guard.deny]]\nprogram = \"op-claude\"\nexcept = \"claude\"\n")
+	for event, codes := range map[string][2]int{"": {2, 0}, "pre_tool_use": {0, 2}} {
+		m.env["GROK_HOOK_EVENT"] = event
+		for i, command := range []string{"op-grok whoami", "op-claude whoami"} {
+			if got := m.guard(command, "--agent", "claude"); got.code != codes[i] {
+				t.Errorf("%s with the event %q: %+v", command, event, got)
+			}
+		}
+	}
+
+	// A name that is no agent excepts nobody, and the user hears of it.
+	m = newMachine(t, "[[guard.deny]]\nprogram = \"x\"\nexcept = [\"cdoex\"]\n")
+	if got := m.guard("x", "--agent", "codex"); got.code != 2 {
+		t.Error(got)
+	}
+	got := m.guard("ls", "--agent", "codex")
+	if got.code != 1 {
+		t.Error(got)
+	}
+	m.contains(got.err, `"cdoex"`)
 }
 
 func TestSettings(t *testing.T) {

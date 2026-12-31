@@ -29,6 +29,7 @@ const (
 type Deny struct {
 	Program string `toml:"program"`
 	Reason  string `toml:"reason"`
+	Except  Names  `toml:"except"` // the harnesses that may run it
 }
 
 // Guard switches the rules that can block a tool call.
@@ -242,6 +243,13 @@ func parse(base Config, data []byte) (c Config, wrong []string, err error) {
 	for _, p := range c.Guard.Paths {
 		if p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
 			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
+		}
+	}
+	for _, d := range c.Guard.Deny {
+		for _, name := range d.Except {
+			if name == Auto || !slices.Contains(Harnesses, name) {
+				wrong = append(wrong, fmt.Sprintf("guard.deny has except = %q; use %s", name, strings.Join(Harnesses[1:], ", ")))
+			}
 		}
 	}
 	about := &c.Instructions

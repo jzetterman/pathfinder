@@ -1,6 +1,6 @@
 // Package shell reads a shell command line and lists the simple commands it can run:
 // those in pipelines, substitutions, functions and loops, and those behind `sh -c`,
-// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout and sudo.
+// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout, sudo and `op run`.
 //
 // It does not run or expand anything, so it answers "could this run X", not "will it".
 package shell
@@ -33,21 +33,22 @@ type Var struct{ Name, Value string }
 
 // Command is one simple command with its wrappers taken off.
 type Command struct {
-	Program string   // base name; "" when only assignments, redirections or a lookup are left
-	Path    string   // the program as written
-	Args    []string // the program's arguments
-	Script  string   // the argument that Parse read as a script, as in sh -c SCRIPT
-	Words   []string // every word as written, wrappers and assignments included
-	Files   []string // redirection targets
-	Writes  []string // those that > replaces
-	Found   Found    // for a command of find -exec: what find passes to it
-	Texts   []string // here-documents and here-strings it reads, or that a substitution in its words reads
-	Vars    []Var    // assignments this command makes
-	Unset   []string // variables that env -u takes from it
-	Cleared bool     // env -i, sudo or pkexec gives it a new environment
-	Dirs    []string // directories env -C and sudo -D move it to, in order
-	Root    []string // the tools it takes root with, such as sudo
-	Via     []string // the wrappers in front of the program, such as env and sudo
+	Program string    // base name; "" when only assignments, redirections or a lookup are left
+	Path    string    // the program as written
+	Args    []string  // the program's arguments
+	Script  string    // the argument that Parse read as a script, as in sh -c SCRIPT
+	Words   []string  // every word as written, wrappers and assignments included
+	Files   []string  // redirection targets
+	Writes  []string  // those that > replaces
+	Found   Found     // for a command of find -exec: what find passes to it
+	Texts   []string  // here-documents and here-strings it reads, or that a substitution in its words reads
+	Vars    []Var     // assignments this command makes
+	Unset   []string  // variables that env -u takes from it
+	Cleared bool      // env -i, sudo or pkexec gives it a new environment
+	Dirs    []string  // directories env -C and sudo -D move it to, in order
+	Root    []string  // the tools it takes root with, such as sudo
+	Via     []string  // the wrappers in front of the program, such as env, sudo and op
+	Before  []Command // each `op run` in front of the program, with its path, options and folders
 }
 
 // Found is where find looks, and the names it takes and leaves out. A -name * is no name.
@@ -455,6 +456,13 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			s.parse(c.Script, *c, depth+1)
 			return
 		}
+		if n := opRun(name, args[i+1:]); n > 0 {
+			c.Via = append(c.Via, name)
+			c.Before = append(c.Before, Command{Program: name, Path: w.text, Args: texts(args[i+1 : i+1+n]), Dirs: slices.Clone(c.Dirs)})
+			vars = false
+			i += 1 + n
+			continue
+		}
 		wrap, ok := wrappers[name]
 		if !ok {
 			c.Program, c.Path, c.Args = name, w.text, texts(args[i+1:])
@@ -516,6 +524,25 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			s.parse(command, inner, depth+1)
 		}
 	}
+}
+
+// opOptions are the options of 1Password's op, before and after its `run`.
+var opOptions = wrapper{long: []string{"account", "config", "encoding", "env-file", "environment", "format", "inject-file", "session"}}
+
+// opRun gives the number of words in front of the command that `op run` or `op plugin run` starts, or 0 when op does
+// something else. A program with a name such as op-work is a wrapper of op, for one of several accounts.
+func opRun(name string, args []word) int {
+	if name != "op" && !strings.HasPrefix(name, "op-") {
+		return 0
+	}
+	i := opOptions.skip(&Command{}, args, 0)
+	if i < len(args) && args[i].text == "plugin" {
+		i = opOptions.skip(&Command{}, args, i+1)
+	}
+	if i == len(args) || args[i].text != "run" {
+		return 0
+	}
+	return opOptions.skip(&Command{}, args, i+1)
 }
 
 // findCommands gives the commands that find runs with -exec and its kind, the folders it

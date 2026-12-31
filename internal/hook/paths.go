@@ -230,6 +230,11 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 			return why
 		}
 	}
+	for _, b := range c.Before {
+		if why := g.checkPaths(b, s); why != "" {
+			return why
+		}
+	}
 	s = s.at(c).in(c)
 	moved := *s
 	files, folder := shownFiles(c, &moved)
