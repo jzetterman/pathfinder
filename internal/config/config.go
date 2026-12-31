@@ -121,15 +121,19 @@ func (s *Skills) Choose(names []string) {
 	*s = c.Skills
 }
 
-// Config is the whole settings file.
+// Config is the settings of one profile, or those that every profile shares.
 type Config struct {
 	Harnesses    Names        `toml:"harnesses"` // names from Harnesses
+	Profiles     Names        `toml:"profiles"`  // the added ones; each has its own folder for a harness
 	T3           bool         `toml:"t3"`        // also add to the folder that T3 Code gives to Antigravity
 	Instructions Instructions `toml:"instructions"`
 	Guard        Guard        `toml:"guard"`
 	Hooks        Hooks        `toml:"hooks"`
 	Skills       Skills       `toml:"skills"`
 	Models       Models       `toml:"models"`
+
+	Profile string `toml:"-"` // the added profile that these are for; "" is the default one
+	Adopt   bool   `toml:"-"` // the user said that the profile can use a folder that was there before it
 }
 
 // Names is a list that can also be one name without the brackets. A plain list would make
@@ -164,24 +168,41 @@ func Default() Config {
 	}
 }
 
-// Path is the settings file of the user with this home folder.
+// Path is the settings file of the user with this home folder. It counts for every profile.
 func Path(home string) string { return filepath.Join(home, ".config/pathfinder/config.toml") }
 
-// Load reads the settings. A missing file gives the defaults, and so does one that does
+// Load reads the settings that every profile shares. A missing file gives the defaults, and so does one that does
 // not parse. The error says what is wrong and which rules apply, so the caller can go on
 // and still show it.
-func Load(home string) (Config, error) {
-	path := Path(home)
+func Load(home string) (Config, error) { return load(Default(), "default", Path(home), nil, "") }
+
+// load lays the settings of one file over base. unsaved has the text of a file that is not saved yet, by its path. shared
+// is the file for every profile, when this one is for one profile. Some settings go only there.
+func load(base Config, rules, path string, unsaved map[string]string, shared string) (Config, error) {
 	data, err := os.ReadFile(path)
+	if text, ok := unsaved[path]; ok {
+		data, err = []byte(text), nil
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return Default(), nil
+		return base, nil
+	}
+	var wrong []string
+	c := base
+	if err == nil {
+		c, wrong, err = parse(base, data)
+	}
+	if shared != "" && err == nil {
+		var there map[string]any
+		_ = toml.Unmarshal(data, &there)
+		_, one := there["t3"]
+		_, two := there["profiles"]
+		if one || two { // also with the same value, which would be another one after a change of the shared file
+			wrong = append(wrong, "t3 and profiles are not settings of one profile. Put them in "+shared)
+			c.T3, c.Profiles = base.T3, base.Profiles
+		}
 	}
 	if err != nil {
-		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
-	}
-	c, wrong, err := parse(data)
-	if err != nil {
-		return Default(), fmt.Errorf("%s: %w. The default rules apply until you fix it", path, err)
+		return base, fmt.Errorf("%s: %w. The %s rules apply until you fix it", path, err, rules)
 	}
 	if len(wrong) > 0 {
 		return c, fmt.Errorf("%s: %s. The other settings apply", path, strings.Join(wrong, "; "))
@@ -189,22 +210,22 @@ func Load(home string) (Config, error) {
 	return c, nil
 }
 
-// Parse reads settings from the text of a file.
+// Parse reads settings from the text of a file, over the defaults.
 func Parse(text string) (Config, error) {
-	c, wrong, err := parse([]byte(text))
+	c, wrong, err := parse(Default(), []byte(text))
 	if err == nil && len(wrong) > 0 {
 		err = errors.New(strings.Join(wrong, "; "))
 	}
 	return c, err
 }
 
-// parse reads the text of a settings file. wrong names each setting that has no effect.
-func parse(data []byte) (c Config, wrong []string, err error) {
-	c = Default()
+// parse lays the text of a settings file over base. wrong names each setting that has no effect.
+func parse(base Config, data []byte) (c Config, wrong []string, err error) {
+	c = base.clone()
 	var unknown *toml.StrictMissingError
 	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
 	if err != nil && !errors.As(err, &unknown) {
-		return Default(), nil, err
+		return base, nil, err
 	}
 	if unknown != nil {
 		for _, e := range unknown.Errors {
@@ -215,7 +236,7 @@ func parse(data []byte) (c Config, wrong []string, err error) {
 	case RootAllow, RootPkexec, RootBlock:
 	default:
 		wrong = append(wrong, fmt.Sprintf("guard.root is %q; use allow, pkexec or block", c.Guard.Root))
-		c.Guard.Root = Default().Guard.Root
+		c.Guard.Root = base.Guard.Root
 	}
 	for _, p := range c.Guard.Paths {
 		if p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
@@ -242,5 +263,21 @@ func parse(data []byte) (c Config, wrong []string, err error) {
 		wrong = append(wrong, fmt.Sprintf("harnesses has %q; use %s", name, strings.Join(Harnesses, ", ")))
 		return true
 	})
+	var names Names
+	for _, name := range c.Profiles {
+		if err := ProfileName(name); err != nil {
+			wrong = append(wrong, fmt.Sprintf("profiles has %q; %v", name, err))
+		} else if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	c.Profiles = names
 	return c, wrong, nil
+}
+
+// clone gives a copy that shares no list with c, since a file that is laid over it writes in its lists.
+func (c Config) clone() Config {
+	c.Harnesses, c.Profiles = slices.Clone(c.Harnesses), slices.Clone(c.Profiles)
+	c.Guard.Paths, c.Guard.BannedModels, c.Guard.Deny = slices.Clone(c.Guard.Paths), slices.Clone(c.Guard.BannedModels), slices.Clone(c.Guard.Deny)
+	return c
 }

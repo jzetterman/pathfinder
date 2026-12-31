@@ -5,14 +5,14 @@ paths and accounts of real people and companies out of it.
 
 | Path | What it is |
 |---|---|
-| `cmd/pf` | The command. `install.go` has the options of `pf install` and `pf configure`, `wizard.go` the questions |
+| `cmd/pf` | The command. `install.go` has the options of `pf install` and `pf configure`, `wizard.go` the questions, `profile.go` the profiles |
 | `install.sh` | What people run to install a release. `TestInstallScript` runs it |
 | `bin/release` | Builds the files of a release |
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules. `antigravity.go` translates the events and answers of Antigravity |
-| `internal/config` | The settings file, its defaults, and `pf config` |
+| `internal/config` | The settings file, its defaults, and `pf config`. `profiles.go` lays the file of a profile over it |
 | `internal/release` | Finds and downloads a release, for `pf upgrade` |
-| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` records, finishes and undoes a run; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `grok.go` knows what Grok already reads of Claude Code's; `pi.ts` is the extension that calls the hooks in Pi; `hermes.py` is the plugin that does so in Hermes, and `hermes.go` puts its name in `config.yaml`; `antigravity.json` is the plugin for Antigravity, and `t3.go` adds it to the folders in which T3 Code runs that; `skills.go` adds the folders in `skills/`, and `own.go` links the user's own skills; `program.go` replaces `pf` itself in an upgrade |
+| `internal/setup` | What `pf` adds to each harness. `instructions.md` is the text that agents read; `run.go` plans, records, finishes and undoes a run; `profiles.go` goes through the profiles; `notes.go` knows what each file would be without `pf`; `codex.go` keeps the approvals in Codex right; `grok.go` knows what Grok already reads of Claude Code's; `pi.ts` is the extension that calls the hooks in Pi; `hermes.py` is the plugin that does so in Hermes, and `hermes.go` puts its name in `config.yaml`; `antigravity.json` is the plugin for Antigravity, and `t3.go` adds it to the folders in which T3 Code runs that; `skills.go` adds the folders in `skills/`, and `own.go` links the user's own skills; `program.go` replaces `pf` itself in an upgrade |
 | `internal/models` | Picks the model for each job of delegated work. `list.go` reads the list that each harness keeps on disk |
 | `internal/edit` | Changes one part of a user's file |
 | `internal/wsl` | Finds programs in WSL without those for Windows, and knows where Windows keeps its keys |
@@ -38,6 +38,7 @@ Rules:
 - Hooks start no program that a repo configures, other than `bin/check` and `bin/check-file`.
 - `shared_test.go` and `testdata/shared.json` also hold for the Python prototype of `pf`. Its script can run
   them; see the top of that file. Behavior that the prototype does not have goes in `hook_test.go`.
+- **A skill of one profile never goes in `~/.agents/skills`.** Codex and Grok read that folder in every profile. `common` decides.
 - `instructions.md` goes to every user. Keep it short and general, and let each line about a rule follow its
   setting.
 - A skill goes to every user too: no names, paths or habits of one person, and no command that they may not have

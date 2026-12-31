@@ -2,6 +2,7 @@ package setup
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
@@ -28,6 +31,8 @@ import (
 // These files hold the text of the user's files, which can have keys in it: only the user can
 // read them.
 const (
+	modelsFolder = "models" // with the models of each added profile, see ModelsFile
+
 	runFile     = "run.json"
 	lastFile    = "last.json"
 	fileVersion = 1
@@ -49,13 +54,19 @@ type record struct {
 	Files      []change      `json:"files"`
 	Skills     []skillChange `json:"skills"` // after the files, so an empty folder goes with the last one
 
+	Settings []SettingsFile  `json:"settings,omitempty"` // that the run saves, before the files
+	Profiles *profilesChange `json:"profiles,omitempty"` // a run that adds or removes a profile
+	Saved    bool            `json:"saved,omitempty"`    // the settings are saved, so what is there now is the user's
+	Back     bool            `json:"back,omitempty"`     // the list of profiles is back, so that is the user's too
+
 	Program *programChange `json:"program,omitempty"` // an upgrade. It goes last
 }
 
 // change is what a run does to one file. A nil text is a file that is not there.
 type change struct {
 	Harness    string       `json:"harness"`
-	Block      bool         `json:"block,omitempty"` // the file has the instructions, not the hooks
+	Profile    string       `json:"profile,omitempty"` // "" is the default one
+	Block      bool         `json:"block,omitempty"`   // the file has the instructions, not the hooks
 	Path       string       `json:"path"`
 	Target     string       `json:"target"`
 	NewFolder  bool         `json:"newFolder,omitempty"` // pf made the file's folder
@@ -64,6 +75,92 @@ type change struct {
 	Parts      []partChange `json:"parts"`
 	NoteBefore *Note        `json:"noteBefore"`
 	NoteAfter  *Note        `json:"noteAfter"`
+}
+
+// profilesChange is the list of profiles in the settings, before and after a run.
+type profilesChange struct {
+	Before []string `json:"before"`
+	After  []string `json:"after"`
+}
+
+// SettingsFile is a settings file that a run saves. A nil text is a file that is not there.
+type SettingsFile struct {
+	Path   string  `json:"path"`
+	Target string  `json:"target"`
+	Before *string `json:"before"`
+	After  *string `json:"after"`
+}
+
+// save writes the settings of an apply. In a file that the user has changed since, it can still change the list of profiles
+// when that is all. Otherwise the run stops here, since what it does to the harnesses goes with the settings.
+func (r *record) save(home string, do func(error) error) error {
+	for _, f := range r.Settings {
+		now, target, exists, err := edit.Read(f.Path)
+		if err != nil {
+			return err
+		}
+		if exists && equal(&now, f.After) {
+			continue
+		}
+		text := f.After
+		if exists != (f.Before != nil) || now != deref(f.Before) || target != f.Target {
+			ok := false
+			if r.Profiles != nil && f.Path == config.Path(home) && f.onlyList() {
+				if there, err := config.Parse(now); err == nil && slices.Equal(there.Profiles, r.Profiles.After) {
+					continue // the run was here before, and stopped
+				}
+				text, ok, _ = relist(f.Path, now, r.Profiles.Before, r.Profiles.After)
+			}
+			if !ok {
+				return fmt.Errorf("%s changed, so pf cannot save the settings of this run. Undo it with `pf rollback`, and start again", f.Path)
+			}
+		}
+		if err := do(edit.Write(target, *text)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// back works out how a way back puts the list of profiles in the settings as it was. The other settings stay. ok is false
+// when there is nothing to put back, or the user has changed the list since.
+func (r *record) back(home string) (text *string, target string, ok bool, err error) {
+	if r.Profiles == nil || r.Back {
+		return nil, "", false, nil
+	}
+	path := config.Path(home)
+	now, target, exists, err := edit.Read(path)
+	if err != nil {
+		return nil, "", false, err
+	}
+	for _, f := range r.Settings {
+		if f.Path == path && f.Target == target && exists && equal(&now, f.After) && f.onlyList() {
+			return f.Before, target, true, nil
+		}
+	}
+	text, ok, err = relist(path, now, r.Profiles.After, r.Profiles.Before)
+	return text, target, ok, err
+}
+
+// onlyList reports whether the run changes nothing in the file but the list of profiles.
+func (f SettingsFile) onlyList() bool {
+	before, _ := config.Parse(deref(f.Before))
+	after, _ := config.Parse(deref(f.After))
+	before.Profiles = after.Profiles
+	return before.String() == after.String()
+}
+
+// relist gives the text of the settings with another list of profiles. ok is false when it does not have the first one.
+func relist(path, text string, from, to []string) (result *string, ok bool, err error) {
+	var now struct{ Profiles config.Names }
+	if err := toml.Unmarshal([]byte(text), &now); err != nil {
+		return nil, false, fmt.Errorf("%s: %w. Fix it and try again", path, err)
+	}
+	if !slices.Equal(now.Profiles, from) || slices.Equal(from, to) {
+		return nil, false, nil
+	}
+	text, err = config.Set(text, "profiles", strings.Join(to, ","))
+	return &text, err == nil, err
 }
 
 type partChange struct {
@@ -173,6 +270,10 @@ type Job struct {
 	More      bool   // after an uninstall: a file that it skipped still has our hooks
 	Forget    bool   // set it to give up on the files that a rollback cannot change
 	GaveUp    error  // why it gave up on files that the plan did not skip
+	Profiles  bool   // a way back from a run that added or removed a profile
+
+	Settings []SettingsFile // set it to the settings files that an apply saves
+	Waiting  []Folder       // the plan leaves these out until the user says yes to them
 
 	home   string
 	files  []File
@@ -218,9 +319,17 @@ func (j *Job) Same(other *Job) bool {
 		Program         *programChange
 	}
 	of := func(j *Job) (w work) {
-		w = work{j.Text, j.Unchanged, slices.Clone(j.files), nil, j.record.Skills, j.record.Program}
+		w = work{j.Text, j.Unchanged, slices.Clone(j.files), nil, slices.Clone(j.record.Skills), j.record.Program}
 		for i := range w.Files {
 			w.Files[i].Err = nil // it is in the text, and JSON cannot hold it
+		}
+		for i, c := range w.Skills { // Codex makes its folder for skills when pf asks it something for the plan
+			c.Folders = nil
+			if c.NoteAfter != nil {
+				note := *c.NoteAfter
+				note.Folders, c.NoteAfter = nil, &note
+			}
+			w.Skills[i] = c
 		}
 		for _, c := range j.record.Files {
 			w.Parts = append(w.Parts, c.Parts)
@@ -279,18 +388,23 @@ func (r *record) load(home, name string) (ok bool, err error) {
 	return ok, err
 }
 
-// Parts are the names that Plan's only can have, such as claude/stop.
-func Parts(home string) (names []string) {
-	for _, d := range docs() {
-		for _, want := range d.wants("") {
-			names = append(names, d.name+"/"+want.name)
-		}
+// Parts are the names that Plan's only can have for these profiles, such as claude/stop and claude-work/stop.
+func Parts(home string, all ...config.Config) (names []string) {
+	if len(all) == 0 {
+		all = []config.Config{{}}
 	}
-	for _, h := range harnesses {
-		for _, shelf := range h.shelves(home, skillNames(home)) {
-			for _, name := range shelf.names {
-				if part := h.name + "/" + name; !slices.Contains(names, part) { // the user's own can have the name of a hook
-					names = append(names, part)
+	for _, cfg := range all {
+		for _, d := range docs(in(cfg)) {
+			for _, want := range d.wants("") {
+				names = append(names, d.id()+"/"+want.name)
+			}
+		}
+		for _, h := range in(cfg) {
+			for _, shelf := range h.shelves(home, skillNames(home), nil) {
+				for _, name := range shelf.names {
+					if part := h.id() + "/" + name; !slices.Contains(names, part) { // the user's own can have the name of a hook
+						names = append(names, part)
+					}
 				}
 			}
 		}
@@ -300,42 +414,93 @@ func Parts(home string) (names []string) {
 
 // Plan works out a run that gives each harness in the settings our parts, and takes them out
 // of a harness that the settings no longer name. only names one part to put back over the
-// user's change; the run then does nothing else.
-func Plan(home string, cfg config.Config, only string) (*Job, error) {
+// user's change; the run then does nothing else. cfg has the settings of the default profile, and added those of the others.
+func Plan(home string, cfg config.Config, only string, added ...config.Config) (*Job, error) {
 	old, oldSkills, err := loadNotes(home)
 	if err != nil {
 		return nil, err
 	}
 	notes, skills := maps.Clone(old), maps.Clone(oldSkills)
 	skills.settle()
-	_, part, _ := strings.Cut(only, "/")
-	skill := slices.Contains(skillNames(home), part) || part == extension
-	onlySkill := skill && !slices.ContainsFunc(docs(), func(d doc) bool {
-		return slices.ContainsFunc(d.wants(""), func(w want) bool { return d.name+"/"+w.name == only })
-	})
-	r := record{Version: fileVersion, Kind: Apply}
+	p := newPlanner(home, only, append([]config.Config{cfg}, added...), notes, skills)
+	p.old, p.record = old, record{Version: fileVersion, Kind: Apply}
+	groks := map[string]grok{}
+	for _, cfg := range p.all {
+		groks[cfg.Profile] = p.give(cfg)
+	}
+	if only == "" { // a file can be another profile's too, through a link, so this comes after all that a run gives
+		for _, cfg := range p.all {
+			p.takeBack(cfg, groks[cfg.Profile])
+		}
+	}
+	for _, last := range []bool{false, true} { // Grok goes last, since what it needs depends on the others, of each profile
+		for _, cfg := range p.all {
+			p.giveSkills(cfg, groks[cfg.Profile], last)
+		}
+	}
+	if only == "" {
+		p.dropSkills()
+		if f := groks[""].file(home, p.all[0]); f != nil {
+			p.files = append(p.files, *f)
+		}
+	}
+	p.record.Notes, p.record.SkillNotes = notes, skills
+	if now, err := config.Load(home); err == nil && only == "" && !slices.Equal(now.Profiles, cfg.Profiles) {
+		p.record.Profiles = &profilesChange{now.Profiles, cfg.Profiles}
+	}
+	j := newJob(home, p.record, p.files)
+	j.Calls, j.only, j.Waiting = p.calls, only != "", p.waiting
+	j.Text, j.Unchanged = show(home, p.files, true)
+	j.noted = !sameJSON(notes, old) || !sameJSON(skills, oldSkills)
+	j.show(p.files)
+	return j, nil
+}
+
+// leaves reports whether the settings no longer name the file. That auto does not find a harness is no choice of the user.
+func (p *planner) leaves(d doc) bool {
+	cfg := p.settings(d.profile)
 	auto := slices.Contains(cfg.Harnesses, config.Auto)
-	var files []File
-	calls := false
+	return !d.chosen(p.home, cfg) && (!auto || d.block && !cfg.Instructions.Enabled)
+}
+
+// onlySkill reports whether the one part to put back is a skill or an extension.
+func (p *planner) onlySkill() bool {
+	return p.skill() && !slices.ContainsFunc(p.all, func(cfg config.Config) bool {
+		return slices.ContainsFunc(docs(in(cfg)), func(d doc) bool {
+			return slices.ContainsFunc(d.wants(""), func(w want) bool { return d.id()+"/"+w.name == p.only })
+		})
+	})
+}
+
+// skill reports whether the one part to put back has the name of a skill or an extension.
+func (p *planner) skill() bool {
+	_, part, _ := strings.Cut(p.only, "/")
+	return slices.Contains(skillNames(p.home), part) || part == extension
+}
+
+// give adds the hooks and the instructions to each harness that a profile has. It tells what Grok gets of Claude Code's.
+func (p *planner) give(cfg config.Config) grok {
+	home, only, notes := p.home, p.only, p.notes
+	_, part, _ := strings.Cut(only, "/")
 	text, textErr := Instructions(home, cfg)
 	grok := grokNow(home, cfg)
-	done := map[string]File{} // what the run does with each real file that can have instructions
-	_, own, _, _ := edit.Read(ownRules(home))
-	leaves := func(h doc) bool { // auto that does not find a harness is no choice of the user
-		return !h.chosen(home, cfg) && (!auto || h.block && !cfg.Instructions.Enabled)
+	var own []string
+	for _, path := range ownRules(home, cfg) {
+		_, real, _, _ := edit.Read(path)
+		own = append(own, real)
 	}
 	// stays reports whether a file of Claude Code's has a part of ours after the run, or would if the user had not taken it
 	// out. The plan for it comes before Grok's.
 	stays := func(path string, h doc, part string) bool {
-		if leaves(h) {
+		if p.leaves(h) {
 			notes.settle(h)
 		}
 		text, target, _, _ := edit.Read(path)
-		if slices.ContainsFunc(files, func(f File) bool { return f.Target == target && f.Err == nil }) {
+		if slices.ContainsFunc(p.files, func(f File) bool { return f.Target == target && f.Err == nil }) {
 			return true
 		}
 		for _, note := range notes {
-			if note.Target == target && leaves(h) && only == "" {
+			if note.Target == target && p.leaves(h) && only == "" {
 				if f, c := h.takeOut(path, h.wants(text), note); f.Err == nil {
 					text = deref(c.After)
 				}
@@ -343,122 +508,127 @@ func Plan(home string, cfg config.Config, only string) (*Job, error) {
 		}
 		return len(find(text, part)) > 0
 	}
-	var out []doc
-	for _, h := range docs() {
-		if only != "" && (!strings.HasPrefix(only, h.name+"/") || h.block != (part == block) || onlySkill) {
+	for _, h := range docs(p.harnesses(cfg)) {
+		if only != "" && (!strings.HasPrefix(only, h.id()+"/") || h.block != (part == block) || p.onlySkill()) {
 			continue
 		}
-		if !h.chosen(home, cfg) || grok.has(home, h, stays) {
-			out = append(out, h)
+		if !h.chosen(home, cfg) {
 			continue
 		}
-		if h.othersPlugin(home, skills) { // the plan says so for the folder
+		if grok.has(home, h, stays) {
+			continue
+		}
+		if h.othersPlugin(home, p.skills) { // the plan says so for the folder
 			continue
 		}
 		f, c := h.plan(home, only, h.wants(text), notes)
+		if !h.block && f.Target != "" {
+			if p.hooked[f.Target] {
+				f.New, f.Parts, f.Hint, f.Err, c = false, nil, "", errOtherProfile, change{}
+			}
+			p.hooked[f.Target] = true
+		}
 		if h.block && f.Target != "" {
 			err := textErr
-			if f.Target == own {
+			if slices.Contains(own, f.Target) {
 				err = fmt.Errorf("pf copies this file into its text for every harness, so it cannot hold that text too. "+
 					"Use another file than %s here", OwnRules)
 			}
 			if err != nil {
 				f.New, f.Parts, f.Err, c = false, nil, err, change{}
 			}
-			if first, shared := done[f.Target]; shared {
+			if first, shared := p.done[f.Target]; shared {
 				f.New, f.Parts, f.Err, c = false, slices.Clone(first.Parts), first.Err, change{}
-				for i, p := range f.Parts {
-					if p.State != Changed && p.State != Gone {
+				if first.Profile != f.Profile {
+					f.Hint = "through a link, this is the same file as that of " + first.Title + ". So this profile gets the rules and the models of that one"
+				}
+				for i, part := range f.Parts {
+					if part.State != Changed && part.State != Gone {
 						f.Parts[i].State = Shared
 					}
 				}
 			} else {
-				done[f.Target] = f
+				p.done[f.Target] = f
 			}
 		}
-		files = append(files, f)
-		calls = calls || !h.block
+		p.files = append(p.files, f)
+		p.calls = p.calls || !h.block
 		if len(c.Parts) > 0 {
-			r.Files = append(r.Files, c)
+			p.record.Files = append(p.record.Files, c)
 		} else if f.Err == nil && c.NoteAfter != nil { // the parts can be there without a note, as from another machine
 			notes[f.Path] = c.NoteAfter
 		}
 	}
-	for _, h := range out {
+	return grok
+}
+
+// takeBack takes our parts out of the files that a profile does not need any more.
+func (p *planner) takeBack(cfg config.Config, grok grok) {
+	home, notes := p.home, p.notes
+	text, _ := Instructions(home, cfg)
+	for _, h := range docs(p.harnesses(cfg)) {
 		twice := h.chosen(home, cfg)
-		if only != "" || !twice && !leaves(h) {
+		if twice && !(h.name == "grok" && grok.gets[h.cell()]) || !twice && !p.leaves(h) {
 			continue
 		}
 		notes.settle(h)
 		_, reads, _, _ := edit.Read(h.path(home))
-		if _, handled := done[reads]; twice && !handled && !slices.ContainsFunc(notes.of(h), func(path string) bool { return notes[path].Target == reads }) {
+		if _, handled := p.done[reads]; twice && !handled && !slices.ContainsFunc(notes.of(h), func(path string) bool { return notes[path].Target == reads }) {
 			// The file can have our parts without a note, as from another machine.
 			if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 {
 				f.Twice = true
-				files, r.Files = append(files, f), append(r.Files, c)
+				p.files, p.record.Files = append(p.files, f), append(p.record.Files, c)
 			}
 		}
 		for _, path := range notes.of(h) {
 			note := notes[path]
-			if twice && note.Target != reads { // that of another profile, which can have other switches
+			if twice && note.Target != reads { // that of another folder, which can have other switches
 				continue
 			}
-			if _, handled := done[note.Target]; handled || note.Harness != h.name && note.Target != reads {
+			if _, handled := p.done[note.Target]; handled || !note.is(h.harness) && note.Target != reads {
 				continue
 			}
 			f, c := h.takeOut(path, h.wants(text), note)
 			f.Out, f.Twice = !twice, twice
 			if h.block && f.Target != "" {
-				done[f.Target] = f
+				p.done[f.Target] = f
 			}
 			switch {
 			case f.Err != nil:
-				files = append(files, f)
+				p.files = append(p.files, f)
 			case len(c.Parts) > 0:
-				files = append(files, f)
-				r.Files = append(r.Files, c)
+				p.files = append(p.files, f)
+				p.record.Files = append(p.record.Files, c)
 			case twice: // the note keeps what the user took out, for when Grok needs its own again
 			default:
 				delete(notes, path)
 				if slices.ContainsFunc(f.Parts, func(p Part) bool { return p.State != Out }) {
-					files = append(files, f)
+					p.files = append(p.files, f)
 				}
 			}
 		}
 	}
-	states := map[string]State{}
-	for _, h := range harnesses {
-		if !h.chosen(home, cfg) || only != "" && !(skill && strings.HasPrefix(only, h.name+"/")) {
+}
+
+// giveSkills adds the skills and the extension to each harness that a profile has: only to Grok, or to all others.
+func (p *planner) giveSkills(cfg config.Config, grok grok, last bool) {
+	for _, h := range p.harnesses(cfg) {
+		if last != (h.name == "grok") || !h.chosen(p.home, cfg) || p.only != "" && !(p.skill() && strings.HasPrefix(p.only, h.id()+"/")) {
 			continue
 		}
-		shelves := h.shelves(home, skillsOn(home, cfg))
+		shelves := h.shelves(p.home, skillsOn(p.home, cfg), p.common)
 		if cfg.T3 {
-			shelves = append(shelves, h.t3Shelves(home, h.t3Skills(home, cfg, old, skills))...)
+			shelves = append(shelves, h.t3Shelves(p.home, p.t3Skills(h, cfg))...)
 		}
 		for _, shelf := range shelves {
-			f, changes := h.planSkills(home, only, shelf, cfg, old, skills, states, grok)
-			r.Skills = append(r.Skills, changes...)
-			if len(f.Parts) > 0 || f.Err != nil && len(shelf.names) > 0 {
-				files = append(files, f)
+			f, changes := p.planSkills(h, shelf, cfg, grok)
+			p.record.Skills = append(p.record.Skills, changes...)
+			if len(f.Parts) > 0 || f.Hint != "" || f.Err != nil && len(shelf.names) > 0 {
+				p.files = append(p.files, f)
 			}
-			calls = calls || slices.Contains(shelf.names, extension)
+			p.calls = p.calls || slices.Contains(shelf.names, extension)
 		}
 	}
-	if only == "" {
-		var changes []skillChange
-		files, changes = skills.dropSkills(home, cfg, states, files)
-		r.Skills = append(r.Skills, changes...)
-		if f := grok.file(home); f != nil {
-			files = append(files, *f)
-		}
-	}
-	r.Notes, r.SkillNotes = notes, skills
-	j := newJob(home, r, files)
-	j.Calls, j.only = calls, only != ""
-	j.Text, j.Unchanged = show(home, files, true)
-	j.noted = !sameJSON(notes, old) || !sameJSON(skills, oldSkills)
-	j.show(files)
-	return j, nil
 }
 
 // Remove works out a run that takes out all that pf added.
@@ -469,37 +639,45 @@ func Remove(home string) (*Job, error) {
 	}
 	skills.settle()
 	r := record{Version: fileVersion, Kind: Uninstall, Notes: notes, SkillNotes: skills}
-	cfg, _ := config.Load(home) // the defaults if it is broken
-	text, _ := Instructions(home, cfg)
+	profiles, _ := config.All(home, nil) // the defaults if it is broken
+	profiles = withGone(profiles, notes, skills)
 	var files []File
 	seen := map[string]bool{} // by path, and by real file
-	for _, h := range docs() {
-		notes.settle(h)
-		for _, path := range notes.of(h) {
-			if seen[path] {
-				continue
+	for _, cfg := range profiles {
+		text, _ := Instructions(home, cfg)
+		for _, h := range docs(in(cfg)) {
+			notes.settle(h)
+			for _, path := range notes.of(h) {
+				if seen[path] || notes[path].Profile != h.profile {
+					continue
+				}
+				f, c := h.of(notes[path]).takeOut(path, h.wants(text), notes[path])
+				files = append(files, f)
+				seen[path], seen[f.Target] = true, true
+				if f.Err == nil {
+					r.Files = append(r.Files, c)
+				}
 			}
-			f, c := h.of(notes[path]).takeOut(path, h.wants(text), notes[path])
-			files = append(files, f)
-			seen[path], seen[f.Target] = true, true
-			if f.Err == nil {
+			// The file can have our hooks without a note, as from another machine.
+			if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 && !seen[f.Target] && !h.othersPlugin(home, skills) {
+				files = append(files, f)
+				seen[f.Target] = true
 				r.Files = append(r.Files, c)
 			}
 		}
-		// The file can have our hooks without a note, as from another machine.
-		if f, c := h.takeOut(h.path(home), h.wants(text), nil); len(c.Parts) > 0 && !seen[f.Target] && !h.othersPlugin(home, skills) {
-			files = append(files, f)
-			seen[f.Target] = true
-			r.Files = append(r.Files, c)
-		}
 	}
 	all := maps.Clone(skills)
-	for _, h := range harnesses { // a skill can be there without a note too
-		for _, shelf := range append(h.shelves(home, skillNames(home)), h.t3Shelves(home, skillsOn(home, cfg))...) {
-			for _, name := range shelf.names {
-				at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
-				if now, _ := look(at); err == nil && all[at] == nil && now != nil && now[linked] == "" && now.same(h.shipped(home, name, shelf.with...)) {
-					all[at] = &skillNote{Harness: h.name, Name: name, Files: now}
+	for _, cfg := range profiles { // a skill can be there without a note too
+		if cfg.Profile != "" { // but in the folder of an added one, that is the user's
+			continue
+		}
+		for _, h := range in(cfg) {
+			for _, shelf := range append(h.shelves(home, skillNames(home), nil), h.t3Shelves(home, skillsOn(home, cfg))...) {
+				for _, name := range shelf.names {
+					at, err := edit.Real(filepath.Join(shelf.dirs[0], name))
+					if now, _ := look(at); err == nil && all[at] == nil && now != nil && now[linked] == "" && now.same(h.shipped(home, name, shelf.with...)) {
+						all[at] = &skillNote{Harness: h.name, Profile: h.profile, Name: name, Files: now}
+					}
 				}
 			}
 		}
@@ -515,7 +693,7 @@ func Remove(home string) (*Job, error) {
 	j := newJob(home, r, files)
 	j.Text, j.Unchanged = show(home, files, false)
 	j.show(files)
-	for _, name := range []string{notesFile, lastFile, "models.json", "models.md"} { // a skipped file keeps the notes, but not the last run
+	for _, name := range []string{notesFile, lastFile, "models.json", "models.md", modelsFolder} { // a skipped file keeps the notes, but not the last run
 		_, err := os.Lstat(state(home, name))
 		j.Clears = j.Clears || err == nil && (!j.Skipped || name == lastFile && j.Changes > 0)
 	}
@@ -577,15 +755,14 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	var files []File
 	calls := false
 	for _, c := range r.Files {
-		at := slices.IndexFunc(harnesses, func(h harness) bool { return h.name == c.Harness })
-		if at < 0 {
+		if !slices.ContainsFunc(tools, func(t tool) bool { return t.name == c.Harness }) {
 			return nil, fmt.Errorf("a run of pf names the harness %q, which this pf does not know", c.Harness)
 		}
-		h := harnesses[at]
+		h := called(c.Harness, c.Profile)
 		if undo {
 			c = c.turned()
 		}
-		f := File{Harness: h.name, Title: h.title, Path: c.Path}
+		f := File{Harness: h.name, Title: h.title, Profile: h.profile, Path: c.Path}
 		var text *string
 		text, f.Target, f.Err = read(c)
 		if f.Err == nil {
@@ -612,7 +789,7 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 		state = r.label(state, undo)
 		skills[c.Target] = state
 		if err := c.keeps(state); err != nil && (undo || r.Kind == Rollback) {
-			files = append(files, File{Harness: c.Harness, Title: called(c.Harness).title, Path: c.Target, Target: c.Target, Err: err})
+			files = append(files, File{Harness: c.Harness, Title: called(c.Harness, c.Profile).title, Profile: c.Profile, Path: c.Target, Target: c.Target, Err: err})
 			continue
 		}
 		folders = group(folders, c, state)
@@ -621,6 +798,16 @@ func (r record) job(home string, saved, undo bool) (*Job, error) {
 	j := newJob(home, r, files)
 	j.Calls, j.saved, j.undo, j.skills = calls, saved, undo, skills
 	j.Text, j.Unchanged = show(home, files, false)
+	if undo || r.Kind == Rollback {
+		_, _, ok, err := r.back(home)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			j.Text += "Settings: ~/.config/pathfinder/config.toml\n  profiles = " + cmp.Or(strings.Join(r.Profiles.Before, ","), "(empty)") + "\n\n"
+		}
+		j.Profiles = r.Profiles != nil
+	}
 	for _, f := range files {
 		j.shown[f.Path] = f.Parts
 	}
@@ -672,7 +859,13 @@ func (j *Job) do() error {
 	}
 	r := &j.record
 	if !j.saved {
-		if len(r.Files)+len(r.Skills) == 0 && r.Program == nil && r.Kind == Apply { // keep the last run for a rollback
+		if r.Kind == Apply { // a rollback has those of the run that it undoes
+			r.Settings = j.Settings
+		}
+		if len(r.Files)+len(r.Skills) == 0 && r.Program == nil && r.Kind == Apply && (r.Profiles == nil || len(r.Settings) == 0) { // keep the last run for a rollback
+			if err := r.save(j.home, do); err != nil {
+				return err
+			}
 			if !j.noted {
 				return nil
 			}
@@ -689,6 +882,42 @@ func (j *Job) do() error {
 		}
 	}
 	edit.Sweep(path(runFile))
+	if j.undo || r.Kind == Rollback {
+		if j.undo && r.Saved && r.Profiles != nil { // before the change, since the user can still finish the run, and that has to save the list again
+			r.Saved = false
+			r.Settings = slices.DeleteFunc(r.Settings, func(f SettingsFile) bool { return f.Path != config.Path(j.home) })
+			if err := do(save(path(runFile), r)); err != nil {
+				return err
+			}
+		}
+		text, target, ok, err := r.back(j.home)
+		if ok && text == nil {
+			err = do(edit.Remove(target))
+		} else if ok {
+			err = do(edit.Write(target, *text))
+		}
+		if r.Profiles != nil && !r.Back && err == nil {
+			r.Back = true
+			err = do(save(path(runFile), r))
+		}
+		if err != nil {
+			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+		}
+	} else if len(r.Settings) > 0 && !r.Saved {
+		if r.Back { // before the change, as above
+			r.Back = false
+			if err := do(save(path(runFile), r)); err != nil {
+				return err
+			}
+		}
+		if err := r.save(j.home, do); err != nil {
+			return err
+		}
+		r.Saved = true
+		if err := do(save(path(runFile), r)); err != nil {
+			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+		}
+	}
 	for i, c := range r.Files {
 		edit.Sweep(c.Target)
 		if j.skip[c.Path] {
@@ -699,6 +928,15 @@ func (j *Job) do() error {
 			j.GaveUp = errors.Join(j.GaveUp, err)
 		} else if err != nil {
 			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+		}
+	}
+
+	for _, c := range r.Files { // a folder can have waited for another file, as ~/.grok does for the one in ~/.grok/hooks
+		if j.undo {
+			c = c.turned()
+		}
+		if c.NewFolder && c.After == nil && !j.skip[c.Path] {
+			removeEmpty(filepath.Dir(c.Target))
 		}
 	}
 
@@ -800,6 +1038,11 @@ func (j *Job) Left() (paths []string) {
 			paths = append(paths, c.Target)
 		}
 	}
+	all, _ := config.All(j.home, nil)
+	var harnesses []harness
+	for _, cfg := range all {
+		harnesses = append(harnesses, in(cfg)...)
+	}
 	for _, h := range harnesses {
 		if h.hooks != "" {
 			paths = append(paths, doc{h, false}.path(j.home))
@@ -835,8 +1078,8 @@ func (j *Job) clean(do func(error) error) error {
 		return err
 	}
 	defer func() { j.cleaned = true }()
-	for _, name := range []string{"models.md", "models.json", notesFile, runFile, lastFile, programs, "lock"} {
-		if name == programs {
+	for _, name := range []string{"models.md", "models.json", modelsFolder, notesFile, runFile, lastFile, programs, "lock"} {
+		if name == programs || name == modelsFolder {
 			if err := do(os.RemoveAll(state(j.home, name))); err != nil {
 				return err
 			}

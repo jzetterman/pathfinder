@@ -199,7 +199,7 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 		os.Remove(home + settings)
 		var b strings.Builder
 		err := cli{home, reader(c.change), &b, &b, true}.run(append([]string{"install"}, strings.Fields(c.args)...))
-		if err == nil || !strings.Contains(err.Error(), c.err) || setup.Applied(home) || models.Picked(home) || strings.Contains(settingsOf(home), "signing") {
+		if err == nil || !strings.Contains(err.Error(), c.err) || setup.Applied(home) || models.Picked(home, "") || strings.Contains(settingsOf(home), "signing") {
 			t.Errorf("%s: %v\n%s", c.args, err, settingsOf(home))
 		}
 	}
@@ -233,7 +233,7 @@ func TestInstallKeepsToThePlan(t *testing.T) {
 	os.Remove(home + settings)
 	write(settings, "harnesses = []\n")
 	tryAll(t, home, []try{{"install", "", "nothing to do", ""}})
-	if models.Picked(home) {
+	if models.Picked(home, "") {
 		t.Error("it saved the picks without a yes")
 	}
 	// A newer model alone is a change to ask about.
@@ -402,7 +402,7 @@ func TestSameChangeWithOptions(t *testing.T) {
 		return out
 	}
 	random := func() *answers {
-		a := &answers{each: true, t3: r.IntN(2) == 0, harnesses: some([]string{"claude", "codex"}), root: config.Root(pick("allow", "pkexec", "block"))}
+		a := &answers{each: true, t3: r.IntN(2) == 0, profiles: pick("", "work", "work, a-1"), harnesses: some([]string{"claude", "codex"}), root: config.Root(pick("allow", "pkexec", "block"))}
 		if a.skills = some(config.SkillNames()); r.IntN(4) == 0 {
 			a.skills = nil
 		}
@@ -504,6 +504,7 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 	for _, a := range []answers{
 		{},
 		{t3: true},
+		{each: true, profiles: "work, play"},
 		{each: true},
 		{each: true, harnesses: []string{"codex", "claude"}, skills: all, rules: []int{0, 1, 2, 3, 4, 5, 6}, root: config.RootBlock,
 			models: config.Models{Hard: "claude/opus high", Review: "codex/gpt-6.1-sol", Quick: config.NoModel}},

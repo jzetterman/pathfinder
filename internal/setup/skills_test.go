@@ -28,7 +28,7 @@ func TestSkillTexts(t *testing.T) {
 	}
 	link := regexp.MustCompile(`\]\((?:\./)?([^):#]+)\)`)
 	for _, name := range names {
-		files := called("claude").shipped("", name)
+		files := called("claude", "").shipped("", name)
 		text := files[skillFile]
 		top, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
 		_, about, _ := strings.Cut(top, "description:")
@@ -45,7 +45,7 @@ func TestSkillTexts(t *testing.T) {
 					t.Errorf("%s/%s links to %s, which is not there", name, file, m[1])
 				}
 			}
-			text = strings.ReplaceAll(text, ModelsFile, "")
+			text = strings.ReplaceAll(text, ModelsFile(config.Config{}), "")
 			if i := strings.Index(text, "~/."); i >= 0 {
 				t.Errorf("%s/%s names a path that a user may not have: %.40s", name, file, text[i:])
 			}

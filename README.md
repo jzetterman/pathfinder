@@ -78,7 +78,8 @@ pf install --set hooks.sync-main=on                    # any other setting
 - If you leave the harnesses as `pf` found them, it also sets up one that you install later, at the next `pf apply`.
 - After the wizard, `pf` shows the command that makes the same choices on another machine. It leaves out
   what only the file can hold: `guard.deny`, and a list with a comma in one of its items.
-- `pf configure` shows a menu: harnesses, skills, guard rules, agent instructions, models and T3 Code. Choose one, and after its
+- `pf configure` shows a menu: harnesses, skills, guard rules, agent instructions, models, T3 Code and
+  [profiles](#profiles). Choose one, and after its
   questions you see the plan. `pf configure models` skips the menu. To change a
   second part too, go back from the plan: that always leads to the menu.
 - `pf configure` takes the same options as `pf install`. After its questions, it shows the command that makes the same
@@ -106,7 +107,7 @@ Each of them needs `--yes` when there is no terminal to ask in.
 - The plan names what changes, and what `pf` leaves because you changed it. It only counts the parts that are up to date
   already, and lists the files without a change at the end.
 - If you changed or removed a hook of `pf`'s, its instructions or a skill, that stays the way you made it.
-  `pf apply --overwrite claude/stop` puts that one back.
+  `pf apply --overwrite claude/stop` puts that one back, and `claude-work/stop` does so in the profile `work`.
 - `pf rollback` and `pf uninstall` leave your later changes to the file alone. If there are none, the
   file is the same as before, byte for byte. A file that `pf` made goes, unless you moved it since.
 - `pf uninstall` also removes what `pf` keeps in `~/.local/state/pathfinder`, so there is no rollback
@@ -167,7 +168,8 @@ Each of them needs `--yes` when there is no terminal to ask in.
   - The guard does not check what a `run_workflow` script does.
   - In [T3 Code](#t3-code) it needs one more yes.
 - `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `HERMES_HOME` and `PI_CODING_AGENT_DIR` count, as they do for the harnesses. If your `codex` command is
-  a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`.
+  a script that picks a folder itself, `pf` says so. Give `pf` that folder in `CODEX_HOME`. For a second account, use a
+  [profile](#profiles) in place of these variables.
 
 ### T3 Code
 
@@ -181,10 +183,58 @@ it when T3 Code and Antigravity are both here.
 - If you add a second Antigravity account in T3 Code, run `pf apply` after you first use it. Each account has its own folder.
 - A skill that you changed, or have your own version of, stays out of the plugin. T3 Code itself passes on those
   in `~/.gemini/config/skills`.
-- An entry in T3 Code with another home folder, such as a second Claude Code account, does not get `pf`'s parts yet.
+- An entry in T3 Code with another home folder, such as a second Claude Code account, gets `pf`'s parts if that is the
+  folder of a [profile](#profiles).
 - If the plugin is gone from such a folder, `pf apply` puts it back, since T3 Code can make the folder anew.
 - `pf install --no-t3` takes the plugin out again. `T3CODE_HOME` counts, as it does for T3 Code.
 - It is tested with T3 Code 0.1.16 on Linux.
+
+## Profiles
+
+A profile is a second account of Claude Code, Codex or Grok on the same machine, such as one for work. Each agent in it
+has a folder of its own, with its own sign-in, sessions and settings. If you have one account of each, you do not need this.
+
+```sh
+pf profile add work                              # show the plan, and make it after your yes
+pf profile add work --harness claude --name Ada  # with the options of pf install, for what differs
+pf profile list
+pf profile remove work                           # take pf's parts out; your sign-in and sessions stay
+```
+
+- The first profile is called `default`. It stays in the usual folders, such as `~/.claude`. The one above gets
+  `~/.claude-work`, `~/.codex-work` and `~/.grok-work`.
+- To start an agent in it, name its folder: `CLAUDE_CONFIG_DIR=~/.claude-work claude`. For Codex the variable is
+  `CODEX_HOME`, and for Grok `GROK_HOME`. You sign in once for each.
+- `pf apply`, `upgrade`, `rollback` and `uninstall` work on all profiles in one run.
+- If a folder such as `~/.claude-work` has something in it before the profile, `pf` asks before it uses it. It then adds its
+  parts as it does in `~/.claude`, and keeps what was there for a rollback. Without questions, that takes `--existing`.
+- `pf rollback` after an add or a remove also puts back the list of profiles. The other settings stay.
+- Antigravity, Hermes and Pi have only the default profile.
+
+What is in `~/.config/pathfinder` counts for every profile: `config.toml`, `AGENTS.md` and `skills`. For one profile, put the
+same names in `~/.config/pathfinder/profiles/NAME`. `default` can have such a folder too.
+
+```sh
+pf config set --profile work guard.root block    # only at work
+pf config get --profile work                     # what counts there
+pf configure --profile work                      # the questions, for one profile
+```
+
+- The `config.toml` of a profile has only what differs. A list in it takes the place of the shared one. `t3` and `profiles` go
+  in the shared file.
+- The rules in the `AGENTS.md` of a profile come after the shared ones.
+- A skill of a profile comes before a shared one with the same name.
+- Codex and Grok read `~/.agents/skills` in every profile. So `pf` puts a skill there only when all profiles have the same one.
+  The others go in the own folder of each agent, such as `~/.codex-work/skills`. What you put in `~/.agents/skills` yourself is
+  there for all of them.
+- Each profile has its own [models](#models-for-delegated-work), since two accounts can offer different ones.
+
+Two profiles can share a file or a folder through a link. With one `CLAUDE.md` for both, `work` gets the rules and models of
+`default`, and with one skills folder, `pf` leaves out the skills that only `work` has. The plan says so.
+
+This keeps accounts apart so that nothing mixes by accident. It is not a security boundary: all profiles run as you, and
+can read the same disk. Grok reads what is in `~/.claude` in every profile, unless you turn that off with
+`[compat.claude]` in the `config.toml` of that profile.
 
 ## Instructions
 
@@ -241,7 +291,7 @@ pf apply                                # add them, or take them out
 ```
 
 - `pf`'s skills go to `~/.claude/skills` for Claude Code, to `~/.hermes/skills` for Hermes, and to `~/.agents/skills` for Antigravity, Codex, Grok and Pi. Other agents read
-  that last folder too.
+  that last folder too. With more than one [profile](#profiles), some go in the own folder of each agent.
 - If you have a skill with the same name, yours stays and `pf` does not add its own. For Codex, `pf` also looks in the
   older `~/.codex/skills`, for Grok in `~/.grok/skills` and `~/.claude/skills`, for Pi in
   `~/.pi/agent/skills`, and for Antigravity in `~/.gemini/config/skills`. To take `pf`'s, rename or delete yours, and run `pf apply`.
@@ -296,7 +346,8 @@ pf config set models.quick none                # no model: agents do that work t
 - It never changes the model of your own session, and it never picks one in `guard.banned-models`.
 - `pf` reads the lists that Claude Code, Codex and Grok keep on your disk, and does not use the network. These
   files are not a public format. If one changes, the jobs keep the models that they have.
-- Agents read the result in `~/.local/state/pathfinder/models.md`.
+- Agents read the result in `~/.local/state/pathfinder/models.md`. Those of an added profile read it in
+  `~/.local/state/pathfinder/models/NAME.md`, and `pf models --profile NAME` shows it.
 
 `pf` checks when a session starts, and tells you there, once, when a job moved or a harness has a new family. A
 run without a screen, such as `codex exec`, can be the one that gets the message. `pf models` always shows the
@@ -341,6 +392,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 
 ```toml
 harnesses = ["auto"]   # each one that pf finds; or name them: "antigravity", "claude", "codex", "grok", "hermes", "pi"
+profiles = []          # the names of added profiles, such as "work"
 t3 = false             # add the plugin also where T3 Code runs Antigravity
 
 [instructions]

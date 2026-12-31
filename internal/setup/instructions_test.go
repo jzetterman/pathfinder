@@ -40,7 +40,7 @@ func TestInstructionsFollowSettings(t *testing.T) {
 		{change: func(c *config.Config) { c.Guard.Root = config.RootPkexec }, in: "Use `pkexec`, never `sudo`."},
 		{change: func(c *config.Config) { c.Guard.Root = config.RootBlock }, out: "- Before you run anything as root", in: "- Never run anything as root."},
 		{change: func(c *config.Config) { c.Models = config.Models{Hard: "none", Review: "none", Quick: "auto"} }, untouched: true},
-		{change: func(c *config.Config) { c.Models = config.Models{Hard: "none", Review: "none", Quick: "none"} }, out: ModelsFile},
+		{change: func(c *config.Config) { c.Models = config.Models{Hard: "none", Review: "none", Quick: "none"} }, out: ModelsFile(config.Config{})},
 	} {
 		cfg := config.Default()
 		c.change(&cfg)

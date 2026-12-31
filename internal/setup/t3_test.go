@@ -43,7 +43,7 @@ func t3Plugins(t *testing.T, dir string) map[string]content {
 }
 
 func TestT3(t *testing.T) {
-	want := called("antigravity").shipped("", extension, "unslop")
+	want := called("antigravity", "").shipped("", extension, "unslop")
 	if want["skills/unslop/SKILL.md"] == "" || want["hooks.json"] != antigravityHooks {
 		t.Fatal(slices.Sorted(maps.Keys(want)))
 	}

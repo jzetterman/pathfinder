@@ -43,13 +43,14 @@ type grok struct {
 
 func grokNow(home string, cfg config.Config) grok {
 	g := grok{reads: map[string]bool{}, gets: map[string]bool{}}
-	if !called("grok").chosen(home, cfg) {
+	h := called("grok", cfg.Profile, cfg.Profiles...)
+	if cfg.Profile != "" || !h.chosen(home, cfg) { // what is in ~/.claude is for the default profile
 		return g
 	}
 	var settings struct {
 		Compat struct{ Claude map[string]any }
 	}
-	text, _, _, err := edit.Read(filepath.Join(called("grok").root(home), "config.toml"))
+	text, _, _, err := edit.Read(filepath.Join(h.root(home), "config.toml"))
 	g.broken = err != nil || toml.Unmarshal([]byte(text), &settings) != nil
 	for _, cell := range []string{hookCell, ruleCell, skillCell} {
 		value, set := settings.Compat.Claude[cell]
@@ -70,7 +71,7 @@ func (g grok) has(home string, d doc, stays func(path string, d doc, part string
 	if d.name != "grok" || !g.reads[d.cell()] {
 		return false
 	}
-	theirs := doc{called("claude"), d.block}
+	theirs := doc{called("claude", ""), d.block}
 	name, part := theirs.hooks, "" // any of the hooks
 	if d.block {
 		name, part = theirs.rules, block
@@ -80,11 +81,12 @@ func (g grok) has(home string, d doc, stays func(path string, d doc, part string
 }
 
 // file tells the user in the plan what Grok gets without a change of pf's.
-func (g grok) file(home string) *File {
-	f := File{Harness: "grok", Title: called("grok").title, Path: filepath.Join(home, claudeFolder)}
+func (g grok) file(home string, cfg config.Config) *File {
+	h := called("grok", "", cfg.Profiles...)
+	f := File{Harness: "grok", Title: h.title, Path: filepath.Join(home, claudeFolder)}
 	f.Target = f.Path
 	if g.broken {
-		f.Path = filepath.Join(called("grok").root(home), "config.toml")
+		f.Path = filepath.Join(h.root(home), "config.toml")
 		f.Target, f.Hint = f.Path, "it is not valid. Until you fix it, Grok reads nothing of Claude Code's. After that, run `pf apply` again"
 		return &f
 	}

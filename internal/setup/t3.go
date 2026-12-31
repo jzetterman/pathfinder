@@ -69,11 +69,19 @@ func t3Accounts(home string) (names []string) {
 
 // t3Skills gives the skills for the plugin there: those that pf has for the harness, and not one that the user
 // changed, took out or has their own of.
-func (h harness) t3Skills(home string, cfg config.Config, files Notes, notes skillNotes) (names []string) {
-	f, _ := h.planSkills(home, "", shelf{dirs: h.skillDirs(home), names: skillsOn(home, cfg)}, cfg, files, maps.Clone(notes), map[string]State{}, grok{})
-	for _, p := range f.Parts {
-		if (p.State == Add || p.State == Update || p.State == Present) && !taken(h.skillDirs(home)[1:], p.Name) {
-			names = append(names, p.Name)
+func (p *planner) t3Skills(h harness, cfg config.Config) (names []string) {
+	try := *p // it only looks
+	try.only = ""
+	for _, shelf := range h.shelves(p.home, skillsOn(p.home, cfg), p.common) {
+		if slices.Contains(shelf.names, extension) {
+			continue
+		}
+		try.skills, try.states = maps.Clone(p.skills), map[string]State{}
+		f, _ := try.planSkills(h, shelf, cfg, grok{})
+		for _, part := range f.Parts {
+			if (part.State == Add || part.State == Update || part.State == Present) && !p.taken(shelf.dirs[1:], part.Name) {
+				names = append(names, part.Name)
+			}
 		}
 	}
 	return names

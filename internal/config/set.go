@@ -24,6 +24,9 @@ func fields(c *Config) (out []field) {
 	walk = func(prefix string, v reflect.Value) {
 		for i := range v.NumField() {
 			key := prefix + v.Type().Field(i).Tag.Get("toml")
+			if key == "-" { // not in the file
+				continue
+			}
 			if v.Field(i).Kind() == reflect.Struct {
 				walk(key+".", v.Field(i))
 			} else {
@@ -132,7 +135,7 @@ func literal(v reflect.Value) string {
 // Set gives the text of a settings file with one setting changed. The rest of the text,
 // comments too, stays as it is. A list takes its items with commas between them.
 func Set(text, key, value string) (string, error) {
-	before, had, err := parse([]byte(text))
+	before, had, err := parse(Default(), []byte(text))
 	if err != nil {
 		return "", fmt.Errorf("fix the file first: %w", err)
 	}
@@ -164,7 +167,7 @@ func Set(text, key, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	after, wrong, err := parse([]byte(out))
+	after, wrong, err := parse(Default(), []byte(out))
 	for _, w := range wrong {
 		if !slices.Contains(had, w) {
 			return "", errors.New(w)

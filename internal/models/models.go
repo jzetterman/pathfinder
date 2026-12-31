@@ -48,6 +48,7 @@ type Report struct {
 	picks   map[string]Pick
 	lists   []*list
 	guard   config.Guard
+	profile string // "" is the default one
 }
 
 // memory is what pf keeps between two updates.
@@ -58,10 +59,38 @@ type memory struct {
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
 
-// Picked reports whether pf picked the models before.
-func Picked(home string) bool {
-	_, err := os.Stat(state(home, "models.json"))
+// file gives the name of a profile's file with this ending. That of an added one is in a folder, see setup.ModelsFile.
+func file(profile, ending string) string {
+	if profile == "" {
+		return "models" + ending
+	}
+	return filepath.Join("models", profile+ending)
+}
+
+// Picked reports whether pf picked the models of a profile before.
+func Picked(home, profile string) bool {
+	_, err := os.Stat(state(home, file(profile, ".json")))
 	return err == nil
+}
+
+// Drop removes the picks of each added profile that is not in the list. The caller holds the lock.
+func Drop(home string, profiles []string) {
+	there, _ := os.ReadDir(state(home, "models"))
+	for _, d := range there {
+		name, ending, _ := strings.Cut(d.Name(), ".")
+		if (ending == "md" || ending == "json") && !slices.Contains(profiles, name) {
+			_ = edit.Remove(state(home, filepath.Join("models", d.Name()))) // the next run tries again
+		}
+	}
+	_ = edit.Remove(state(home, "models")) // fails when something is in it
+}
+
+// set is the command that changes a setting of the profile.
+func (r *Report) set() string {
+	if r.profile == "" {
+		return "pf config set"
+	}
+	return "pf config set --profile " + r.profile
 }
 
 // Update picks the model for each job, and saves the picks if they changed. The caller holds the lock.
@@ -107,14 +136,14 @@ func (r *Report) Choices() (all []string) {
 
 // Preview picks the models as Update would, and saves nothing.
 func Preview(home string, cfg config.Config) *Report {
-	r := &Report{picks: map[string]Pick{}, guard: cfg.Guard}
+	r := &Report{picks: map[string]Pick{}, guard: cfg.Guard, profile: cfg.Profile}
 	for _, place := range setup.Places(home, cfg) {
 		if slices.Contains(config.ModelHarnesses, place.Name) {
 			r.lists = append(r.lists, read(home, place))
 		}
 	}
 	var old memory
-	if data, err := os.ReadFile(state(home, "models.json")); err == nil {
+	if data, err := os.ReadFile(state(home, file(r.profile, ".json"))); err == nil {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
 	for _, job := range cfg.Models.Jobs() {
@@ -132,9 +161,9 @@ func Preview(home string, cfg config.Config) *Report {
 	r.Changed = len(r.moves)+len(r.fresh) > 0
 	data, _ := json.MarshalIndent(memory{r.picks, seen}, "", "  ") // plain text and lists always encode
 	// The memory goes last. If the other write fails, the next update has the same news.
-	r.files = [][2]string{{"models.md", r.markdown()}, {"models.json", string(data) + "\n"}}
-	now, err := os.ReadFile(state(home, "models.md"))
-	r.Stale = string(now) != r.markdown() && (err == nil || Picked(home)) // for a first pick, there is Changed
+	r.files = [][2]string{{file(r.profile, ".md"), r.markdown()}, {file(r.profile, ".json"), string(data) + "\n"}}
+	now, err := os.ReadFile(state(home, file(r.profile, ".md")))
+	r.Stale = string(now) != r.markdown() && (err == nil || Picked(home, r.profile)) // for a first pick, there is Changed
 	return r
 }
 
@@ -152,7 +181,7 @@ func (r *Report) move(job string, p, last Pick) string {
 	if m := l.entry(last.Model); m == nil || l.bars(*m, last.Effort) != "" || r.guard.Banned(m.id) {
 		return text
 	}
-	return fmt.Sprintf("%s To go back: pf config set models.%s \"%s\"", text, job,
+	return fmt.Sprintf("%s To go back: %s models.%s \"%s\"", text, r.set(), job,
 		strings.TrimSpace(last.Harness+"/"+last.Model+" "+last.Effort))
 }
 
@@ -178,8 +207,8 @@ func (r *Report) families(old map[string][]string) map[string][]string {
 			}
 			seen[name] = append(seen[name], family)
 			if i := slices.IndexFunc(allowed, func(a string) bool { return strings.HasPrefix(a, family+" ") }); known && i >= 0 {
-				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: pf config set models.hard %s/%s",
-					l.place.Title, allowed[i], name, family))
+				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: %s models.hard %s/%s",
+					l.place.Title, allowed[i], r.set(), name, family))
 			}
 		}
 	}
@@ -378,7 +407,7 @@ func (r *Report) String() string {
 		}
 		fmt.Fprintf(&b, "  %s: %s (list of %s)\n", l.place.Name, strings.Join(l.families(r.guard), ", "), l.saved.Local().Format("2006-01-02 15:04"))
 	}
-	b.WriteString("\nTo change one: pf config set models.review \"claude/opus high\"\n")
+	b.WriteString("\nTo change one: " + r.set() + " models.review \"claude/opus high\"\n")
 	return b.String()
 }
 
@@ -386,7 +415,7 @@ func (r *Report) String() string {
 func (r *Report) markdown() string {
 	var b strings.Builder
 	b.WriteString("# Models for work that you hand to another agent\n\n" +
-		"`pf` writes this file. To change a job: `pf config set models.review \"claude/opus high\"`.\n\n" +
+		"`pf` writes this file. To change a job: `" + r.set() + " models.review \"claude/opus high\"`.\n\n" +
 		"| Job | Harness | Model | Effort |\n|---|---|---|---|\n")
 	var off strings.Builder
 	for _, name := range r.jobs {

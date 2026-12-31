@@ -90,7 +90,7 @@ func (h harness) shipped(home, name string, skills ...string) content {
 	case name == extension:
 		return content{"index.ts": piExtension}
 	}
-	if own := ownSkill(home, name); own != nil {
+	if own := ownSkill(home, h.profile, name); own != nil {
 		return own
 	}
 	files := content{}
@@ -173,6 +173,7 @@ func look(dir string) (content, error) {
 // skillNote is a skill that pf has put in a folder.
 type skillNote struct {
 	Harness string   `json:"harness"`
+	Profile string   `json:"profile,omitempty"` // of the first one that wanted it
 	Name    string   `json:"name"`
 	Files   content  `json:"files"`
 	Folders []string `json:"folders,omitempty"` // those above the skill that pf made, the deepest first
@@ -230,6 +231,7 @@ func (n skillNotes) made(dir string, notes Notes) (folders []string) {
 // skillChange is what a run does to one skill.
 type skillChange struct {
 	Harness    string     `json:"harness"`
+	Profile    string     `json:"profile,omitempty"`
 	Name       string     `json:"name"`
 	Target     string     `json:"target"` // its real folder
 	Folders    []string   `json:"folders,omitempty"`
@@ -292,8 +294,8 @@ func (c skillChange) on(home string) (now content, state State) {
 // skillDirs gives the folders in which a harness looks for a user's skills. pf writes to the first one.
 func (h harness) skillDirs(home string) []string {
 	own := filepath.Join(h.root(home), "skills")
-	if h.name != "claude" && h.name != "hermes" { // the other ones read the shared folder too, and Codex's documentation names only that one
-		return []string{filepath.Join(home, ".agents/skills"), own}
+	if h.shares() { // these read the shared folder too, and Codex's documentation names only that one
+		return []string{filepath.Join(home, sharedSkills), own}
 	}
 	return []string{own}
 }
@@ -307,19 +309,31 @@ type shelf struct {
 	with []string // the skills in the extension
 }
 
-// shelves gives the places of a harness, for these skills.
-func (h harness) shelves(home string, skills []string) (all []shelf) {
+// shelves gives the places of a harness, for these skills. common tells which of them can go in the shared folder; nil is all.
+// The others go in the harness's own folder.
+func (h harness) shelves(home string, skills []string, common func(name string) bool) (all []shelf) {
 	if dir := h.extensionDir(home); dir != "" {
 		all = append(all, shelf{dirs: []string{filepath.Dir(dir)}, names: []string{extension}})
 	}
-	return append(all, shelf{dirs: h.skillDirs(home), names: skills})
+	dirs := h.skillDirs(home)
+	if !h.shares() || common == nil {
+		return append(all, shelf{dirs: dirs, names: skills})
+	}
+	var shared, own []string
+	for _, name := range skills {
+		if common(name) {
+			shared = append(shared, name)
+		} else {
+			own = append(own, name)
+		}
+	}
+	return append(all, shelf{dirs: dirs, names: shared}, shelf{dirs: []string{dirs[1], dirs[0]}, names: own})
 }
 
-// planSkills works out the changes that give a harness the folders of a shelf. only is the one part
-// to put back, or "". done has what the run does with each folder so far.
-func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, files Notes, notes skillNotes, done map[string]State, grok grok) (f File, changes []skillChange) {
-	dirs := shelf.dirs
-	f = File{Harness: h.name, Title: h.title, Path: dirs[0]}
+// planSkills works out the changes that give a harness the folders of a shelf.
+func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok grok) (f File, changes []skillChange) {
+	home, only, notes, done, dirs := p.home, p.only, p.skills, p.states, shelf.dirs
+	f = File{Harness: h.name, Title: h.title, Profile: h.profile, Path: dirs[0]}
 	if shelf.t3 {
 		f.Title += inT3
 	}
@@ -330,8 +344,13 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 	}
 	_, err = os.Stat(filepath.Dir(f.Target))
 	anew := errors.Is(err, fs.ErrNotExist) // the user deleted all that the harness had
+	var mixed []string
 	for _, name := range shelf.names {
-		if only != "" && only != h.name+"/"+name {
+		if only != "" && only != h.id()+"/"+name {
+			continue
+		}
+		if !shelf.t3 && name != extension && p.mixes(h, f.Target, name) {
+			mixed = append(mixed, name)
 			continue
 		}
 		at := filepath.Join(f.Target, name)
@@ -344,7 +363,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 		if theirs, err := edit.Real(filepath.Join(home, claudeFolder, "skills", name)); h.name == "grok" && grok.reads[skillCell] &&
 			err == nil && theirs != at { // one in the shared folder would hide this one, also the user's own
 			_, shared := done[at]
-			there, ours := notes.stays(theirs, name, home, cfg, done)
+			there, ours := p.stays(theirs, name)
 			if there && ours {
 				if grok.gets[skillCell] = true; !shared {
 					done[at] = Covered
@@ -368,6 +387,9 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			continue
 		}
 		note, want := notes[at], h.shipped(home, name, shelf.with...)
+		// What is in a folder of an added profile without a note is the user's, also if it is the same as pf's. So is what is in
+		// a harness's own folder next to the shared one.
+		own := h.profile != "" || h.shares() && !shelf.t3 && name != extension && !p.sharedAt(f.Target)
 		now, err := look(at)
 		state := Changed
 		switch {
@@ -375,7 +397,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			state = Odd
 		case err != nil:
 			state = Taken
-		case now == nil && note == nil && taken(dirs[1:], name):
+		case now == nil && note == nil && p.taken(dirs[1:], name):
 			state = Taken
 		case now == nil && (note == nil || anew || only != "" || shelf.t3): // that folder is T3 Code's, which can make it anew
 			state = Add
@@ -385,7 +407,7 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			state = Gone
 		case now.same(want):
 			state = Present
-		case note != nil && note.Files.same(now) || note == nil && notes.wrote(name, now) || only != "" && note != nil:
+		case note != nil && note.Files.same(now) || note == nil && !own && notes.wrote(name, now) || only != "" && note != nil:
 			state = Update
 		case note == nil:
 			state = Taken
@@ -404,17 +426,20 @@ func (h harness) planSkills(home, only string, shelf shelf, cfg config.Config, f
 			left := fmt.Sprintf("the plugin can hold %d files, all of them text, so it goes without: %s", maxPlugin, strings.Join(out, ", "))
 			f.Hint = strings.TrimSuffix(left+"\n  note: "+f.Hint, "\n  note: ")
 		}
-		after := &skillNote{h.name, name, want, notes.made(at, files), shelf.t3}
+		after := &skillNote{h.name, h.profile, name, want, notes.made(at, p.old), shelf.t3}
 		switch state {
 		case Add, Update:
-			changes = append(changes, skillChange{h.name, name, at, after.Folders, now, want, scripts(at, now), note, after})
+			changes = append(changes, skillChange{h.name, h.profile, name, at, after.Folders, now, want, scripts(at, now), note, after})
 		case Present:
-			if want[linked] == "" || note != nil && note.Files.same(want) {
+			if note != nil && note.Files.same(want) || want[linked] == "" && (note != nil || !own) {
 				notes[at] = after
-			} else { // the user made this very link
+			} else { // the user made this very link, or brought this very skill
 				delete(notes, at)
 			}
 		}
+	}
+	if len(mixed) > 0 {
+		f.Hint = "through a link, this is also a folder of another profile. So pf leaves out what that one does not have: " + strings.Join(mixed, ", ")
 	}
 	return f, changes
 }
@@ -429,49 +454,37 @@ func scripts(dir string, files content) (names []string) {
 	return names
 }
 
-// taken reports whether one of the folders has something with the skill's name.
-func taken(dirs []string, name string) bool {
-	return slices.ContainsFunc(dirs, func(dir string) bool {
-		_, err := os.Lstat(filepath.Join(dir, name))
-		return err == nil
-	})
-}
-
 // takeOutSkill works out the change that takes a skill out.
 func takeOutSkill(home, at string, note *skillNote) (c skillChange, state State) {
-	c = skillChange{Harness: note.Harness, Name: note.Name, Target: at, Folders: note.Folders, Before: note.Files, NoteBefore: note}
+	c = skillChange{Harness: note.Harness, Profile: note.Profile, Name: note.Name, Target: at, Folders: note.Folders, Before: note.Files, NoteBefore: note}
 	_, state = c.on(home)
 	return c, state
 }
 
-// wanted reports whether the settings still name the skill and its harness. An extension is always on, but for T3 Code.
-func (note *skillNote) wanted(home string, cfg config.Config) bool {
-	return (cfg.T3 || !note.T3) && (note.Name == extension || slices.Contains(skillsOn(home, cfg), note.Name)) && (slices.Contains(cfg.Harnesses, config.Auto) || called(note.Harness).chosen(home, cfg))
-}
-
 // stays reports whether a folder has a skill after the run, and whether that is pf's, or was before the user changed
 // it or took it out. done has what the run does with it, if the plan for its harness came first.
-func (n skillNotes) stays(at, name, home string, cfg config.Config, done map[string]State) (there, ours bool) {
-	if _, handled := done[at]; handled {
+func (p *planner) stays(at, name string) (there, ours bool) {
+	if _, handled := p.states[at]; handled {
 		return true, true
 	}
-	if note := n[at]; note != nil && !note.wanted(home, cfg) {
-		if _, state := takeOutSkill(home, at, note); state == TakeOut {
+	note := p.skills[at]
+	if note != nil && !p.wants(at, note) {
+		if _, state := takeOutSkill(p.home, at, note); state == TakeOut {
 			return false, true
 		}
 	}
 	now, err := look(at)
-	return now != nil || err != nil, n[at] != nil || now != nil && now.same(called("claude").shipped(home, name))
+	return now != nil || err != nil, note != nil || now != nil && now.same(called("claude", "").shipped(p.home, name))
 }
 
-// dropSkills works out how to take out the skills that the settings do not name any more, and adds
-// them to files.
-func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]State, files []File) ([]File, []skillChange) {
+// dropSkills works out how to take out the skills that the settings do not name any more.
+func (p *planner) dropSkills() {
+	home, n, done := p.home, p.skills, p.states
 	var changes []skillChange
 	for _, at := range slices.Sorted(maps.Keys(n)) {
 		note := n[at]
 		plan, handled := done[at]
-		if plan != Covered && (handled || note.wanted(home, cfg)) {
+		if plan != Covered && (handled || p.wants(at, note)) {
 			continue
 		}
 		c, state := takeOutSkill(home, at, note)
@@ -484,7 +497,7 @@ func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]S
 			delete(n, at)
 		}
 		if state != Out {
-			files = group(files, c, state)
+			p.files = group(p.files, c, state)
 		}
 	}
 	// A folder stays while another skill has a note for it. Without the folder, one that the user
@@ -497,26 +510,16 @@ func (n skillNotes) dropSkills(home string, cfg config.Config, done map[string]S
 			}
 		}
 	}
-	return files, changes
-}
-
-// called gives the harness with this name, or one with only the name.
-func called(name string) harness {
-	for _, h := range harnesses {
-		if h.name == name {
-			return h
-		}
-	}
-	return harness{name: name, title: name}
+	p.record.Skills = append(p.record.Skills, changes...)
 }
 
 // group adds a skill to the entry of its folder.
 func group(files []File, c skillChange, state State) []File {
 	dir := filepath.Dir(c.Target)
-	at := slices.IndexFunc(files, func(f File) bool { return f.Harness == c.Harness && f.Target == dir })
+	at := slices.IndexFunc(files, func(f File) bool { return f.Harness == c.Harness && f.Profile == c.Profile && f.Target == dir })
 	if at < 0 {
 		at = len(files)
-		files = append(files, File{Harness: c.Harness, Title: called(c.Harness).title, Path: dir, Target: dir})
+		files = append(files, File{Harness: c.Harness, Title: called(c.Harness, c.Profile).title, Profile: c.Profile, Path: dir, Target: dir})
 		if note := cmp.Or(c.NoteBefore, c.NoteAfter); note != nil && note.T3 {
 			files[at].Title += inT3
 		}

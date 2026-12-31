@@ -321,3 +321,17 @@ func TestGrokSwitches(t *testing.T) {
 		t.Errorf("got\n%s", j.Text)
 	}
 }
+
+// TestGrokFolderGoes: pf made ~/.grok and a folder in it, and takes out both.
+func TestGrokFolderGoes(t *testing.T) {
+	cfg := only("grok", "unslop")
+	cfg.Instructions.Enabled = true
+	dir := home(t, nil)
+	before := tree(t, dir)
+	apply(t, dir, cfg, "")
+	uninstall(t, dir)
+	same(t, "out", tree(t, dir), before)
+	apply(t, dir, cfg, "")
+	undo(t, dir)
+	same(t, "undone", tree(t, dir), before)
+}

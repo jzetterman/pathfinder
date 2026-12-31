@@ -21,8 +21,8 @@ import (
 	"github.com/jzetterman/pathfinder/internal/wsl"
 )
 
-// harness is a coding agent and the files that pf adds to.
-type harness struct {
+// tool is a coding agent and the files that pf adds to.
+type tool struct {
 	name, title string
 	program     string
 	folder      string // under the home folder
@@ -33,8 +33,8 @@ type harness struct {
 	instead     string // a file that it reads in place of rules, when that one is there
 }
 
-// harnesses are in the order in which pf plans for them. Grok goes last, since what it needs depends on the others.
-var harnesses = []harness{
+// tools are in the order in which pf plans for them. Grok goes last, since what it needs depends on the others.
+var tools = []tool{
 	{"claude", "Claude Code", "claude", ".claude", "CLAUDE_CONFIG_DIR", "settings.json", "", "CLAUDE.md", ""},
 	{"codex", "Codex", "codex", ".codex", "CODEX_HOME", "hooks.json", "", "AGENTS.md", "AGENTS.override.md"},
 	{"pi", "Pi", "pi", ".pi/agent", "PI_CODING_AGENT_DIR", "", "extensions", "AGENTS.md", "AGENTS.override.md"},
@@ -43,15 +43,25 @@ var harnesses = []harness{
 	{"grok", "Grok", "grok", ".grok", "GROK_HOME", "hooks/pathfinder.json", "", "AGENTS.md", ""},      // see grok.go
 }
 
+// root is the folder of the harness in its profile. An added profile has its name after that of the usual folder. For the
+// default one the harness's variable counts, but in a session of another profile it names that one's folder.
 func (h harness) root(home string) string {
+	usual := filepath.Join(home, h.folder)
+	if h.profile != "" {
+		return usual + "-" + h.profile
+	}
 	dir := os.Getenv(h.folderVar)
 	if rest, ok := strings.CutPrefix(dir, "~/"); ok && h.extensions != "" { // Pi and Hermes read the ~ themselves
 		dir = filepath.Join(home, rest)
 	}
-	if filepath.IsAbs(dir) {
+	if filepath.IsAbs(dir) && !slices.ContainsFunc(h.others, func(name string) bool {
+		one, err := edit.Real(filepath.Clean(dir))
+		other, _ := edit.Real(usual + "-" + name) // the folder can be missing
+		return err == nil && one == other || sameFile(dir, other)
+	}) {
 		return dir
 	}
-	return filepath.Join(home, h.folder)
+	return usual
 }
 
 // found reports whether this machine has the harness.
@@ -63,6 +73,9 @@ func (h harness) found(home string) bool {
 		if on, _ := h.t3On(home); on || len(t3Accounts(home)) > 0 {
 			return true
 		}
+	}
+	if h.profile != "" && called(h.name, "", h.others...).found(home) { // the same program
+		return true
 	}
 	_, err := wsl.LookPath(h.program)
 	return err == nil
@@ -79,8 +92,8 @@ type doc struct {
 	block bool
 }
 
-// docs lists the files of every harness.
-func docs() (all []doc) {
+// docs lists the files of these harnesses.
+func docs(harnesses []harness) (all []doc) {
 	for _, h := range harnesses {
 		if h.hooks != "" {
 			all = append(all, doc{h, false})
@@ -104,11 +117,7 @@ func (d doc) chosen(home string, cfg config.Config) bool {
 
 // of gives the file of the same kind that belongs to the note's harness.
 func (d doc) of(note *Note) doc {
-	for _, h := range harnesses {
-		if h.name == note.Harness {
-			d.harness = h
-		}
-	}
+	d.harness = called(note.Harness, note.Profile, d.others...)
 	return d
 }
 
@@ -117,14 +126,15 @@ type Place struct {
 	Name, Title string
 	Program     string
 	Folder      string
-	Found       bool // it is on this machine
-	Chosen      bool // pf sets it up
+	Variable    string // it names the folder for the program, or is ""
+	Found       bool   // it is on this machine
+	Chosen      bool   // pf sets it up
 }
 
-// Places gives every harness that pf knows.
+// Places gives every harness that the profile of these settings can have.
 func Places(home string, cfg config.Config) (all []Place) {
-	for _, h := range harnesses {
-		all = append(all, Place{h.name, h.title, h.program, h.root(home), h.found(home), h.chosen(home, cfg)})
+	for _, h := range in(cfg) {
+		all = append(all, Place{h.name, h.title, h.program, h.root(home), h.folderVar, h.found(home), h.chosen(home, cfg)})
 	}
 	return all
 }
@@ -212,6 +222,7 @@ type Part struct {
 // File is what a job does with one file, or with the skills or extensions in one folder.
 type File struct {
 	Harness, Title string
+	Profile        string // "" is the default one
 	Path           string
 	Target         string // the real file, when Path is a link or goes through one
 	New            bool
@@ -222,6 +233,9 @@ type File struct {
 	Hint           string // what else the user should know
 	Err            error  // why pf leaves the file alone
 }
+
+// id is the name of the harness in its profile, for a part such as claude-work/stop.
+func (f File) id() string { return called(f.Harness, f.Profile).id() }
 
 // empty is what stays of a file that held only parts of ours, and that pf did not make.
 func empty(block bool) *string {
@@ -262,6 +276,14 @@ func hookCommand(hook, harness string) string {
 	return Program + " hook " + hook + " --agent " + harness
 }
 
+// call is the command with which the harness runs a hook. That of an added profile names it, so the hook uses its settings.
+func (h harness) call(hook string) string {
+	if h.profile != "" {
+		return hookCommand(hook, h.name) + " --profile " + h.profile
+	}
+	return hookCommand(hook, h.name)
+}
+
 // want is a hook as this pf writes it: the one at place i in hooks.
 func (h harness) want(i int) *Hook {
 	hook := hooks[i]
@@ -269,14 +291,14 @@ func (h harness) want(i int) *Hook {
 	if h.name == "codex" { // Grok also reads Claude Code's hooks, and reports this field as an error in each session
 		status = "pathfinder: " + hook.status
 	}
-	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command", hookCommand(hook.name, h.name), hook.timeout, status}}})
+	group, _ := json.Marshal(hookGroup{hook.matcher, []command{{"command", h.call(hook.name), hook.timeout, status}}})
 	return &Hook{hook.event, group}
 }
 
 // plan works out the changes that give one file our parts. only is the one part to put
 // back, or "". notes are those from the last run.
 func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c change) {
-	f = File{Harness: h.name, Title: h.title, Path: h.path(home)}
+	f = File{Harness: h.name, Title: h.title, Profile: h.profile, Path: h.path(home)}
 	before, target, exists, err := edit.Read(f.Path)
 	if err == nil {
 		err = valid(before, h.name, h.block)
@@ -293,12 +315,12 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	}
 	old := notes.at(h, f.Path, target)
 	if old == nil {
-		if old = (&Note{Harness: h.name, Block: h.block}); exists { // pf did not make this file, so it stays when the hooks go
+		if old = (&Note{Harness: h.name, Profile: h.profile, Block: h.block}); exists { // pf did not make this file, so it stays when the hooks go
 			old.Without = empty(h.block)
 		}
 	}
 	after := before
-	note := &Note{Harness: h.name, Block: h.block, Target: target, With: &after, Hooks: map[string]*Hook{}}
+	note := &Note{Harness: h.name, Profile: h.profile, Block: h.block, Target: target, With: &after, Hooks: map[string]*Hook{}}
 	maps.Copy(note.Hooks, old.Hooks)
 	_, folderErr := os.Stat(filepath.Dir(target))
 	var theirs []string // hooks that the user changed, and that --overwrite replaces
@@ -317,9 +339,9 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 		case want.same(now):
 			state = Present
 			note.Hooks[hook.name] = now
-		case only == h.name+"/"+hook.name && now != nil:
+		case only == h.id()+"/"+hook.name && now != nil:
 			state = Update
-		case only == h.name+"/"+hook.name:
+		case only == h.id()+"/"+hook.name:
 			state = Add
 		// To take the text out, a user can delete the file. Without the folder, the harness starts anew.
 		case now == nil && (wrote == nil || !exists && (!h.block || folderErr != nil) || old.Unsure):
@@ -329,7 +351,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 		case now.same(wrote):
 			state = Update
 		}
-		if only != "" && only != h.name+"/"+hook.name && (state == Add || state == Update) {
+		if only != "" && only != h.id()+"/"+hook.name && (state == Add || state == Update) {
 			continue // --overwrite does nothing else
 		}
 		if state == Add || state == Update {
@@ -344,7 +366,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 		}
 		f.Parts = append(f.Parts, Part{hook.name, state})
 	}
-	c.Harness, c.Block, c.Path, c.Target, c.After = h.name, h.block, f.Path, target, &after
+	c.Harness, c.Profile, c.Block, c.Path, c.Target, c.After = h.name, h.profile, h.block, f.Path, target, &after
 	if exists {
 		c.Before = &before
 	}
@@ -378,18 +400,18 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 // takeOut works out the change that takes our parts out of a file. note is nil when pf has
 // none for it. Then pf cannot know whether it made the file, so the file stays.
 func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
-	f = File{Harness: h.name, Title: h.title, Path: path}
+	f = File{Harness: h.name, Title: h.title, Profile: h.profile, Path: path}
 	before, target, exists, err := edit.Read(path)
 	f.Target, f.Err = target, err
 	if err != nil {
 		return f, c
 	}
-	c = change{Harness: h.name, Block: h.block, Path: path, Target: target, NoteBefore: note}
+	c = change{Harness: h.name, Profile: h.profile, Block: h.block, Path: path, Target: target, NoteBefore: note}
 	if exists {
 		c.Before = &before
 	}
 	if note == nil {
-		note = &Note{Harness: h.name, Block: h.block, Without: empty(h.block)}
+		note = &Note{Harness: h.name, Profile: h.profile, Block: h.block, Without: empty(h.block)}
 	}
 	now, err := note.now(wants, c.Before)
 	if err != nil {
@@ -471,7 +493,7 @@ func show(home string, files []File, hint bool) (text, unchanged string) {
 			}
 			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
 			if hint && !f.Out && !f.Twice && (p.State == Changed || p.State == Gone) {
-				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.Harness, p.Name)
+				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.id(), p.Name)
 			}
 		}
 		switch {

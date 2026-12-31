@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jzetterman/pathfinder/internal/config"
+
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
@@ -31,7 +33,15 @@ type trust struct {
 	Enabled *bool  `json:"enabled"`
 }
 
-func trustFile() string { return os.Getenv("HOME") + "/trust.json" }
+// codexFolder is the folder of the profile that Codex runs in.
+func codexFolder() string {
+	if folder := os.Getenv("CODEX_HOME"); folder != "" {
+		return folder
+	}
+	return os.Getenv("HOME") + "/.codex"
+}
+
+func trustFile() string { return codexFolder() + "/trust.json" }
 
 func loadTrust() map[string]trust {
 	all := map[string]trust{}
@@ -42,7 +52,7 @@ func loadTrust() map[string]trust {
 
 // codexHooks lists the hooks as Codex 0.180 does: the key has the place, and the hash has not.
 func codexHooks() (list []map[string]any) {
-	path := os.Getenv("HOME") + "/.codex/hooks.json"
+	path := codexFolder() + "/hooks.json"
 	var file struct {
 		Hooks map[string][]struct {
 			Matcher string
@@ -89,11 +99,11 @@ func fakeCodex() {
 		answer := map[string]any{"id": m.ID, "result": map[string]any{}}
 		switch m.Method {
 		case "initialize":
-			folder := os.Getenv("HOME") + "/.codex"
+			folder := codexFolder()
 			if mode == "elsewhere" {
 				folder = os.Getenv("HOME")
 			}
-			os.MkdirAll(folder, 0o755)
+			os.MkdirAll(folder+"/skills/.system", 0o755) // Codex has skills of its own, and puts them there when it starts
 			answer["result"] = map[string]any{"codexHome": folder}
 		case "initialized":
 			continue
@@ -101,6 +111,12 @@ func fakeCodex() {
 			fmt.Println(`{"method":"configWarning","params":{}}`)
 			fmt.Printf(`{"id":%v,"method":"a/request","params":{}}`+"\n", m.ID)
 			switch mode {
+			case "someone types": // a person changes the settings while pf waits for Codex
+				path := config.Path(os.Getenv("HOME"))
+				if text := readFile(path); !strings.Contains(text, "style") {
+					os.WriteFile(path, []byte(text+"[instructions]\nstyle = \"new\"\n"), 0o600)
+				}
+				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": codexHooks()}}}
 			case "one short":
 				some := slices.DeleteFunc(codexHooks(), func(h map[string]any) bool { return strings.Contains(h["command"].(string), "guard") })
 				answer["result"] = map[string]any{"data": []any{map[string]any{"hooks": some}}}
