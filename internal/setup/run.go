@@ -56,6 +56,8 @@ type record struct {
 
 	Settings []SettingsFile  `json:"settings,omitempty"` // that the run saves, before the files
 	Profiles *profilesChange `json:"profiles,omitempty"` // a run that adds or removes a profile
+	Saved    bool            `json:"saved,omitempty"`    // the settings are saved, so what is there now is the user's
+	Back     bool            `json:"back,omitempty"`     // the list of profiles is back, so that is the user's too
 
 	Program *programChange `json:"program,omitempty"` // an upgrade. It goes last
 }
@@ -89,26 +91,29 @@ type SettingsFile struct {
 	After  *string `json:"after"`
 }
 
-// save writes the settings of an apply. Of a file that the user has changed since, it changes only the list of profiles.
-func (r *record) save(home string, files []SettingsFile, do func(error) error) error {
-	for _, f := range files {
+// save writes the settings of an apply. In a file that the user has changed since, it can still change the list of profiles
+// when that is all. Otherwise the run stops here, since what it does to the harnesses goes with the settings.
+func (r *record) save(home string, do func(error) error) error {
+	for _, f := range r.Settings {
 		now, target, exists, err := edit.Read(f.Path)
 		if err != nil {
 			return err
 		}
-		text := f.After
 		if exists && equal(&now, f.After) {
 			continue
 		}
-		if there := (map[bool]*string{true: &now})[exists]; !equal(there, f.Before) || target != f.Target {
-			if r.Profiles == nil || f.Path != config.Path(home) {
-				continue
+		text := f.After
+		if exists != (f.Before != nil) || now != deref(f.Before) || target != f.Target {
+			ok := false
+			if r.Profiles != nil && f.Path == config.Path(home) {
+				before, _ := config.Parse(deref(f.Before))
+				after, _ := config.Parse(*f.After)
+				if before.Profiles = after.Profiles; before.String() == after.String() { // the run changes only the list
+					text, ok, _ = relist(f.Path, now, r.Profiles.Before, r.Profiles.After)
+				}
 			}
-			var ok bool
-			if text, ok, err = relist(f.Path, now, r.Profiles.Before, r.Profiles.After); err != nil {
-				return err
-			} else if !ok {
-				continue
+			if !ok {
+				return fmt.Errorf("%s changed, so pf cannot save the settings of this run. Undo it with `pf rollback`, and start again", f.Path)
 			}
 		}
 		if err := do(edit.Write(target, *text)); err != nil {
@@ -121,7 +126,7 @@ func (r *record) save(home string, files []SettingsFile, do func(error) error) e
 // back works out how a way back puts the list of profiles in the settings as it was. The other settings stay. ok is false
 // when there is nothing to put back, or the user has changed the list since.
 func (r *record) back(home string) (text *string, target string, ok bool, err error) {
-	if r.Profiles == nil {
+	if r.Profiles == nil || r.Back {
 		return nil, "", false, nil
 	}
 	path := config.Path(home)
@@ -851,7 +856,7 @@ func (j *Job) do() error {
 			r.Settings = j.Settings
 		}
 		if len(r.Files)+len(r.Skills) == 0 && r.Program == nil && r.Kind == Apply && (r.Profiles == nil || len(r.Settings) == 0) { // keep the last run for a rollback
-			if err := r.save(j.home, r.Settings, do); err != nil {
+			if err := r.save(j.home, do); err != nil {
 				return err
 			}
 			if !j.noted {
@@ -871,17 +876,39 @@ func (j *Job) do() error {
 	}
 	edit.Sweep(path(runFile))
 	if j.undo || r.Kind == Rollback {
+		if j.undo && r.Saved { // before the change, since the user can still finish the run, and that has to save them again
+			r.Saved = false
+			if err := do(save(path(runFile), r)); err != nil {
+				return err
+			}
+		}
 		text, target, ok, err := r.back(j.home)
 		if ok && text == nil {
 			err = do(edit.Remove(target))
 		} else if ok {
 			err = do(edit.Write(target, *text))
 		}
+		if r.Profiles != nil && !r.Back && err == nil {
+			r.Back = true
+			err = do(save(path(runFile), r))
+		}
 		if err != nil {
 			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
 		}
-	} else if err := r.save(j.home, r.Settings, do); err != nil {
-		return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+	} else if len(r.Settings) > 0 && !r.Saved {
+		if r.Back { // before the change, as above
+			r.Back = false
+			if err := do(save(path(runFile), r)); err != nil {
+				return err
+			}
+		}
+		if err := r.save(j.home, do); err != nil {
+			return err
+		}
+		r.Saved = true
+		if err := do(save(path(runFile), r)); err != nil {
+			return fmt.Errorf("%w. So %s", err, Ways(r.Kind))
+		}
 	}
 	for i, c := range r.Files {
 		edit.Sweep(c.Target)

@@ -127,6 +127,19 @@ func TestProfileBack(t *testing.T) {
 	tryAll(t, home, []try{{"profile remove work --yes", "", "Done.", ""}, {"config set profiles play", "", "set up", ""}, {"rollback --yes", "", "put back", ""}, {"config get profiles", "", "play\n", ""}})
 }
 
+// TestProfileModelsGo: a rollback of a profile takes its models too, also when pf has added nothing to a harness.
+func TestProfileModelsGo(t *testing.T) {
+	home := newHome(t, true)
+	tryAll(t, home, []try{{"config set harnesses ,", "", "", ""}, {"profile add work --yes", "", "Done.", ""}})
+	file := home + "/.local/state/pathfinder/models/work.md"
+	if readFile(file) == "" {
+		t.Error("no models")
+	}
+	if tryAll(t, home, []try{{"rollback --yes", "", "Done.", ""}}); readFile(file) != "" {
+		t.Error("the models are still there")
+	}
+}
+
 // TestProfileNoStart: an add that cannot save its record leaves nothing, so a rollback cannot take back an older run in its place.
 func TestProfileNoStart(t *testing.T) {
 	if os.Getuid() == 0 {

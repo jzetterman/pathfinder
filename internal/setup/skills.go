@@ -387,6 +387,8 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 			continue
 		}
 		note, want := notes[at], h.shipped(home, name, shelf.with...)
+		// Only this harness reads the folder, so what is there without a note is the user's, also if it is the same as pf's.
+		own := h.profile != "" && !p.sharedAt(f.Target) || h.shares() && !shelf.t3 && name != extension && !p.sharedAt(f.Target)
 		now, err := look(at)
 		state := Changed
 		switch {
@@ -404,7 +406,7 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 			state = Gone
 		case now.same(want):
 			state = Present
-		case note != nil && note.Files.same(now) || note == nil && notes.wrote(name, now) || only != "" && note != nil:
+		case note != nil && note.Files.same(now) || note == nil && !own && notes.wrote(name, now) || only != "" && note != nil:
 			state = Update
 		case note == nil:
 			state = Taken
@@ -428,10 +430,9 @@ func (p *planner) planSkills(h harness, shelf shelf, cfg config.Config, grok gro
 		case Add, Update:
 			changes = append(changes, skillChange{h.name, h.profile, name, at, after.Folders, now, want, scripts(at, now), note, after})
 		case Present:
-			own := h.profile != "" || h.shares() && !shelf.t3 && name != extension && !p.sharedAt(f.Target)
 			if note != nil && note.Files.same(want) || want[linked] == "" && (note != nil || !own) {
 				notes[at] = after
-			} else { // the user made this very link, or brought this very skill to a folder that only this harness reads
+			} else { // the user made this very link, or brought this very skill
 				delete(notes, at)
 			}
 		}

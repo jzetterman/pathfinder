@@ -307,6 +307,31 @@ func TestProfileOwnSkills(t *testing.T) {
 		t.Error("Codex has no skill")
 	}
 
+	// pf has the same skill in the default profile, and work has its own version for the copy that was there.
+	copied[".config/pathfinder/profiles/work/skills/unslop/SKILL.md"] = "work's"
+	delete(copied, ".config/pathfinder/config.toml")
+	dir = home(t, copied)
+	first, work = pair(only("codex", "unslop"))
+	work.Adopt = true
+	alone := first
+	alone.Profiles = nil
+	apply(t, dir, alone, "")
+	applyBoth(t, dir, first, work).has(t, string(Taken))
+	uninstall(t, dir)
+	if to := skillsAt(dir, ".codex-work/skills"); to[".codex-work/skills/unslop"] != "" || text(dir+"/.codex-work/skills/unslop/SKILL.md") != copied[".codex-work/skills/unslop/SKILL.md"] {
+		t.Error("the user's copy is gone", to)
+	}
+
+	// Claude Code does not read the shared folder, but a link can lead there.
+	dir = home(t, map[string]string{".config/pathfinder/profiles/work/skills/private/SKILL.md": "x", ".agents/skills/a/SKILL.md": "x", ".claude-work/a": ""})
+	os.Symlink("../.agents/skills", dir+"/.claude-work/skills")
+	first, work = pair(only("codex"))
+	work.Harnesses, work.Adopt = config.Names{"claude"}, true
+	applyBoth(t, dir, first, work)
+	if got := skillsAt(dir, ".agents/skills"); len(got) != 1 {
+		t.Error(got)
+	}
+
 	// Folders for skills that are links.
 	secret := map[string]string{".config/pathfinder/profiles/work/skills/private/SKILL.md": "x", ".agents/skills/a/SKILL.md": "x", ".claude/skills/a/SKILL.md": "x", ".claude-work/a": "", ".codex-work/a": ""}
 	dir = home(t, secret)
@@ -409,6 +434,23 @@ func TestStopWithSettings(t *testing.T) {
 				}
 			}
 		}
+		// Each way can stop, one after the other.
+		for n := 1; n < 7; n++ {
+			for m := 1; m < 5; m++ {
+				dir := start()
+				cut(t, 4, add(dir))
+				if cut(t, n, func() (*Job, error) { return Undo(dir) }); open(t, dir) == "" {
+					continue
+				}
+				cut(t, m, func() (*Job, error) { return Resume(dir) })
+				if open(t, dir) == "" {
+					t.Fatal("the run got to its end")
+				}
+				undo(t, dir)
+				undone(dir, fmt.Sprint("the way back stopped at ", n, ", then the run at ", m))
+			}
+		}
+
 		// The user changes the settings while the run is not finished.
 		dir = start()
 		cut(t, 1, add(dir))
@@ -416,6 +458,37 @@ func TestStopWithSettings(t *testing.T) {
 		resume(t, dir)
 		if got := now(dir); got.shared != "profiles = [\"work\"]\n\n# theirs\n" || got.hooks == "" {
 			t.Errorf("%q", got)
+		}
+		// The run cannot save them any more, and only a way back is left.
+		dir = start()
+		cut(t, 1, add(dir))
+		write(t, config.Path(dir), "profiles = [\"play\"]\n")
+		if j, err := Resume(dir); err != nil || j.Do() == nil || now(dir).hooks != "" || open(t, dir) != Apply {
+			t.Error("pf set up a profile that is not in the settings", err)
+		}
+		undo(t, dir)
+		if got := now(dir); got.shared != "profiles = [\"play\"]\n" || got.hooks != "" {
+			t.Errorf("%q", got)
+		}
+		// Once they are saved, a change is the user's.
+		dir = start()
+		cut(t, 6, add(dir))
+		write(t, config.Path(dir), list+"[skills]\nunslop = false\n")
+		if resume(t, dir); !strings.Contains(now(dir).shared, "unslop") || now(dir).hooks == "" {
+			t.Errorf("%q", now(dir))
+		}
+		// The same goes for the list, while a rollback waits for a file.
+		dir = start()
+		do(t, add(dir))
+		write(t, dir+"/"+workClaude, "{broken")
+		undo(t, dir)
+		write(t, config.Path(dir), list)
+		j, err := Undo(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Forget = true; j.Do() != nil || now(dir).shared != list {
+			t.Errorf("%q", now(dir))
 		}
 		for n, stopped := 1, true; stopped; n++ {
 			dir := start()
@@ -518,6 +591,14 @@ func TestProfileFromInside(t *testing.T) {
 		if text(dir+"/"+workClaude) != loose || text(dir+"/.claude-work/CLAUDE.md") != "" {
 			t.Error("the folder of the profile is now the default one's")
 		}
+	}
+
+	// It can also name the folder before that is there.
+	dir = home(t, nil)
+	t.Setenv("CLAUDE_CONFIG_DIR", dir+"/.claude-work")
+	first, work = pair(only("claude"))
+	if applyBoth(t, dir, first, work); !strings.Contains(text(dir+"/"+workClaude), "--profile work") {
+		t.Error("the profile's folder is the default one's")
 	}
 
 	// Before there was a profile, that was how to add pf to such a folder.

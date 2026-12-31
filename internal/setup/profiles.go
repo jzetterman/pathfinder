@@ -252,13 +252,18 @@ func (p *planner) mixes(h harness, folder, name string) bool {
 		real, err := edit.Real(filepath.Join(dir, skillFile))
 		return err == nil && filepath.Dir(real) == folder
 	}
+	same := func(cfg config.Config) bool {
+		return slices.Contains(skillsOn(p.home, cfg), name) && called(h.name, cfg.Profile).shipped(p.home, name).same(h.shipped(p.home, name))
+	}
 	if p.sharedAt(folder) {
-		return h.shares() && !p.common(name)
+		if h.shares() {
+			return !p.common(name)
+		}
+		return slices.ContainsFunc(p.all, func(cfg config.Config) bool { return !same(cfg) })
 	}
 	return slices.ContainsFunc(p.all, func(cfg config.Config) bool {
 		return cfg.Profile != h.profile && slices.ContainsFunc(in(cfg), func(other harness) bool {
-			return is(filepath.Join(other.root(p.home), "skills")) && !(other.chosen(p.home, cfg) &&
-				slices.Contains(skillsOn(p.home, cfg), name) && other.shipped(p.home, name).same(h.shipped(p.home, name)))
+			return is(filepath.Join(other.root(p.home), "skills")) && !(other.chosen(p.home, cfg) && same(cfg))
 		})
 	})
 }

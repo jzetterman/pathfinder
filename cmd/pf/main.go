@@ -668,6 +668,8 @@ func (c cli) do(run request) error {
 		if err := c.save(picks); err != nil { // what the plan showed, also if a harness has a newer one by now
 			fmt.Fprintf(c.log, "pf could not save the models: %v\nThen run `pf models`.\n", err)
 		}
+	} else if shared, err := config.Load(c.home); job.Profiles && err == nil && !setup.Applied(c.home) {
+		models.Drop(c.home, shared.Profiles)
 	} else if command == setup.Apply && (!now.Upgrades() || setup.Applied(c.home)) || job.Profiles && setup.Applied(c.home) {
 		if picks, err := c.models(""); err != nil {
 			fmt.Fprintf(c.log, "pf could not pick the models: %v\nThen run `pf models`.\n", err)
