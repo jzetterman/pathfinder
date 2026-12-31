@@ -15,7 +15,8 @@ func (g *guard) checkT3(e Event) string {
 	if !g.cfg.Profiles || g.profile == config.DefaultProfile && len(g.added) == 0 {
 		return ""
 	}
-	if server, ok := strings.CutPrefix(e.Tool, "mcp__"); ok && !strings.HasPrefix(server, "t3-code__") && !strings.HasPrefix(server, "t3_code__") {
+	// T3's own server has more than one name, such as t3-code and t3_code_direct.
+	if server, ok := strings.CutPrefix(e.Tool, "mcp__"); ok && !strings.HasPrefix(server, "t3-code") && !strings.HasPrefix(server, "t3_code") {
 		return ""
 	}
 	calls := []map[string]any{e.Input}
