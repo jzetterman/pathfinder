@@ -110,6 +110,19 @@ func TestBehindOp(t *testing.T) {
 	m.expect("allow", "npm run x -- sudo", "opx run -- sudo ls", "echo op run -- sudo ls")
 }
 
+// TestPathsOfOp: `op run` opens its files in its own folder, and not in that of the command it starts.
+func TestPathsOfOp(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[guard]\npaths = [\"~/repo/.env\", \"~/tools\"]\n")
+	m.write(m.repo+"/.env", "x")
+	m.write(m.repo+"/app/.env", "x")
+	m.write(m.home+"/tools/op-work", "x")
+	m.expect("deny", "op run --env-file .env -- git -C app status", "op run --env-file .env -- env -C app printenv A",
+		"cd app && op run --env-file ../.env -- ls", "env -C app op run --env-file ../.env -- env -C /tmp ls",
+		"~/tools/op-work run -- true", "timeout 5 ~/tools/op-work run -- true")
+	m.expect("allow", "op run --env-file app/.env -- git -C app status", "env -C app op run --env-file .env -- env -C .. ls")
+}
+
 // TestDenyExcept: a rule can leave out the agents that may run the program.
 func TestDenyExcept(t *testing.T) {
 	t.Parallel()

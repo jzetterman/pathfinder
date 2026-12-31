@@ -230,13 +230,18 @@ func (g *guard) checkPaths(c shell.Command, s *space) string {
 			return why
 		}
 	}
+	for _, b := range c.Before {
+		if why := g.checkPaths(b, s); why != "" {
+			return why
+		}
+	}
 	s = s.at(c).in(c)
 	moved := *s
 	files, folder := shownFiles(c, &moved)
 	for _, check := range []struct {
 		words []named
 		from  *space
-	}{{slices.Concat(namedFiles(c), candidates(c.Path, ""), allCandidates(c.Before)), s}, {files, &moved}} {
+	}{{append(namedFiles(c), candidates(c.Path, "")...), s}, {files, &moved}} {
 		for _, w := range check.words {
 			for _, p := range check.from.either(w.path) {
 				if g.listed(p) {
