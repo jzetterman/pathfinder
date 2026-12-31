@@ -63,21 +63,32 @@ func Write(target, text string) error { return WriteNew(target, text, 0o600) }
 
 // WriteNew is Write with another mode for a new file, which it has from the first moment.
 func WriteNew(target, text string, mode fs.FileMode) error {
+	_, err := write(target, text, mode, func() bool { return true })
+	return err
+}
+
+// WriteIf is Write for a file that an open app can save at any time. It asks still at the last moment, and leaves the file
+// alone when that says no.
+func WriteIf(target, text string, still func() bool) (done bool, err error) {
+	return write(target, text, 0o600, still)
+}
+
+func write(target, text string, mode fs.FileMode, still func() bool) (done bool, err error) {
 	info, err := os.Lstat(target)
 	exists := err == nil
 	if exists && !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a file any more", target)
+		return false, fmt.Errorf("%s is not a file any more", target)
 	}
 	if exists {
 		mode = info.Mode().Perm()
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return false, err
 	} else if err := makeFolder(filepath.Dir(target), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	temp, err := os.CreateTemp(filepath.Dir(target), tempName+"*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(temp.Name())
 	if !Quick {
@@ -89,12 +100,15 @@ func WriteNew(target, text string, mode fs.FileMode) error {
 		_, err = temp.WriteString(text)
 	}
 	if err = errors.Join(err, temp.Chmod(mode), flush(temp), temp.Close()); err != nil {
-		return err
+		return false, err
+	}
+	if !still() {
+		return false, nil
 	}
 	if err := os.Rename(temp.Name(), target); err != nil {
-		return err
+		return false, err
 	}
-	return syncFolder(target)
+	return true, syncFolder(target)
 }
 
 // Link puts a link to another file or folder at target, in one step. It can replace a link, and nothing else.

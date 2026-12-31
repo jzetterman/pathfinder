@@ -126,7 +126,7 @@ func (s *Skills) Choose(names []string) {
 type Config struct {
 	Harnesses    Names        `toml:"harnesses"` // names from Harnesses
 	Profiles     Names        `toml:"profiles"`  // the added ones; each has its own folder for a harness
-	T3           bool         `toml:"t3"`        // also add to the folder that T3 Code gives to Antigravity
+	T3           bool         `toml:"t3"`        // also set up T3 Code: Antigravity's folder there, and an entry for each added profile
 	Instructions Instructions `toml:"instructions"`
 	Guard        Guard        `toml:"guard"`
 	Hooks        Hooks        `toml:"hooks"`

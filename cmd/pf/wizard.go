@@ -68,9 +68,9 @@ var parts = []struct {
 	{"models", "Models", func(_ cli, a *answers) string { return modelsNow(a.models) }, modelPage},
 	{t3, "T3 Code", func(_ cli, a *answers) string {
 		if a.t3 {
-			return "also for Antigravity there"
+			return "for Antigravity and added profiles"
 		}
-		return "not for Antigravity there"
+		return "nothing extra there"
 	}, t3Page},
 	{"profiles", "Profiles", func(_ cli, a *answers) string {
 		return strings.Join(append([]string{config.DefaultProfile}, names(a.profiles)...), ", ")
@@ -193,7 +193,8 @@ func (c cli) ask(a *answers, cfg config.Config) error {
 		if !a.each { // they can have gone back from other choices
 			chosen = newAnswers(c.home, cfg).harnesses
 		}
-		return setup.T3(c.home) && slices.Contains(chosen, "antigravity")
+		return setup.T3(c.home) && (slices.Contains(chosen, "antigravity") ||
+			len(cfg.Profiles) > 0 && slices.ContainsFunc(chosen, func(harness string) bool { return setup.T3Driver(harness) != "" }))
 	}
 	defer func() {
 		if !asks() { // an answer from before they went back
@@ -368,8 +369,8 @@ func modelPage(c cli, a *answers, cfg config.Config) *huh.Group {
 
 func t3Page(_ cli, a *answers, _ config.Config) *huh.Group {
 	return huh.NewGroup(huh.NewSelect[bool]().
-		Title("Also set up Antigravity in T3 Code?").
-		Description("T3 Code gives Antigravity a folder of its own, without your hooks and skills.\nWith yes, pf adds its plugin there too. Your other agents need nothing more in T3 Code.").
+		Title("Also set up T3 Code?").
+		Description("T3 Code gives Antigravity a folder of its own, without your hooks and skills. With yes, pf adds its plugin\nthere too. If you add profiles, the Claude Code and the Codex of each one also get an entry in T3 Code.\nYour other agents need nothing more there.").
 		Options(huh.NewOption("yes", true), huh.NewOption("no", false)).Value(&a.t3))
 }
 

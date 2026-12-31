@@ -67,7 +67,7 @@ pf install --harness claude --no-skill full-stop
 pf install --no-skill all --skill unslop,peer-review   # only these two; the order counts
 pf install --guard root=pkexec,signing=on --model review="codex/sol high"
 pf install --name Ada --timezone Europe/Paris          # for agents to read; also --style
-pf install --t3                                        # also for Antigravity in T3 Code
+pf install --t3                                        # also in T3 Code: Antigravity, and your profiles
 pf install --set hooks.sync-main=on                    # any other setting
 ```
 
@@ -175,18 +175,28 @@ Each of them needs `--yes` when there is no terminal to ask in.
 
 [T3 Code](https://github.com/pingdotgg/t3code) starts Claude Code, Codex and Pi with your own folders, so what `pf` adds
 works in its threads too. Only Antigravity gets a folder of its own there: with your instructions, and without your hooks
-and most skills. `pf install --t3` adds the plugin to that folder too, with your chosen skills in it. The wizard asks about
-it when T3 Code and Antigravity are both here.
+and most skills. `pf install --t3` adds the plugin to that folder too, with your chosen skills in it.
 
-- `pf` does not change T3 Code's settings. Antigravity and Pi start out turned off there. The plan says so, and you turn
-  them on in T3 Code, under Providers.
+With `--t3`, the Claude Code and the Codex of each [profile](#profiles) that you added also get an entry in T3 Code, such as
+`Claude Code (work)`. You choose one like any other agent there, and it uses the account of that profile. The wizard asks
+about T3 Code when it is here, and you have Antigravity or a profile. Later, use `pf configure --t3`.
+
+- `pf` changes only its own entries in T3 Code's settings. Name, color and the switch that turns one off are yours. If you
+  delete one, `pf apply` puts it back. If you have an entry for that account already, `pf` adds none. If you copy
+  one of `pf`'s, the copy starts through `pf` too, so both go when you remove the profile.
+- The entries follow your settings, and not the last run. So `pf rollback` does not undo `--t3` for them. Use `--no-t3`.
+- An entry starts the agent as `pf claude work` does, see [what keeps them apart](#what-keeps-them-apart). T3 Code's own
+  variables for the agent stay. A variable that you add to the entry and that is about the account does not reach the agent.
+  Put it in the agent's own settings.
+- Grok gets no entry, since T3 Code 0.1.16 has it turned off for everybody.
+- Antigravity and Pi start out turned off there. The plan says so, and you turn them on in T3 Code, under Providers.
 - If you add a second Antigravity account in T3 Code, run `pf apply` after you first use it. Each account has its own folder.
 - A skill that you changed, or have your own version of, stays out of the plugin. T3 Code itself passes on those
   in `~/.gemini/config/skills`.
 - An entry in T3 Code with another home folder, such as a second Claude Code account, gets `pf`'s parts if that is the
   folder of a [profile](#profiles).
 - If the plugin is gone from such a folder, `pf apply` puts it back, since T3 Code can make the folder anew.
-- `pf install --no-t3` takes the plugin out again. `T3CODE_HOME` counts, as it does for T3 Code.
+- `pf install --no-t3` takes the plugin and the entries out again. `T3CODE_HOME` counts, as it does for T3 Code.
 - It is tested with T3 Code 0.1.16 on Linux.
 
 ## Profiles
@@ -202,6 +212,9 @@ pf profile list
 pf profile remove work                           # take pf's parts out; your sign-in and sessions stay
 ```
 
+- You choose the name: small letters, digits and single hyphens, 40 characters at most. Do not take a word that you also type
+  after the agent, such as `auth` or `exec`, since the first word is always the profile. To change a name, remove the profile
+  and add it with the new one. Its folders stay under the old name.
 - The first profile is called `default`. It stays in the usual folders, such as `~/.claude`. The one above gets
   `~/.claude-work`, `~/.codex-work` and `~/.grok-work`.
 - You sign in once for each agent. `pf claude work` asks you the first time, and `pf claude work auth login` does only that.
@@ -248,8 +261,9 @@ This prevents accidents. It is not a security boundary: all profiles run as you,
   `~/.grok-work/config.toml`, and takes it out again with the profile. If you had `false` there, `pf` leaves it. Two
   things have no switch: Grok still knows the subagents in `~/.claude/agents`, and follows the `deny` rules in
   `~/.claude/settings.json`.
-- **A guard rule.** An agent cannot start one of another profile, or change the variables that name the folders.
-  `pf config set guard.profiles off` turns it off.
+- **A guard rule.** An agent cannot start one of another profile, change the variables that name the folders, or hand work to
+  an entry of another profile in T3 Code. It can still write to a thread that is there already,
+  and `pf` does not check the `t3` command. `pf config set guard.profiles off` turns it off.
 - **A message when one is gone.** If the guard or that setting of Grok's is not in the profile's files any more, `pf claude work`
   and `pf grok work` say so, and still start.
 
@@ -258,6 +272,8 @@ works too, but that is no clean start either, and it does not stop in your home 
 
 In your home folder itself, an agent takes the folder of the default profile, such as `~/.claude`, for that of the project,
 with the keys in it. So `pf claude work` stops there, and in a repo that is your whole home folder. Signing in works everywhere.
+In T3 Code, `Claude Code (work)` stops there too. `Codex (work)` cannot, since one Codex serves all projects, so do not
+use it for a project that is your home folder.
 
 ## Instructions
 
@@ -416,7 +432,7 @@ pf config set guard.paths '~/work/secrets,/etc/app'
 ```toml
 harnesses = ["auto"]   # each one that pf finds; or name them: "antigravity", "claude", "codex", "grok", "hermes", "pi"
 profiles = []          # the names of added profiles, such as "work"
-t3 = false             # add the plugin also where T3 Code runs Antigravity
+t3 = false             # also set up T3 Code: the plugin for Antigravity, and an entry for each profile
 
 [instructions]
 enabled = true         # add the text that agents read

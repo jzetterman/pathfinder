@@ -17,6 +17,7 @@ type guard struct {
 	home    string
 	profile string   // that of the session
 	added   []string // every added one
+	agent   string   // the harness, or "" when it did not say
 }
 
 // check returns why a tool call is blocked, or "" to allow it. project is the folder
@@ -38,7 +39,7 @@ func (g *guard) check(e Event, project string) string {
 			return "Blocked: your settings do not allow the model " + model + "."
 		}
 	}
-	return ""
+	return g.checkT3(e)
 }
 
 func (g *guard) command(command, cwd, workdir, project string) string {
