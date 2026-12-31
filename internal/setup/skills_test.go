@@ -591,11 +591,12 @@ func TestSkillSavedDuringUpdate(t *testing.T) {
 	skillsAre(t, newSkills)
 	at := dir + "/.claude/skills/unslop"
 	j, _ := Plan(dir, cfg, "")
-	j.step = func() {
+	step = func() {
 		if text(at+"/a/new.md") != "" {
 			write(t, at+"/SKILL.md", "mine")
 		}
 	}
+	defer func() { step = func() {} }()
 	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "SKILL.md changed while pf ran") {
 		t.Error(err)
 	}
@@ -680,12 +681,13 @@ func TestSkillLinkedDuringUpdate(t *testing.T) {
 	skillsAre(t, newSkills)
 	at := dir + "/.claude/skills/unslop"
 	j, _ := Plan(dir, cfg, "")
-	j.step = func() {
+	step = func() {
 		if info, err := os.Lstat(at); err == nil && info.IsDir() && text(at+"/a/new.md") != "" {
 			os.Rename(at, dir+"/copy")
 			link(t, dir+"/copy", at)
 		}
 	}
+	defer func() { step = func() {} }()
 	if err := j.Do(); err == nil || text(dir+"/copy/SKILL.md") != "one" {
 		t.Errorf("%v, and the copy has %q", err, text(dir+"/copy/SKILL.md"))
 	}

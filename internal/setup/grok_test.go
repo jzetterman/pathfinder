@@ -82,16 +82,14 @@ func TestGrokGetsEachPartOnce(t *testing.T) {
 func TestGrokThenClaude(t *testing.T) {
 	alone, with := only("grok", "unslop"), only("claude,grok", "unslop")
 	alone.Instructions.Enabled, with.Instructions.Enabled = true, true
-	clean(t, t.TempDir())
-	start := func(t *testing.T) string {
-		dir := folder(t, map[string]string{".grok/config.toml": "", ".grok/hooks/mine.json": mine})
+	start := func() string {
+		dir := home(t, map[string]string{".grok/config.toml": "", ".grok/hooks/mine.json": mine})
 		apply(t, dir, alone, "")
 		return dir
 	}
-	dir := start(t)
+	dir := start()
 	before := tree(t, dir)
-	count := 0
-	during(t, func() { count++ }, func() (*Job, error) { return Plan(dir, with, "") }).has(t, "~/.grok/hooks/pathfinder.json (Grok gets this from Claude Code now) (pf made this file and deletes it)",
+	apply(t, dir, with, "").has(t, "~/.grok/hooks/pathfinder.json (Grok gets this from Claude Code now) (pf made this file and deletes it)",
 		"Grok reads Claude Code's hooks, instructions and skills here")
 	after := tree(t, dir)
 	for _, gone := range []string{grokFile, grokRules, ".agents"} {
@@ -99,29 +97,22 @@ func TestGrokThenClaude(t *testing.T) {
 			t.Errorf("%s stayed", gone)
 		}
 	}
-	for n := 1; n <= count; n++ {
-		t.Run(fmt.Sprint("stop/", n), func(t *testing.T) {
-			t.Parallel()
-			run := func() string {
-				dir := start(t)
-				if !cut(t, n, func() (*Job, error) { return Plan(dir, with, "") }) {
-					t.Fatal("it did not stop")
-				}
-				return dir
-			}
-			dir := run()
-			if open(t, dir) != "" {
-				resume(t, dir)
-			}
-			same(t, "finished", tree(t, dir), after)
+	for n := 1; ; n++ {
+		stop := func() bool { return cut(t, n, func() (*Job, error) { return Plan(dir, with, "") }) }
+		if dir = start(); !stop() {
+			break
+		}
+		if open(t, dir) != "" {
+			resume(t, dir)
+		}
+		same(t, fmt.Sprintf("stopped at %d and finished", n), tree(t, dir), after)
+		undo(t, dir)
+		same(t, fmt.Sprintf("stopped at %d, finished and undone", n), tree(t, dir), before)
+		if dir = start(); stop() {
 			undo(t, dir)
-			same(t, "finished and undone", tree(t, dir), before)
-			dir = run()
-			undo(t, dir)
-			same(t, "undone", tree(t, dir), before)
-		})
+			same(t, fmt.Sprintf("stopped at %d and undone", n), tree(t, dir), before)
+		}
 	}
-	dir = start(t)
 	apply(t, dir, alone, "") // and back
 	same(t, "back", tree(t, dir), before)
 

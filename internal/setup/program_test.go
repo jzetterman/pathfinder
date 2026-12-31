@@ -47,13 +47,12 @@ func TestStopUpgradeAnywhere(t *testing.T) {
 	first.Skills = config.Skills{Enabled: true, Unslop: true}
 	second.Skills = config.Skills{Enabled: true, Correct: true}
 	second.Instructions.Name = "Ada"
-	clean(t, t.TempDir())
-	start := func(t *testing.T) string {
-		dir := folder(t, map[string]string{claudeFile: mine, ".local/bin/pf": fakePf("1")})
+	start := func() string {
+		dir := home(t, map[string]string{claudeFile: mine, ".local/bin/pf": fakePf("1")})
 		do(t, upgradeTo(t, dir, first, "2"))
 		return dir
 	}
-	dir := start(t)
+	dir := start()
 	old := tree(t, dir)
 	hasPf(t, "the first upgrade", dir, "2", 2)
 	do(t, upgradeTo(t, dir, second, "3"))
@@ -68,28 +67,21 @@ func TestStopUpgradeAnywhere(t *testing.T) {
 	hasPf(t, "undone", dir, "2", 0)
 
 	for _, way := range []string{Apply, Rollback} {
-		ready := func(t *testing.T) (string, func() (*Job, error)) {
-			dir := start(t)
-			if way == Apply {
-				return dir, upgradeTo(t, dir, second, "3")
-			}
-			do(t, upgradeTo(t, dir, second, "3"))
-			return dir, func() (*Job, error) { return Undo(dir) }
-		}
-		_, build := ready(t)
-		count := steps(t, build)
-		if count < 8 {
-			t.Errorf("%s has only %d steps", way, count)
-		}
-		at := func(t *testing.T, n int) {
-			run := func() string {
-				dir, build := ready(t)
-				if !cut(t, n, build) {
-					t.Fatalf("%s did not stop at %d", way, n)
+		steps := 0
+		for n := 1; ; n++ {
+			run := func() (string, bool) {
+				dir := start()
+				if way == Apply {
+					return dir, cut(t, n, upgradeTo(t, dir, second, "3"))
 				}
-				return dir
+				do(t, upgradeTo(t, dir, second, "3"))
+				return dir, cut(t, n, func() (*Job, error) { return Undo(dir) })
 			}
-			dir := run()
+			dir, stopped := run()
+			if !stopped {
+				break
+			}
+			steps++
 			name := fmt.Sprintf("%s stopped at %d", way, n)
 			at := text(dir + "/.local/bin/pf")
 			if at != fakePf("2") && at != fakePf("3") {
@@ -117,7 +109,7 @@ func TestStopUpgradeAnywhere(t *testing.T) {
 				same(t, name+", finished and undone", tree(t, dir), old)
 				hasPf(t, name+", finished and undone", dir, "2", 0)
 
-				dir = run()
+				dir, _ = run()
 				undo(t, dir)
 				same(t, name+", undone", tree(t, dir), old)
 				if text(dir+"/.local/bin/pf") != fakePf("2") {
@@ -134,11 +126,8 @@ func TestStopUpgradeAnywhere(t *testing.T) {
 				hasPf(t, name+", finished", dir, "2", 0)
 			}
 		}
-		for n := 1; n <= count; n++ {
-			t.Run(fmt.Sprintf("%s/%d", way, n), func(t *testing.T) {
-				t.Parallel()
-				at(t, n)
-			})
+		if steps < 8 {
+			t.Errorf("%s has only %d steps", way, steps)
 		}
 	}
 }
@@ -189,15 +178,16 @@ func TestUpgradeAlone(t *testing.T) {
 	dir = start()
 	do(t, alone(dir, "2"))
 	os.Remove(dir + at)
-	isProgram := func() {
+	step = func() {
 		for _, path := range []string{dir + at, state(dir, programs+"/"+sum(fakePf("1"))), state(dir, programs+"/"+sum(fakePf("2")))} {
 			if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o100 == 0 {
 				t.Errorf("%s has mode %v", path, info.Mode())
 			}
 		}
 	}
-	during(t, isProgram, func() (*Job, error) { return Undo(dir) })
-	during(t, isProgram, alone(dir, "2"))
+	undo(t, dir)
+	do(t, alone(dir, "2"))
+	step = func() {}
 
 	// A link stays a link.
 	dir = start()
@@ -226,14 +216,15 @@ func TestUpgradeAlone(t *testing.T) {
 		t.Errorf("changed before the run: %v, open is %q", err, open(t, dir))
 	}
 	dir = start()
-	if j, err = alone(dir, "2")(); err != nil {
-		t.Fatal(err)
-	}
 	count := 0
-	j.step = func() {
+	step = func() {
 		if count++; count == 3 { // the record is on the disk
 			write(t, dir+at, fakePf("9"))
 		}
+	}
+	defer func() { step = func() {} }()
+	if j, err = alone(dir, "2")(); err != nil {
+		t.Fatal(err)
 	}
 	if err := j.Do(); err == nil || !strings.Contains(err.Error(), "changed while pf ran") || open(t, dir) != Apply {
 		t.Errorf("changed during the run: %v, open is %q", err, open(t, dir))
@@ -277,17 +268,19 @@ func TestUpgradeMeetsOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgraded := false
-	j.step = func() {
+	step = func() {
 		if _, err := os.Stat(state(dir, "lock")); err != nil && !upgraded && text(state(dir, lastFile)) == "" && open(t, dir) == "" {
 			upgraded = true
 			do(t, upgradeTo(t, dir, full, "2"))
 			write(t, state(dir, programs+"/next"), "") // and the next one saves a copy, before its record
 		}
 	}
+	defer func() { step = func() {} }()
 	write(t, state(dir, "lock"), "")
 	if err := j.Do(); err != nil || !upgraded {
 		t.Fatal(err, upgraded)
 	}
+	step = func() {}
 	hasPf(t, "after the uninstall", dir, "2", 3)
 	undo(t, dir)
 	hasPf(t, "undone", dir, "1", 0)

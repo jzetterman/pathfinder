@@ -44,6 +44,10 @@ func Real(path string) (string, error) {
 	return filepath.Join(real, filepath.Base(path)), nil
 }
 
+// Flush puts a file on the disk, for a power cut. That is slow on a Mac, so the tests of setup, which would do it
+// tens of thousands of times and never cut the power, replace it.
+var Flush = (*os.File).Sync
+
 // Write replaces a file in one step, so no program reads half of it. target is the real file
 // that Read gave, so a link stays a link, and one that moved since then changes nothing. The
 // mode and any access list stay; a new file is the user's alone.
@@ -74,7 +78,7 @@ func WriteNew(target, text string, mode fs.FileMode) error {
 	if err == nil {
 		_, err = temp.WriteString(text)
 	}
-	if err = errors.Join(err, temp.Chmod(mode), temp.Sync(), temp.Close()); err != nil {
+	if err = errors.Join(err, temp.Chmod(mode), Flush(temp), temp.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(temp.Name(), target); err != nil {
@@ -126,7 +130,7 @@ func syncFolder(path string) error {
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	return Flush(dir)
 }
 
 // Move renames a file of pf's own, over one that is there.

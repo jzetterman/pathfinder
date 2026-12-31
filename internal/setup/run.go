@@ -189,8 +189,6 @@ type Job struct {
 	from     string // for a new upgrade: where the new program is
 	replaces bool   // the plan said that it replaces the program
 	cleaned  bool   // an uninstall removed the lock too, so all that is there now is of another run
-
-	step func() // a test sets it: it runs after each change on the disk, and can stop the run there
 }
 
 // newJob makes the job for a record from what its files look like now.
@@ -647,6 +645,9 @@ func read(c change) (text *string, target string, err error) {
 	return &now, target, nil
 }
 
+// step runs after each change on the disk. A test uses it to stop a run there.
+var step = func() {}
+
 // Do carries out the job. The caller holds the lock.
 func (j *Job) Do() error {
 	err := j.do()
@@ -659,8 +660,8 @@ func (j *Job) Do() error {
 func (j *Job) do() error {
 	path := func(name string) string { return state(j.home, name) }
 	do := func(err error) error {
-		if err == nil && j.step != nil {
-			j.step()
+		if err == nil {
+			step()
 		}
 		return err
 	}
