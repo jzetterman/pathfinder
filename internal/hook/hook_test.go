@@ -53,7 +53,7 @@ func TestDefaults(t *testing.T) {
 func TestWindowsKeys(t *testing.T) {
 	t.Parallel()
 	if drives == "" {
-		t.Skip("version 1 has the drives at a fixed place")
+		t.Skip("the prototype has the drives at a fixed place")
 	}
 	m := newMachine(t, "")
 	ssh := drives + "/c/Users/sam/.ssh"

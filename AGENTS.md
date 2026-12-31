@@ -36,8 +36,8 @@ Rules:
   harness call it.
 - A guard rule returns the reason to block, or "". The reason tells the agent what to do instead.
 - Hooks start no program that a repo configures, other than `bin/check` and `bin/check-file`.
-- `shared_test.go` and `testdata/shared.json` also hold for version 1. Its script can run
-  them; see the top of that file. Behavior that is new in version 2 goes in `hook_test.go`.
+- `shared_test.go` and `testdata/shared.json` also hold for the Python prototype of `pf`. Its script can run
+  them; see the top of that file. Behavior that the prototype does not have goes in `hook_test.go`.
 - `instructions.md` goes to every user. Keep it short and general, and let each line about a rule follow its
   setting.
 - A skill goes to every user too: no names, paths or habits of one person, and no command that they may not have
@@ -54,11 +54,11 @@ The Mac check on GitHub runs on an Intel Mac for now.
 ## Release
 
 1. Run `bin/check` and `go test -race ./...` on a Mac with Apple silicon.
-2. When the checks on `main` are green: `gh workflow run release.yml -f version=2.0.0-beta.1`. This makes a draft.
+2. When the checks on `main` are green: `gh workflow run release.yml -f version=0.1.0`. This makes a draft.
    If the step "Make the draft" fails, it can leave a draft without all files. Look at it, delete it, and run again.
 3. See that the draft has seven files: four programs, `checksums.txt`, `licenses.txt` and `install.sh`. Read its notes,
    and try the files.
-4. Publish it only when the maintainer says so: `gh release edit v2.0.0-beta.1 --draft=false --latest`. GitHub then makes the tag, and
+4. Publish it only when the maintainer says so: `gh release edit v0.1.0 --draft=false --latest`. GitHub then makes the tag, and
    locks the tag and the files. A number can never be used again, so a mistake needs a new one.
 
-Do not mark a beta as a pre-release before 2.0.0 is out: the address in `README.md` skips those.
+Do not mark a release as a pre-release before 1.0.0 is out: the address in `README.md` skips those.

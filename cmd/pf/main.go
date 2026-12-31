@@ -61,8 +61,8 @@ const configure = "configure"
 
 var lockLimit = 5 * time.Second
 
-// version is that of the release. bin/release fills it in, since Go itself ignores a v2 tag on a module path
-// without /v2.
+// version is that of the release. bin/release fills it in, since GitHub makes the tag only after
+// the build.
 var version string
 
 // versionText tells which pf this is: the release, or the commit of a build from source.

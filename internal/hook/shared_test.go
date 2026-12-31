@@ -1,10 +1,10 @@
 package hook_test
 
-// The tests in this file hold for version 1's hooks too. Run them on that script with
+// The tests in this file hold for the hooks of the Python prototype of pf too. Run them on that script with
 //
 //	PF_TEST_HOOK=/path/to/agent-hooks go test ./internal/hook -run Shared
 //
-// Rules that version 2 changes on purpose have their tests in hook_test.go.
+// Rules that pf changes on purpose have their tests in hook_test.go.
 
 import (
 	_ "embed"
@@ -16,7 +16,7 @@ import (
 	"testing"
 )
 
-// hookCommand is the program under test: pf, built once, or version 1's script.
+// hookCommand is the program under test: pf, built once, or the prototype's script.
 var hookCommand []string
 
 // drives is the folder that the pf under test takes for the one with Windows' drives in WSL.
@@ -24,8 +24,8 @@ var drives string
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
-		if v1 := os.Getenv("PF_TEST_HOOK"); v1 != "" {
-			hookCommand = []string{v1}
+		if script := os.Getenv("PF_TEST_HOOK"); script != "" {
+			hookCommand = []string{script}
 			// A version manager's python3 needs the real home folder, so find the program itself.
 			out, err := exec.Command("python3", "-c", "import sys; print(sys.executable)").Output()
 			if err != nil {
@@ -52,7 +52,7 @@ func TestMain(m *testing.M) {
 	}())
 }
 
-// strict turns on every rule that version 1 always has. Version 1 does not read it.
+// strict turns on every rule that the prototype always has. The prototype does not read it.
 const strict = `
 [guard]
 root = "pkexec"
@@ -71,7 +71,7 @@ const privateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n"
 
 // machine is a temporary home folder with a repo on main, which is the session's
 // checkout. key and store are a private key and a listed folder; their names are the
-// ones that version 1 has built in.
+// ones that the prototype has built in.
 type machine struct {
 	t                      *testing.T
 	home, repo, key, store string

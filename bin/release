@@ -17,7 +17,7 @@ targets=("$@")
 
 number='(0|[1-9][0-9]*)'
 if ! [[ "$version" =~ ^$number\.$number\.$number(-(alpha|beta|rc)\.$number)?$ ]]; then
-  echo 'usage: bin/release VERSION [FOLDER [OS/ARCH...]], with a version such as 2.0.0 or 2.0.0-beta.1' >&2
+  echo 'usage: bin/release VERSION [FOLDER [OS/ARCH...]], with a version such as 0.1.0 or 0.2.0-beta.1' >&2
   exit 1
 fi
 if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then

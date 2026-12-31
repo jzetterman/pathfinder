@@ -823,8 +823,8 @@ func (j *Job) Left() (paths []string) {
 	})
 }
 
-// clean removes what pf keeps for itself, after the last hook is out. Version 1 has files in
-// the same folder, so the folder goes only when it is empty.
+// clean removes what pf keeps for itself, after the last hook is out. The Python prototype of pf has
+// files in the same folder, so the folder goes only when it is empty.
 func (j *Job) clean(do func(error) error) error {
 	if err := do(os.RemoveAll(state(j.home, "hooks"))); err != nil { // the hooks' own notes on open sessions
 		return err
