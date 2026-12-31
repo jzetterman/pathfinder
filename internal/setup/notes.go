@@ -209,7 +209,8 @@ func (n Notes) at(h doc, path, target string) *Note {
 	default: // the first file has moved too, and a link to it is in its old place
 		n[real] = best(first, old.moved(real), n[real])
 	}
-	if here == nil && old.fits(text) > 0 { // the first file in a new place, or a copy of it
+	// The first file in a new place, or a copy of it. A copy with Grok's setting can be the file of another profile.
+	if here == nil && old.fits(text) > 0 && !(h.apart && exists && real != target) {
 		here = old.moved(target)
 	}
 	if here == nil { // a file that pf has not seen

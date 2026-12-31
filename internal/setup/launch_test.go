@@ -145,6 +145,11 @@ func TestApart(t *testing.T) {
 		t.Error("both have a link, and the setting is in the file")
 	}
 
+	write(t, dir+"/shared.toml", ours)
+	if j := applyBoth(t, dir, first, work); strings.Contains(j.Text+j.Unchanged, grokConfig) {
+		t.Error("the setting is on", j.Text)
+	}
+
 	// A link that leads to the default profile's file later: the setting in there is not pf's.
 	dir = home(t, map[string]string{".grok/config.toml": ours + theirs, "other.toml": theirs, ".grok-work/x": ""})
 	os.Symlink("../other.toml", dir+"/"+grokConfig)
@@ -153,6 +158,27 @@ func TestApart(t *testing.T) {
 	os.Symlink("../.grok/config.toml", dir+"/"+grokConfig)
 	if uninstall(t, dir); text(dir+"/.grok/config.toml") != ours+theirs || text(dir+"/other.toml") != theirs {
 		t.Error(text(dir+"/.grok/config.toml"), text(dir+"/other.toml"))
+	}
+
+	dir = home(t, map[string]string{".grok/config.toml": ours, ".grok-work/x": ""}) // also when the texts are the same
+	os.Symlink("../other.toml", dir+"/"+grokConfig)
+	write(t, dir+"/other.toml", "")
+	applyBoth(t, dir, first, work)
+	os.Remove(dir + "/" + grokConfig)
+	os.Symlink("../.grok/config.toml", dir+"/"+grokConfig)
+	if uninstall(t, dir); text(dir+"/.grok/config.toml") != ours || text(dir+"/other.toml") != "" {
+		t.Error(text(dir+"/.grok/config.toml"), text(dir+"/other.toml"))
+	}
+
+	applyBoth(t, dir, first, work) // the setting in the file is not pf's, so the link goes back to the other one
+	os.Remove(dir + "/" + grokConfig)
+	os.Symlink("../other.toml", dir+"/"+grokConfig)
+	applyBoth(t, dir, first, work)
+	os.Rename(dir+"/other.toml", dir+"/moved.toml")
+	os.Remove(dir + "/" + grokConfig)
+	os.Symlink("../moved.toml", dir+"/"+grokConfig)
+	if uninstall(t, dir); text(dir+"/moved.toml") != "" {
+		t.Error("the setting is still in the file that the user moved")
 	}
 
 	// With a dotted key in the file, pf writes one too.
@@ -249,6 +275,8 @@ func TestLoose(t *testing.T) {
 	expect("claude")
 	expect("codex")
 	expect("grok")
+	write(t, dir+"/"+workClaude, strings.Replace(text(dir+"/"+workClaude), "PreToolUse", "Stop2", 1)) // there it does nothing
+	expect("claude", "the guard is not in")
 	write(t, dir+"/"+workClaude, "{}")
 	expect("claude", ".claude-work/settings.json any more, so pf blocks nothing in this profile. To put it back: pf apply --overwrite claude-work/guard")
 	write(t, dir+"/"+grokConfig, "[claude_compat]\nimported = false\n")

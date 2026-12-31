@@ -109,6 +109,9 @@ func (p *planner) sharesSettings(d doc) (f File, skip bool) {
 	if err != nil {
 		return f, false // plan reports it
 	}
+	if now := findApart(text); len(now) == 1 && now[0].hook.same(apartHook()) {
+		return f, true
+	}
 	for _, cfg := range p.all {
 		other := called(d.name, cfg.Profile, cfg.Profiles...)
 		if _, real, _, err := edit.Read(filepath.Join(other.root(p.home), grokSettings)); err == nil && real == target && cfg.Profile != d.profile {
@@ -116,6 +119,5 @@ func (p *planner) sharesSettings(d doc) (f File, skip bool) {
 				Hint: "through a link, this is also the file of " + other.title + ". So pf leaves it, and Grok here loads the plugins of your default Claude Code too"}, true
 		}
 	}
-	now := findApart(text)
-	return f, len(now) == 1 && now[0].hook.same(apartHook())
+	return f, false
 }

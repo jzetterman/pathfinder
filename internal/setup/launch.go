@@ -137,7 +137,7 @@ func Loose(home, name, profile string) (notes []string) {
 		text, _, _, _ := edit.Read(d.path(home))
 		switch {
 		case d.block:
-		case !d.apart && len(find(text, "guard")) == 0:
+		case !d.apart && !slices.ContainsFunc(find(text, "guard"), func(s spot) bool { return s.hook.Event == hooks[0].event }):
 			notes = append(notes, fmt.Sprintf("the guard is not in %s any more, so pf blocks nothing in this profile. To put it back: pf apply --overwrite %s/guard", d.path(home), h.id()))
 		case d.apart && !slices.ContainsFunc(findApart(text), func(s spot) bool { return s.hook.same(apartHook()) }):
 			notes = append(notes, fmt.Sprintf("%s is not true in %s, so Grok also loads the plugins of your default Claude Code. pf apply tells more", apartSetting, d.path(home)))
