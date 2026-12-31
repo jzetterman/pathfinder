@@ -364,7 +364,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 			if after, f.Err = put(after, hook.name, want, before); f.Err != nil {
 				return f, change{}
 			}
-			if state == Update && !now.same(wrote) {
+			if state == Update && !now.same(wrote) && !h.apart {
 				theirs = append(theirs, hook.name)
 			}
 			note.Hooks[hook.name] = want
@@ -438,8 +438,8 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 	c.NewFolder = note.NewFolder
 	f.Remove = exists && c.After == nil
 	for _, p := range f.Parts {
-		if p.State == TakeOut {
-			c.Parts = append(c.Parts, partChange{p.Name, now.Hooks[p.Name], nil})
+		if p.State == TakeOut || p.State == PutBack {
+			c.Parts = append(c.Parts, partChange{p.Name, now.Hooks[p.Name], now.was(p.Name)})
 		}
 	}
 	return f, c

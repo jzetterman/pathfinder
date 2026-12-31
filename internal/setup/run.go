@@ -213,6 +213,8 @@ func (c change) on(text *string) (parts []Part, result *string, err error) {
 				state = Add
 			case p.After == nil:
 				state = TakeOut
+			case c.NoteAfter == nil: // the part is no longer pf's
+				state = PutBack
 			default:
 				state = Update
 			}
@@ -720,7 +722,7 @@ func (j *Job) show(files []File) {
 	}
 	for _, f := range files {
 		j.shown[f.Path] = slices.DeleteFunc(slices.Clone(f.Parts), func(p Part) bool {
-			return p.State != Add && p.State != Update && p.State != TakeOut
+			return p.State != Add && p.State != Update && p.State != TakeOut && p.State != PutBack
 		})
 	}
 }
@@ -1147,7 +1149,7 @@ func (j *Job) file(stored *change, do func(error) error) error {
 			// here before, and what it did then is not a part of the text from before the run.
 			// It writes a file in one go, so a hook that it still has to change tells that it was not.
 			back := text
-			if !slices.ContainsFunc(parts, func(p Part) bool { return p.State == TakeOut || p.State == Update }) {
+			if !slices.ContainsFunc(parts, func(p Part) bool { return p.State == TakeOut || p.State == Update || p.State == PutBack }) {
 				if _, back, err = c.turned().on(text); err != nil { // as with "Stop": null, where pf cannot add a hook
 					back = text
 				}

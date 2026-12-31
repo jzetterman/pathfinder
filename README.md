@@ -245,10 +245,13 @@ This prevents accidents. It is not a security boundary: all profiles run as you,
   Hermes and Pi, that one has no sign-in.
 - **Nothing of Claude Code's in Grok.** Grok also reads `~/.claude` and `~/.cursor`, and lists the sessions of the other
   agents. `pf grok work` turns that off. For the plugins of Claude Code, `pf` sets `claude_compat.imported = true` in
-  `~/.grok-work/config.toml`, and takes it out again with the profile. Two things have no switch: Grok still knows the
-  subagents in `~/.claude/agents`, and follows the `deny` rules in `~/.claude/settings.json`.
+  `~/.grok-work/config.toml`, and takes it out again with the profile. If you had `false` there, `pf` leaves it. Two
+  things have no switch: Grok still knows the subagents in `~/.claude/agents`, and follows the `deny` rules in
+  `~/.claude/settings.json`.
 - **A guard rule.** An agent cannot start one of another profile, or change the variables that name the folders.
   `pf config set guard.profiles off` turns it off.
+- **A message when one is gone.** If the guard or that setting of Grok's is not in the profile's files any more, `pf claude work`
+  and `pf grok work` say so, and still start.
 
 A plain `claude` still starts the default profile, but with all variables of your shell. `CLAUDE_CONFIG_DIR=~/.claude-work claude`
 works too, but that is no clean start either, and it does not stop in your home folder.

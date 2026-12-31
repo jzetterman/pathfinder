@@ -111,7 +111,7 @@ func (p *planner) sharesSettings(d doc) (f File, skip bool) {
 	}
 	for _, cfg := range p.all {
 		other := called(d.name, cfg.Profile, cfg.Profiles...)
-		if real, err := edit.Real(filepath.Join(other.root(p.home), grokSettings)); err == nil && real == target && cfg.Profile != d.profile {
+		if _, real, _, err := edit.Read(filepath.Join(other.root(p.home), grokSettings)); err == nil && real == target && cfg.Profile != d.profile {
 			return File{Harness: d.name, Title: d.title, Profile: d.profile, Path: path, Target: target,
 				Hint: "through a link, this is also the file of " + other.title + ". So pf leaves it, and Grok here loads the plugins of your default Claude Code too"}, true
 		}

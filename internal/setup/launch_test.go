@@ -138,6 +138,124 @@ func TestApart(t *testing.T) {
 	if applyBoth(t, dir, first, work).has(t, "this is also the file of Grok. So pf leaves it"); text(dir+"/.grok/config.toml") != theirs {
 		t.Error("the default profile's Grok has the setting now")
 	}
+	dir = home(t, map[string]string{"shared.toml": theirs, ".grok/x": "", ".grok-work/x": ""})
+	os.Symlink("../shared.toml", dir+"/.grok/config.toml")
+	os.Symlink("../shared.toml", dir+"/"+grokConfig)
+	if applyBoth(t, dir, first, work).has(t, "this is also the file of Grok. So pf leaves it"); text(dir+"/shared.toml") != theirs {
+		t.Error("both have a link, and the setting is in the file")
+	}
+
+	// A link that leads to the default profile's file later: the setting in there is not pf's.
+	dir = home(t, map[string]string{".grok/config.toml": ours + theirs, "other.toml": theirs, ".grok-work/x": ""})
+	os.Symlink("../other.toml", dir+"/"+grokConfig)
+	applyBoth(t, dir, first, work)
+	os.Remove(dir + "/" + grokConfig)
+	os.Symlink("../.grok/config.toml", dir+"/"+grokConfig)
+	if uninstall(t, dir); text(dir+"/.grok/config.toml") != ours+theirs || text(dir+"/other.toml") != theirs {
+		t.Error(text(dir+"/.grok/config.toml"), text(dir+"/other.toml"))
+	}
+
+	// With a dotted key in the file, pf writes one too.
+	dir = home(t, map[string]string{grokConfig: "claude_compat.other = 1\n"})
+	before = tree(t, dir)
+	applyBoth(t, dir, first, work).has(t, "apart          add")
+	undo(t, dir)
+	same(t, "undone", tree(t, dir), before)
+	applyBoth(t, dir, first, work)
+	uninstall(t, dir)
+	same(t, "out", tree(t, dir), before)
+}
+
+// TestApartOverwrite: the user's own value comes back when pf's goes, also after a stop, and what they changed since stays.
+func TestApartOverwrite(t *testing.T) {
+	const off, on = "[claude_compat]\nimported = false\n", "[claude_compat]\nimported = true\n"
+	const more = "\n[ui]\nx = 1\n"
+	first, work := pair(only("grok"))
+	work.Adopt = true
+	ready := func(added string) string {
+		dir := home(t, map[string]string{grokConfig: off})
+		applyBoth(t, dir, first, work)
+		do(t, func() (*Job, error) { return Plan(dir, first, "grok-work/apart", work) })
+		applyBoth(t, dir, first, work) // the next run keeps what the user had
+		if now := text(dir + "/" + grokConfig); now != on {
+			t.Fatal(now)
+		}
+		write(t, dir+"/"+grokConfig, on+added)
+		return dir
+	}
+	expect := func(dir, want string) {
+		t.Helper()
+		if now := text(dir + "/" + grokConfig); now != want {
+			t.Errorf("%q, not %q", now, want)
+		}
+	}
+	for _, added := range []string{"", more} {
+		dir := ready(added)
+		uninstall(t, dir).has(t, "apart          put back as it was")
+		expect(dir, off+added)
+
+		dir = ready(added)
+		alone := first
+		alone.Profiles = nil
+		apply(t, dir, alone, "")
+		expect(dir, off+added)
+		undo(t, dir)
+		expect(dir, on+added)
+
+		for n, stopped := 1, true; stopped; n++ {
+			for _, back := range []bool{false, true} {
+				dir = ready(added)
+				if stopped = cut(t, n, func() (*Job, error) { return Remove(dir) }); !stopped {
+					break
+				}
+				if kind, _ := Cut(dir); kind == "" { // before the first record, or after the last one
+					continue
+				}
+				if back {
+					undo(t, dir)
+					expect(dir, on+added)
+				} else {
+					resume(t, dir)
+					expect(dir, off+added)
+				}
+			}
+		}
+	}
+
+	// A value that the user puts there after pf's is theirs.
+	dir := ready("")
+	write(t, dir+"/"+grokConfig, off+"# mine\n")
+	uninstall(t, dir)
+	expect(dir, off+"# mine\n")
+}
+
+// TestLoose: a start tells when the guard or Grok's setting is gone.
+func TestLoose(t *testing.T) {
+	dir := home(t, nil)
+	first, work := pair(only("claude,codex,grok"))
+	applyBoth(t, dir, first, work)
+	expect := func(name string, want ...string) {
+		t.Helper()
+		got := Loose(dir, name, "work")
+		if len(got) != len(want) {
+			t.Fatalf("%s: %q", name, got)
+		}
+		for i := range want {
+			if !strings.Contains(got[i], want[i]) {
+				t.Errorf("%s: %q", name, got[i])
+			}
+		}
+	}
+	expect("claude")
+	expect("codex")
+	expect("grok")
+	write(t, dir+"/"+workClaude, "{}")
+	expect("claude", ".claude-work/settings.json any more, so pf blocks nothing in this profile. To put it back: pf apply --overwrite claude-work/guard")
+	write(t, dir+"/"+grokConfig, "[claude_compat]\nimported = false\n")
+	expect("grok", "claude_compat.imported is not true in "+dir+"/.grok-work/config.toml")
+	os.Remove(dir + "/" + grokConfig)
+	os.Remove(dir + "/.grok-work/hooks/pathfinder.json")
+	expect("grok", "--overwrite grok-work/guard", "claude_compat.imported is not true")
 }
 
 func names(dir string) (all []string) {

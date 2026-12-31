@@ -86,8 +86,8 @@ func SetTOML(file, key, value string) (string, error) {
 	return head + added, nil
 }
 
-// RemoveTOML takes the line with key out of its [table]. A table that is empty after that goes too, unless keep says that
-// it stays. A key that is written in another way, as in a = { b = 1 }, gives an error.
+// RemoveTOML takes the line with key out, such as b = 1 under [a], or a.b = 1. A table that is empty after that goes too,
+// unless keep says that it stays. A key that is written in another way, as in a = { b = 1 }, gives an error.
 func RemoveTOML(text, key string, keep bool) (string, error) {
 	want := strings.Split(key, ".")
 	parent := want[:len(want)-1]
@@ -118,8 +118,11 @@ func RemoveTOML(text, key string, keep bool) (string, error) {
 		case e.Kind != unstable.KeyValue:
 			if table, inList = parts, e.Kind == unstable.ArrayTable; slices.Equal(table, parent) {
 				header = line(first)
+				if head, _, _ := strings.Cut(text[first:], "\n"); strings.Contains(head, "#") {
+					others++
+				}
 			}
-		case !inList && slices.Equal(table, parent) && slices.Equal(parts, want[len(parent):]):
+		case !inList && slices.Equal(slices.Concat(table, parts), want):
 			start, end = line(first), len(text)
 			if i := strings.IndexByte(text[int(e.Raw.Offset+e.Raw.Length):], '\n'); i >= 0 {
 				end = int(e.Raw.Offset+e.Raw.Length) + i + 1

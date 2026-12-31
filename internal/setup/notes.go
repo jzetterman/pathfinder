@@ -88,12 +88,23 @@ func (n Notes) of(h doc) (paths []string) {
 	return paths
 }
 
+// was gives what the user had in place of a part of ours, and gets back. Only Grok's setting can have that. A hook that the
+// user changed calls pf too, so it goes.
+func (n *Note) was(name string) *Hook {
+	if name == apart {
+		if spots := findApart(deref(n.Without)); len(spots) > 0 {
+			return spots[0].hook
+		}
+	}
+	return nil
+}
+
 // without takes the hooks in the note out of a file's text. If the text is still as pf left
 // it, the result is the exact text that the user had.
 func (n *Note) without(text *string) (parts []Part, result *string, err error) {
 	c := change{Harness: n.Harness, Block: n.Block, Apart: n.Apart, Before: n.With, After: n.Without}
 	for _, name := range n.names() {
-		c.Parts = append(c.Parts, partChange{name, n.Hooks[name], nil})
+		c.Parts = append(c.Parts, partChange{name, n.Hooks[name], n.was(name)})
 	}
 	return c.on(text)
 }
@@ -251,6 +262,9 @@ func (n Notes) settle(h doc) {
 func (n *Note) fits(text string) (count int) {
 	if equal(&text, n.With) {
 		count = 100 // more than there will be hooks
+	}
+	if n.Apart { // any file of Grok's can have the setting, such as that of another profile
+		return count
 	}
 	for name, hook := range n.Hooks {
 		if spots := find(text, name); len(spots) == 1 && spots[0].hook.same(hook) {

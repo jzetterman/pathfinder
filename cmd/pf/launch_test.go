@@ -52,6 +52,15 @@ func TestLaunch(t *testing.T) {
 		t.Errorf("the agent's own exit code became %d", code)
 	}
 
+	// Without the guard in its file, the agent starts, and pf says so.
+	hooks := readFile(home + "/.claude-work/settings.json")
+	os.WriteFile(home+"/.claude-work/settings.json", []byte("{}"), 0o600)
+	if out, code := start(elsewhere, "claude", "work"); code != 0 || !strings.Contains(out, "|~/.claude-work|") || !strings.HasPrefix(out, "pf: the guard is not in ~/.claude-work/settings.json any more") {
+		t.Error(code, out)
+	}
+	expect("~/.local/bin/claude 0 ||||yes", "claude")
+	os.WriteFile(home+"/.claude-work/settings.json", []byte(hooks), 0o600)
+
 	// In the home folder, an agent takes the folder of the default profile for the project's.
 	os.MkdirAll(home+"/plain/sub", 0o755)
 	os.MkdirAll(home+"/repo/.git", 0o755)

@@ -59,6 +59,11 @@ func (c cli) launch(harness string, args []string) error {
 	if broken != nil {
 		fmt.Fprintf(c.log, "pf: %v\n", broken)
 	}
+	if profile != "" {
+		for _, note := range setup.Loose(c.home, harness, profile) {
+			fmt.Fprintf(c.log, "pf: %s\n", strings.ReplaceAll(note, c.home+"/", "~/"))
+		}
+	}
 	return errors.Join(errors.New("pf could not start "+path), syscall.Exec(path, append([]string{place.Program}, args...), env))
 }
 

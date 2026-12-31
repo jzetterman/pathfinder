@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -127,6 +128,22 @@ func Guarded(home, harness, profile string) bool {
 		}
 	}
 	return false
+}
+
+// Loose tells what keeps an added profile apart and is not in its files any more, since the user or an app took it out.
+func Loose(home, name, profile string) (notes []string) {
+	h := called(name, profile)
+	for _, d := range docs([]harness{h}) {
+		text, _, _, _ := edit.Read(d.path(home))
+		switch {
+		case d.block:
+		case !d.apart && len(find(text, "guard")) == 0:
+			notes = append(notes, fmt.Sprintf("the guard is not in %s any more, so pf blocks nothing in this profile. To put it back: pf apply --overwrite %s/guard", d.path(home), h.id()))
+		case d.apart && !slices.ContainsFunc(findApart(text), func(s spot) bool { return s.hook.same(apartHook()) }):
+			notes = append(notes, fmt.Sprintf("%s is not true in %s, so Grok also loads the plugins of your default Claude Code. pf apply tells more", apartSetting, d.path(home)))
+		}
+	}
+	return notes
 }
 
 // HomeProject reports whether an agent in this folder has the home folder as its project. It then takes a folder such as
