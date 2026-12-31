@@ -319,7 +319,7 @@ func (h doc) plan(home, only string, wants []want, notes Notes) (f File, c chang
 	if h.block && h.replaced(home) {
 		f.Hint = fmt.Sprintf("%s reads %s in place of this file, for as long as you have it", h.title, h.instead)
 	}
-	old := notes.at(h, f.Path, target)
+	old := notes.at(home, h, f.Path, target)
 	if old == nil {
 		if old = (&Note{Harness: h.name, Profile: h.profile, Block: h.block, Apart: h.apart}); exists { // pf did not make this file, so it stays when the hooks go
 			old.Without = empty(h.block || h.apart)

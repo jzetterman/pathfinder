@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"reflect"
 
 	"github.com/pelletier/go-toml/v2"
@@ -101,6 +100,17 @@ func sameBut(before, after string, want *Hook) bool {
 	return len(a)+len(b) == 0 || reflect.DeepEqual(a, b)
 }
 
+// sharedWith gives the title of Grok in another profile whose settings are this file too, through a link, or "".
+func (d doc) sharedWith(home, target string) string {
+	for _, profile := range append([]string{""}, d.others...) {
+		other := doc{harness: called(d.name, profile, d.others...), apart: true}
+		if _, real, _, err := edit.Read(other.path(home)); profile != d.profile && err == nil && real == target {
+			return other.title
+		}
+	}
+	return ""
+}
+
 // sharesSettings reports whether pf leaves this settings file as it is: it has the setting already, from pf or from the user,
 // or it is that of another profile too, through a link.
 func (p *planner) sharesSettings(d doc) (f File, skip bool) {
@@ -112,12 +122,9 @@ func (p *planner) sharesSettings(d doc) (f File, skip bool) {
 	if now := findApart(text); len(now) == 1 && now[0].hook.same(apartHook()) {
 		return f, true
 	}
-	for _, cfg := range p.all {
-		other := called(d.name, cfg.Profile, cfg.Profiles...)
-		if _, real, _, err := edit.Read(filepath.Join(other.root(p.home), grokSettings)); err == nil && real == target && cfg.Profile != d.profile {
-			return File{Harness: d.name, Title: d.title, Profile: d.profile, Path: path, Target: target,
-				Hint: "through a link, this is also the file of " + other.title + ". So pf leaves it, and Grok here loads the plugins of your default Claude Code too"}, true
-		}
+	if other := d.sharedWith(p.home, target); other != "" {
+		return File{Harness: d.name, Title: d.title, Profile: d.profile, Path: path, Target: target,
+			Hint: "through a link, this is also the file of " + other + ". So pf leaves it, and Grok here loads the plugins of your default Claude Code too"}, true
 	}
 	return f, false
 }

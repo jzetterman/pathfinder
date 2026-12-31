@@ -500,7 +500,7 @@ func (p *planner) give(cfg config.Config) grok {
 	// out. The plan for it comes before Grok's.
 	stays := func(path string, h doc, part string) bool {
 		if p.leaves(h) {
-			notes.settle(h)
+			notes.settle(home, h)
 		}
 		text, target, _, _ := edit.Read(path)
 		if slices.ContainsFunc(p.files, func(f File) bool { return f.Target == target && f.Err == nil }) {
@@ -586,7 +586,7 @@ func (p *planner) takeBack(cfg config.Config, grok grok) {
 		if twice && !(h.name == "grok" && grok.gets[h.cell()]) || !twice && !p.leaves(h) {
 			continue
 		}
-		notes.settle(h)
+		notes.settle(home, h)
 		_, reads, _, _ := edit.Read(h.path(home))
 		if _, handled := p.done[reads]; twice && !handled && !slices.ContainsFunc(notes.of(h), func(path string) bool { return notes[path].Target == reads }) {
 			// The file can have our parts without a note, as from another machine.
@@ -661,7 +661,7 @@ func Remove(home string) (*Job, error) {
 	for _, cfg := range profiles {
 		text, _ := Instructions(home, cfg)
 		for _, h := range docs(in(cfg)) {
-			notes.settle(h)
+			notes.settle(home, h)
 			for _, path := range notes.of(h) {
 				if seen[path] || notes[path].Profile != h.profile {
 					continue

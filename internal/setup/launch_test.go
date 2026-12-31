@@ -2,6 +2,7 @@ package setup
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -170,8 +171,47 @@ func TestApart(t *testing.T) {
 		t.Error(text(dir+"/.grok/config.toml"), text(dir+"/other.toml"))
 	}
 
-	applyBoth(t, dir, first, work) // the setting in the file is not pf's, so the link goes back to the other one
-	os.Remove(dir + "/" + grokConfig)
+	for _, place := range []string{".grok/config.toml", "theirs.toml"} { // a file becomes a link, and the first one cannot be read
+		dir := home(t, map[string]string{place: ours})
+		applyBoth(t, dir, first, work)
+		link := dir + "/" + grokConfig
+		os.Remove(link)
+		if place == "theirs.toml" {
+			write(t, dir+"/other.toml", "")
+			os.Symlink("../other.toml", link)
+			applyBoth(t, dir, first, work)
+			os.Remove(dir + "/other.toml")
+			os.Mkdir(dir+"/other.toml", 0o755)
+			os.Remove(link)
+		}
+		os.Symlink("../"+place, link)
+		if uninstall(t, dir); text(dir+"/"+place) != ours {
+			t.Errorf("%s: %q", place, text(dir+"/"+place))
+		}
+	}
+	for place, theirs := range map[string]string{".grok/config.toml": ours, "theirs.toml": ours + theirs} { // the first file becomes a link, and the link leads elsewhere
+		dir := home(t, map[string]string{place: theirs, "other.toml": "", "new.toml": "", ".grok-work/x": ""})
+		link := dir + "/" + grokConfig
+		os.Symlink("../other.toml", link)
+		applyBoth(t, dir, first, work)
+		os.Remove(dir + "/other.toml")
+		os.Symlink(place, dir+"/other.toml")
+		os.Remove(link)
+		os.Symlink("../new.toml", link)
+		if uninstall(t, dir); text(dir+"/"+place) != theirs {
+			t.Errorf("%s: %q", place, text(dir+"/"+place))
+		}
+	}
+	dir = home(t, map[string]string{".grok-play/config.toml": ""})
+	target, _ := filepath.EvalSymlinks(dir + "/.grok-play/config.toml")
+	for profile, want := range map[string]string{"": "Grok (play)", "work": "Grok (play)", "play": ""} {
+		if got := (doc{harness: called("grok", profile, "work", "play"), apart: true}).sharedWith(dir, target); got != want {
+			t.Errorf("%s shares the file with %q", profile, got)
+		}
+	}
+
+	// The user moves the file, and the link with it.
+	dir = home(t, map[string]string{".grok/config.toml": ours, "other.toml": "", ".grok-work/x": ""})
 	os.Symlink("../other.toml", dir+"/"+grokConfig)
 	applyBoth(t, dir, first, work)
 	os.Rename(dir+"/other.toml", dir+"/moved.toml")

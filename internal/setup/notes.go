@@ -189,7 +189,7 @@ func (n Notes) made(dir string) bool {
 
 // at gives the note for h's file at path, which leads to target now. When the user has
 // pointed a link at another file, the note of the first one stays, under its real path.
-func (n Notes) at(h doc, path, target string) *Note {
+func (n Notes) at(home string, h doc, path, target string) *Note {
 	text, _, _, _ := edit.Read(path)
 	var here *Note // the best one for the file itself: of any link to it, or from before a link moved
 	for _, path := range n.of(h) {
@@ -202,15 +202,19 @@ func (n Notes) at(h doc, path, target string) *Note {
 		return here
 	}
 	first, real, exists, err := edit.Read(old.Target)
+	// Grok's setting has no mark of pf's. So the file has to be as pf left it, and not that of another profile.
+	mine := func(text, target string) bool {
+		return !h.apart || old.fits(text) > 0 && h.sharedWith(home, target) == ""
+	}
 	switch {
 	case err == nil && (!exists || real == target): // the same file, or another one took its place
 	case err != nil || real == old.Target:
 		n[old.Target] = best(first, old, n[old.Target])
-	default: // the first file has moved too, and a link to it is in its old place
+	case mine(first, real): // the first file has moved too, and a link to it is in its old place
 		n[real] = best(first, old.moved(real), n[real])
 	}
-	// The first file in a new place, or a copy of it. A copy with Grok's setting can be the file of another profile.
-	if here == nil && old.fits(text) > 0 && !(h.apart && exists && real != target) {
+	gone := err == nil && (!exists || real == target)
+	if here == nil && old.fits(text) > 0 && (gone || !h.apart) && mine(text, target) { // the first file in a new place, or a copy of it
 		here = old.moved(target)
 	}
 	if here == nil { // a file that pf has not seen
@@ -231,11 +235,11 @@ func (n *Note) moved(target string) *Note {
 }
 
 // settle follows the links of a harness's files, and leaves one note for each real file.
-func (n Notes) settle(h doc) {
+func (n Notes) settle(home string, h doc) {
 	for _, path := range n.of(h) {
 		if _, target, _, err := edit.Read(path); err == nil {
 			harness, profile := n[path].Harness, n[path].Profile
-			if note := n.at(h, path, target); note != nil {
+			if note := n.at(home, h, path, target); note != nil {
 				own := *note // it can be the note of another harness that has the same file
 				own.Harness, own.Profile = harness, profile
 				n[path] = &own
