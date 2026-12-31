@@ -56,7 +56,7 @@ main() {
   trap 'exit 1' HUP INT TERM
 
   if [ -e "$pf" ]; then
-    printf 'This replaces the pf that is there. Next time, use pf upgrade. You can take that back with pf rollback.\n'
+    printf 'This replaces the pf that is there, and pf rollback cannot bring it back. Next time, use pf upgrade, which it can undo.\n'
   fi
   printf 'Downloading pf %s for %s-%s\n' "$version" "$os" "$arch"
   for name in "$file" checksums.txt; do

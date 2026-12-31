@@ -43,6 +43,7 @@ func hasPf(t *testing.T, what, dir, version string, copies int) {
 // TestStopUpgradeAnywhere stops an upgrade and its rollback after each change on the disk, and then finishes it and
 // undoes it. There is an earlier upgrade, so the copies for its rollback are there too.
 func TestStopUpgradeAnywhere(t *testing.T) {
+	everyCase(t)
 	first, second := full, full
 	first.Skills = config.Skills{Enabled: true, Unslop: true}
 	second.Skills = config.Skills{Enabled: true, Correct: true}
