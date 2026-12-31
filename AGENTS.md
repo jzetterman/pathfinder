@@ -53,7 +53,7 @@ The Mac check on GitHub runs on an Intel Mac for now.
 
 ## Release
 
-1. Run `bin/check` and `go test -race ./...` on a Mac with Apple silicon.
+1. Run `bin/check` and `go test -race -short ./...` on a Mac with Apple silicon.
 2. When the checks on `main` are green: `gh workflow run release.yml -f version=0.1.0`. This makes a draft.
    If the step "Make the draft" fails, it can leave a draft without all files. Look at it, delete it, and run again.
 3. See that the draft has seven files: four programs, `checksums.txt`, `licenses.txt` and `install.sh`. Read its notes,

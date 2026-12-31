@@ -93,6 +93,7 @@ func isSkill(t *testing.T, dir string, files map[string]string) {
 
 // TestSkillUpdateStops stops the update of a skill after each write, and finishes and undoes it.
 func TestSkillUpdateStops(t *testing.T) {
+	everyCase(t)
 	cfg := only("claude", "unslop", "correct")
 	for _, way := range []string{Apply, Rollback} {
 		steps := 0

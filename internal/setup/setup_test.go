@@ -30,8 +30,17 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	edit.Flush = func(*os.File) error { return nil }
+	edit.Quick = true
 	os.Exit(m.Run())
+}
+
+// everyCase marks a test that goes through a long list of cases in one goroutine. The race detector has nothing to find
+// there and makes it many times slower, so its run is with -short, which leaves these out. bin/check runs them all.
+func everyCase(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("-short")
+	}
 }
 
 // mine is a user's settings file with a hook of their own.
@@ -290,6 +299,7 @@ func TestUndoIsExact(t *testing.T) {
 // and undoes it. Two skills will do, one of them with folders: the time grows with the square of the
 // number of files, and on a Mac each write starts another program.
 func TestStopAnywhere(t *testing.T) {
+	everyCase(t)
 	full := full
 	full.Skills = config.Skills{Enabled: true, CreateVerificationSkill: true, Unslop: true}
 	start := func() string { return home(t, map[string]string{claudeFile: mine, claudeRules: "# Mine\n"}) } // pf makes ~/.codex

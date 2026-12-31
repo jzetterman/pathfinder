@@ -80,6 +80,7 @@ func TestGrokGetsEachPartOnce(t *testing.T) {
 
 // TestGrokThenClaude: when Claude Code comes later, Grok's own parts go, also when the run stops halfway.
 func TestGrokThenClaude(t *testing.T) {
+	everyCase(t)
 	alone, with := only("grok", "unslop"), only("claude,grok", "unslop")
 	alone.Instructions.Enabled, with.Instructions.Enabled = true, true
 	start := func() string {

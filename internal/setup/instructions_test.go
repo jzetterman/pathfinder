@@ -75,6 +75,7 @@ func TestInstructionsFollowSettings(t *testing.T) {
 }
 
 func TestBlockIsExact(t *testing.T) {
+	everyCase(t)
 	want, _ := Instructions(home(t, nil), full)
 	for _, before := range []string{"", "\n", "\n\n\n", "# Mine", "# Mine\n", "# Mine\n\n", "a\r\nb\r\n", "a\r\nb", "\ufeff# Mine\n", "a\r\nb\nc\n"} {
 		dir := home(t, map[string]string{claudeRules: before})
@@ -109,6 +110,7 @@ func TestBlockIsExact(t *testing.T) {
 
 // TestBlockAmongYourText: the user edits the file around the block.
 func TestBlockAmongYourText(t *testing.T) {
+	everyCase(t)
 	for _, c := range []struct{ before, above, below, want string }{
 		{"# Mine\n", "", "\n# Later\n", "# Mine\n\n# Later\n"},
 		{"# Mine\n", "# First\n", "", "# First\n# Mine\n"},

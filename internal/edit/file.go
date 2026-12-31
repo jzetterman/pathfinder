@@ -44,9 +44,16 @@ func Real(path string) (string, error) {
 	return filepath.Join(real, filepath.Base(path)), nil
 }
 
-// Flush puts a file on the disk, for a power cut. That is slow on a Mac, so the tests of setup, which would do it
-// tens of thousands of times and never cut the power, replace it.
-var Flush = (*os.File).Sync
+// Quick is only for the tests of setup, which write tens of thousands of files. It leaves out what costs a Mac 3 to 7 ms
+// each time: putting a file on the disk, for a power cut, and keeping its access list.
+var Quick bool
+
+func flush(file *os.File) error {
+	if Quick {
+		return nil
+	}
+	return file.Sync()
+}
 
 // Write replaces a file in one step, so no program reads half of it. target is the real file
 // that Read gave, so a link stays a link, and one that moved since then changes nothing. The
@@ -72,13 +79,15 @@ func WriteNew(target, text string, mode fs.FileMode) error {
 		return err
 	}
 	defer os.Remove(temp.Name())
-	if err = dropAccess(temp); err == nil && exists {
-		err = keepAccess(target, temp)
+	if !Quick {
+		if err = dropAccess(temp); err == nil && exists {
+			err = keepAccess(target, temp)
+		}
 	}
 	if err == nil {
 		_, err = temp.WriteString(text)
 	}
-	if err = errors.Join(err, temp.Chmod(mode), Flush(temp), temp.Close()); err != nil {
+	if err = errors.Join(err, temp.Chmod(mode), flush(temp), temp.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(temp.Name(), target); err != nil {
@@ -130,7 +139,7 @@ func syncFolder(path string) error {
 		return err
 	}
 	defer dir.Close()
-	return Flush(dir)
+	return flush(dir)
 }
 
 // Move renames a file of pf's own, over one that is there.

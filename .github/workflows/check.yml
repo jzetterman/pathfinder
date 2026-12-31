@@ -32,5 +32,5 @@ jobs:
         with:
           go-version-file: go.mod
       - run: bin/check
-      - run: go test -race ./...
+      - run: go test -race -short ./... # -short leaves out long tests without a second goroutine; bin/check ran them
       - run: go test ./internal/hook -run '^$' -fuzz FuzzGuard -fuzztime 30s
