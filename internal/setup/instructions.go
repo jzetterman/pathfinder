@@ -61,8 +61,15 @@ func Instructions(home string, cfg config.Config) (string, error) {
 	about := struct {
 		config.Instructions
 		Root, Models, Own string
+		Start, AskProject string // when to get a review, or the command that tells it for a project
 		ForcePush         bool
-	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.Join(rules, "\n\n"), cfg.Guard.ForcePush}
+	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.Join(rules, "\n\n"), string(cfg.Reviews.Start), "", cfg.Guard.ForcePush}
+	if len(cfg.Reviews.AskIn)+len(cfg.Reviews.AlwaysIn) > 0 {
+		about.AskProject = Program + " config get --project " + config.StartKey
+		if cfg.Profile != "" {
+			about.AskProject += " --profile " + cfg.Profile
+		}
+	}
 	if slices.ContainsFunc(cfg.Models.Jobs(), func(job config.Job) bool { return !slices.Contains(job.Models, config.NoModel) }) {
 		about.Models = ModelsFile(cfg)
 	}

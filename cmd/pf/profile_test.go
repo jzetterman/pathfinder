@@ -215,7 +215,7 @@ func TestProfileWizard(t *testing.T) {
 	if err != nil || strings.Contains(out, "T3 Code") || strings.Contains(out, "Profiles ") || strings.Contains(out, "Hermes") {
 		t.Errorf("%v\n%s", err, out)
 	}
-	out, err = asked(home, []string{"2", "", "0", "y"}, "configure", "models", "--profile", "work")
+	out, err = asked(home, []string{"2", "", "0", "", "y"}, "configure", "models", "--profile", "work")
 	if err != nil || !strings.Contains(out, "pf configure --profile work --model hard=") || !strings.Contains(readFile(config.ProfilePath(home, "work")), "hard = ") ||
 		strings.Contains(settingsOf(home), "hard") {
 		t.Errorf("%v\n%s", err, out)

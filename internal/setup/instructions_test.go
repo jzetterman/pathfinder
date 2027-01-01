@@ -45,6 +45,9 @@ func TestInstructionsFollowSettings(t *testing.T) {
 		{change: func(c *config.Config) {
 			c.Models = config.Models{Hard: "none", Review: config.Reviewers{"none"}, Quick: "none"}
 		}, out: ModelsFile(config.Config{})},
+		{change: func(c *config.Config) { c.Reviews.Start = config.StartAlways }, out: "offer me a review", in: "get a review by an agent that didn't write it. Don't ask me first.\n"},
+		{change: func(c *config.Config) { c.Reviews.AlwaysIn = config.Names{"~/a"} }, out: "change, offer me", in: "run `~/.local/bin/pf config get --project reviews.start` in"},
+		{change: func(c *config.Config) { c.Reviews.AskIn, c.Profile = config.Names{"~/a"}, "work" }, in: "reviews.start --profile work` in"},
 	} {
 		cfg := config.Default()
 		c.change(&cfg)

@@ -30,6 +30,22 @@ pf config remove models.review grok/grok                        # take one out
 - `pf` before 0.4.0 knows only one reviewer. After a rollback to it, it shows a message and picks the reviewer itself, until you
   set one. Your other settings still count.
 
+## When a review starts
+
+After a substantial change, your agent asks if you want a review. To get one each time without the question:
+
+```sh
+pf config set reviews.start always              # in every project
+pf config set --project reviews.start always    # only in the project of this folder; ask turns it around
+pf config get --project reviews.start           # what counts here
+```
+
+- The first change for a project also changes the text that your agents read, so run `pf apply` after it. `pf` tells you when.
+- A project is a repo with all its worktrees. In the settings, `reviews.always-in` and `reviews.ask-in` hold the folders. A folder
+  counts for all projects in it, and the closest one decides. If you move a project, set it again.
+- The choice is in your own settings, and never in the repo. So a repo that you clone cannot use up your quota.
+- The agent decides what is substantial. An agent that works for another agent starts no review.
+
 ## How pf picks
 
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews

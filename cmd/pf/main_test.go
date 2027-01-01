@@ -428,6 +428,55 @@ func TestSetTogether(t *testing.T) {
 }
 
 // TestModels runs the commands that pick a model.
+// TestReviewsInProject: a choice for a project counts in its worktrees and subfolders, and nowhere else.
+func TestReviewsInProject(t *testing.T) {
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	tools := "PATH=" + os.Getenv("PATH")
+	home, bin := newHome(t, true), t.TempDir()
+	os.Symlink(path, bin+"/git")
+	t.Setenv("PATH", bin) // no agents of this machine
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(path, append([]string{"-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), tools) // git submodule is a shell script
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	app, tree, bare := home+"/code/app", home+"/trees/one", home+"/bare"
+	git("init", "-q", app)
+	git("-C", app, "commit", "-q", "--allow-empty", "-m", "x")
+	git("-C", app, "worktree", "add", "-q", tree)
+	git("clone", "-q", "--bare", app, bare+".git")
+	git("-C", bare+".git", "worktree", "add", "-q", "-b", "two", bare)
+	git("-C", app, "-c", "protocol.file.allow=always", "submodule", "add", "-q", bare+".git", "sub")
+	os.MkdirAll(app+"/deep/er", 0o755)
+	in := func(folder, want string) {
+		t.Helper()
+		t.Chdir(folder)
+		tryAll(t, home, []try{{"config get --project reviews.start", "", want + "\n", ""}})
+	}
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	in(app, "ask")
+	t.Chdir(tree)
+	tryAll(t, home, []try{{"config set --project reviews.start always", "", "Run `pf apply` to update it.\nreviews.start is always in ~/code/app, also in its worktrees.\n", ""}})
+	for folder, want := range map[string]string{app: "always", tree: "always", app + "/deep/er": "always", home: "ask", bare: "ask"} {
+		in(folder, want)
+	}
+	in(app+"/sub", "always") // it is in the folder
+	t.Chdir(bare)
+	tryAll(t, home, []try{{"config set reviews.start always --project", "", "is always in ~/bare.git", ""}})
+	in(bare, "always")
+	tryAll(t, home, []try{
+		{"config set --project guard.root block", "", "", "Only that setting"}, {"config set --project reviews.start never", "", "", "use ask or always"},
+		{"config get --project", "", "", "Only that setting"}, {"config remove reviews.always-in ~/bare.git", "", "", ""},
+	})
+	in(bare, "ask")
+}
+
 func TestModels(t *testing.T) {
 	home := newHome(t, true)
 	folder := home + "/.claude/cache/model-catalog"

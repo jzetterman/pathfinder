@@ -133,6 +133,7 @@ type Config struct {
 	Hooks        Hooks        `toml:"hooks"`
 	Skills       Skills       `toml:"skills"`
 	Models       Models       `toml:"models"`
+	Reviews      Reviews      `toml:"reviews"`
 
 	Profile string `toml:"-"` // the added profile that these are for; "" is the default one
 	Adopt   bool   `toml:"-"` // the user said that the profile can use a folder that was there before it
@@ -166,7 +167,8 @@ func Default() Config {
 		Hooks:        Hooks{Check: true, Models: true},
 		Skills: Skills{Enabled: true, BabysitPR: true, BlastRadius: true, CatchUp: true, Correct: true,
 			CreateVerificationSkill: true, FullStop: true, PeerReview: true, Unslop: true},
-		Models: Models{Auto, Reviewers{Auto}, Auto},
+		Models:  Models{Auto, Reviewers{Auto}, Auto},
+		Reviews: Reviews{Start: StartAsk},
 	}
 }
 
@@ -241,8 +243,8 @@ func parse(base Config, data []byte) (c Config, wrong []string, err error) {
 		c.Guard.Root = base.Guard.Root
 	}
 	for _, p := range c.Guard.Paths {
-		if p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
-			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; start it with / or ~/", p))
+		if err := fullPath(p); err != nil {
+			wrong = append(wrong, fmt.Sprintf("guard.paths has %q; %v", p, err))
 		}
 	}
 	for _, d := range c.Guard.Deny {
@@ -267,6 +269,7 @@ func parse(base Config, data []byte) (c Config, wrong []string, err error) {
 	}
 	reviewers, mistakes := c.Models.Review.check()
 	c.Models.Review, wrong = reviewers, append(wrong, mistakes...)
+	wrong = append(wrong, c.Reviews.check(base.Reviews.Start)...)
 	c.Harnesses = slices.DeleteFunc(c.Harnesses, func(name string) bool {
 		if slices.Contains(Harnesses, name) {
 			return false
@@ -291,5 +294,6 @@ func (c Config) clone() Config {
 	c.Harnesses, c.Profiles = slices.Clone(c.Harnesses), slices.Clone(c.Profiles)
 	c.Guard.Paths, c.Guard.BannedModels, c.Guard.Deny = slices.Clone(c.Guard.Paths), slices.Clone(c.Guard.BannedModels), slices.Clone(c.Guard.Deny)
 	c.Models.Review = slices.Clone(c.Models.Review)
+	c.Reviews.AskIn, c.Reviews.AlwaysIn = slices.Clone(c.Reviews.AskIn), slices.Clone(c.Reviews.AlwaysIn)
 	return c
 }

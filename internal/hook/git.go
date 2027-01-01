@@ -94,6 +94,22 @@ func repoRoot(dir string) string {
 	return realpath(root)
 }
 
+// Project gives the folders of the project that holds dir: its main checkout first, and then the worktree if dir is in another
+// one. Outside Git, it is dir itself.
+func Project(dir string) []string {
+	top := repoRoot(dir)
+	if top == "" {
+		return []string{realpath(dir)}
+	}
+	common, err := gitLine(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common = realpath(common)
+	main := strings.TrimSuffix(common, "/.git")                        // without it, it is a bare repo with worktrees
+	if err != nil || strings.Contains(main, "/.git/") || main == top { // that is a submodule
+		return []string{top}
+	}
+	return []string{main, top}
+}
+
 func clip(s string, n int) string {
 	if len(s) > n {
 		return s[:n]
