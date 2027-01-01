@@ -92,6 +92,9 @@ func TestAddAndRemove(t *testing.T) {
 		{"remove", two, "models.review", "codex/luna", "does not have \"codex/luna\". It has: codex/sol high, claude/opus high"},
 		{"add", two, "models.review", "none", "none beside other models"},
 		{"add", two, "models.review", "opus", "such as \"codex/sol high\""},
+		{"add", "", "models.review", "codex/sol claude/opus", "a comma between two models"},
+		{"add", "", "models.review", "codex/sol high claude/opus high", "a comma between two models"},
+		{"add", "[models]\nreview = \"codex/sol\"\n", "models.review", "claude/opus", "[models]\nreview = \"codex/sol , claude/opus\"\n"}, // see literal
 		{"add", "", "guard.paths", "~/a  b", "[guard]\npaths = [\"~/a  b\"]\n"},
 		{"add", "harnesses = [\"claude\"]\n", "harnesses", "claude", "harnesses = [\"claude\"]\n"},
 		{"remove", "harnesses = [\"claude\", \"codex\"]\n", "harnesses", "claude", "harnesses = [\"codex\"]\n"},

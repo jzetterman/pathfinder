@@ -320,7 +320,7 @@ func (c cli) set(profile, how, key, value string) error {
 		if err != nil {
 			return fmt.Errorf("the setting is saved, but pf did not pick the models: %w", err)
 		}
-		fmt.Fprint(c.out, picks.lines(func(r *models.Report) bool { return mine && len(picks) == 1 || r.Changed }))
+		fmt.Fprint(c.out, picks.lines(func(r *models.Report) bool { return mine || r.Changed }))
 	}
 	return nil
 }

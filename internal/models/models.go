@@ -27,8 +27,11 @@ type Pick struct {
 	Effort  string `json:"effort,omitempty"`
 	Was     string `json:"was,omitempty"` // the model before this one
 	Note    string `json:"note,omitempty"`
-	For     string `json:"for,omitempty"` // the setting of this one, for a job with more than one model
+	For     string `json:"for,omitempty"`  // the setting of this one, for a job with more than one model
+	Copy    bool   `json:"copy,omitempty"` // another model of the job is the same one, so this one does nothing
 }
+
+const turnedOff = "you turned it off"
 
 // auto is what pf picks by itself: the first that works in a harness that pf sets up. A review
 // goes to another maker's model than most work, if there is one.
@@ -148,32 +151,21 @@ func Preview(home string, cfg config.Config) *Report {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
 	for _, job := range cfg.Models.Jobs() {
-		var picks, lasts []Pick
-		for i, model := range job.Models {
-			last := old.last(job, i)
-			pick := r.job(job.Name, model, last)
-			if len(job.Models) > 1 {
-				pick.For = string(model)
-			}
-			picks, lasts = append(picks, pick), append(lasts, last)
-		}
-		n := 0
-		for i, pick := range picks {
-			if twice(picks, i) {
-				continue
-			}
-			last := lasts[i]
+		picks := r.job(job, old.Jobs)
+		for i, last := range lasts(job, picks, old.Jobs) {
+			pick := &picks[i]
 			if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
 				pick.Was = last.Model
 			}
-			if pick.Model != last.Model {
-				r.moves = append(r.moves, r.move(job, i, pick, last))
+			known := last.Model == "" && (pick.Copy || had(job.Name, *pick, old.Jobs)) // only the setting is new
+			if pick.Model != last.Model && !known {
+				r.moves = append(r.moves, r.move(job, i, *pick, last))
 			}
 			key := job.Name
-			if n++; n > 1 {
-				key = fmt.Sprintf("%s %d", job.Name, n)
+			if i > 0 {
+				key = fmt.Sprintf("%s %d", job.Name, i+1)
 			}
-			r.jobs, r.picks[key] = append(r.jobs, key), pick
+			r.jobs, r.picks[key] = append(r.jobs, key), *pick
 		}
 	}
 	seen := r.families(old.Families)
@@ -186,33 +178,76 @@ func Preview(home string, cfg config.Config) *Report {
 	return r
 }
 
-// last finds what one model of a job was before. Another one can have come or gone since, so the setting tells which it is.
-func (m memory) last(job config.Job, i int) Pick {
-	for key, pick := range m.Jobs {
-		if name(key) == job.Name && pick.For != "" && word(pick.For) == word(string(job.Models[i])) {
-			return pick
+// job picks each model of a job. old has all earlier picks.
+func (r *Report) job(job config.Job, old map[string]Pick) (picks []Pick) {
+	for _, setting := range job.Models {
+		pick := r.one(job.Name, setting, old)
+		if len(job.Models) > 1 {
+			pick.For = string(setting)
+		}
+		picks = append(picks, pick)
+	}
+	for i := range picks {
+		picks[i].Copy = isCopy(picks, i)
+	}
+	return picks
+}
+
+// lasts finds for each pick of a job what it was before. Models can have come, gone or changed places since.
+func lasts(job config.Job, picks []Pick, old map[string]Pick) []Pick {
+	var keys []string
+	for key := range old {
+		if name(key) == job.Name {
+			keys = append(keys, key)
 		}
 	}
-	first := m.Jobs[job.Name]
-	if len(job.Models) == 1 {
-		return first
+	slices.Sort(keys)
+	out, done := make([]Pick, len(picks)), make([]bool, len(picks))
+	for _, fits := range []func(i int, last Pick) bool{ // the surest sign first
+		func(i int, last Pick) bool { return last.For != "" && word(last.For) == word(string(job.Models[i])) },
+		func(i int, last Pick) bool { return last.Model != "" && last.Model == picks[i].Model },
+		func(i int, last Pick) bool { return sameFamily(last, picks[i]) },
+		func(i int, last Pick) bool { // one took the place of another that is gone
+			return !picks[i].Copy && !slices.ContainsFunc(picks, func(p Pick) bool { return p.Model == last.Model && p.Model != "" })
+		},
+	} {
+		for i := range picks {
+			at := slices.IndexFunc(keys, func(key string) bool { return fits(i, old[key]) })
+			if !done[i] && at >= 0 {
+				out[i], done[i] = old[keys[at]], true
+				keys = slices.Delete(keys, at, at+1)
+			}
+		}
 	}
-	if first.For != "" {
-		return Pick{}
+	return out
+}
+
+// had reports whether a model did the job before.
+func had(job string, pick Pick, old map[string]Pick) bool {
+	for key, last := range old {
+		if name(key) == job && last.Model != "" && last.Model == pick.Model && last.Harness == pick.Harness {
+			return true
+		}
 	}
-	// It was the only one until now. It belongs to the same family, or to auto, or to the first.
-	family, _ := split(first.Model)
-	owner := slices.IndexFunc(job.Models, func(m config.Model) bool {
-		c, _ := m.Choice()
-		return c.Harness == first.Harness && first.Model != "" && (c.Pin == first.Model || c.Family == family)
-	})
-	if owner < 0 {
-		owner = max(0, slices.Index(job.Models, config.Auto))
+	return false
+}
+
+func sameFamily(a, b Pick) bool {
+	one, _ := split(a.Model)
+	two, _ := split(b.Model)
+	return a.Model != "" && a.Harness == b.Harness && one == two
+}
+
+// newest gives the newest model of a family that the job had before, as any of its models.
+func newest(job string, choice config.Choice, old map[string]Pick) (best Pick) {
+	var top []int
+	for key, pick := range old {
+		family, version := split(pick.Model)
+		if name(key) == job && pick.Harness == choice.Harness && family == choice.Family && slices.Compare(version, top) > 0 {
+			best, top = pick, version
+		}
 	}
-	if i != owner {
-		return Pick{}
-	}
-	return first
+	return best
 }
 
 // name gives the job of a key in Report.picks.
@@ -223,16 +258,18 @@ func word(text string) string {
 	return first
 }
 
-// twice reports whether another model of the job is the same one, so this one would do its work again. What pf picked by
-// itself gives way to what the user chose.
-func twice(picks []Pick, i int) bool {
+// isCopy reports whether another model of the job is the same one. What pf picked by itself gives way to what the user
+// chose, also in another version.
+func isCopy(picks []Pick, i int) bool {
 	p := picks[i]
-	family, _ := split(p.Model)
-	return p.Model != "" && slices.ContainsFunc(picks, func(other Pick) bool {
-		choice, _ := config.Model(other.For).Choice()
-		return p.For == config.Auto && other.For != config.Auto && other.Model != "" && other.Harness == p.Harness && (other.Model == p.Model || choice.Family == family)
-	}) || p.Model != "" && slices.ContainsFunc(picks[:i], func(other Pick) bool {
+	if p.Model == "" {
+		return false
+	}
+	return slices.ContainsFunc(picks[:i], func(other Pick) bool {
 		return other.For != config.Auto && other.Harness == p.Harness && other.Model == p.Model
+	}) || p.For == config.Auto && slices.ContainsFunc(picks, func(other Pick) bool {
+		choice, _ := config.Model(other.For).Choice()
+		return other.For != config.Auto && (sameFamily(other, p) && choice.Pin == "" || other.Harness == p.Harness && other.Model == p.Model)
 	})
 }
 
@@ -244,6 +281,9 @@ func (r *Report) move(j config.Job, i int, p, last Pick) string {
 	}
 	if p.Model == "" {
 		return fmt.Sprintf("%s has no model now: %s.", job, p.Note)
+	}
+	if p.Copy {
+		return fmt.Sprintf("%s: %s now picks %s (was %s). Another reviewer uses it already, so it reviews once.", job, j.Models[i], p.Model, last.Model)
 	}
 	text := fmt.Sprintf("%s now uses %s", job, p.Model)
 	if last.Model == "" {
@@ -292,14 +332,14 @@ func (r *Report) families(old map[string][]string) map[string][]string {
 // News tells what changed, in one line for each thing.
 func (r *Report) News() string { return strings.Join(append(slices.Clone(r.moves), r.fresh...), "\n") }
 
-// job picks for one job, by one model in its setting.
-func (r *Report) job(job string, setting config.Model, old Pick) Pick {
+// one picks for one model in the setting of a job.
+func (r *Report) one(job string, setting config.Model, old map[string]Pick) Pick {
 	if setting == config.NoModel {
-		return Pick{Note: "you turned it off"}
+		return Pick{Note: turnedOff}
 	}
 	if setting != config.Auto {
 		choice, _ := setting.Choice() // the settings are checked already
-		return r.list(choice.Harness).pick(choice, old, r.guard)
+		return r.list(choice.Harness).pick(choice, newest(job, choice, old), r.guard)
 	}
 	var skipped []string
 	harness := ""
@@ -309,7 +349,7 @@ func (r *Report) job(job string, setting config.Model, old Pick) Pick {
 		if !l.place.Chosen {
 			continue
 		}
-		pick := l.pick(choice, old, r.guard)
+		pick := l.pick(choice, newest(job, choice, old), r.guard)
 		if pick.Model != "" {
 			if pick.Note != "" {
 				skipped = append(skipped, pick.Note)
@@ -466,6 +506,9 @@ func (r *Report) Lines() string {
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, key := range r.jobs {
 		name, p := name(key), r.picks[key]
+		if p.Copy {
+			continue
+		}
 		var notes []string
 		if p.Was != "" {
 			notes = append(notes, "was "+p.Was)
@@ -483,6 +526,11 @@ func (r *Report) Lines() string {
 		}
 	}
 	w.Flush()
+	for _, key := range r.jobs {
+		if p := r.picks[key]; p.Copy {
+			fmt.Fprintf(&b, "\n%s picks %s too, so it reviews once.\n", p.For, p.Model)
+		}
+	}
 	lines := strings.Split(b.String(), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
@@ -491,6 +539,26 @@ func (r *Report) Lines() string {
 		lines = append(lines, line, "")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// another gives a model that could review too, or "". It is no family that reviews already.
+func (r *Report) another() string {
+	var choices []string
+	for _, m := range auto["review"] {
+		choices = append(choices, string(m))
+	}
+	all := r.Choices()
+	for _, choice := range append(choices, all...) {
+		c, _ := config.Model(choice).Choice()
+		used := slices.ContainsFunc(r.jobs, func(key string) bool {
+			family, _ := split(r.picks[key].Model)
+			return name(key) == "review" && (r.picks[key].Note == turnedOff || r.picks[key].Harness == c.Harness && family == c.Family)
+		})
+		if r.list(c.Harness).place.Chosen && slices.Contains(all, choice) && !used {
+			return choice
+		}
+	}
+	return ""
 }
 
 // String is the whole report for a person.
@@ -504,8 +572,10 @@ func (r *Report) String() string {
 		}
 		fmt.Fprintf(&b, "  %s: %s (list of %s)\n", l.place.Name, strings.Join(l.families(r.guard), ", "), l.saved.Local().Format("2006-01-02 15:04"))
 	}
-	b.WriteString("\nTo change one: " + r.set() + " models.review \"claude/opus high\"\n" +
-		"To add a second reviewer: " + strings.Replace(r.set(), "set", "add", 1) + " models.review \"claude/opus high\"\n")
+	b.WriteString("\nTo change one: " + r.set() + " models.review \"claude/opus high\"\n")
+	if more := r.another(); more != "" {
+		b.WriteString("To add a reviewer: " + strings.Replace(r.set(), "set", "add", 1) + " models.review \"" + more + "\"\n")
+	}
 	return b.String()
 }
 
@@ -518,13 +588,14 @@ func (r *Report) markdown() string {
 	var off strings.Builder
 	count := map[string]int{}
 	for _, key := range r.jobs {
-		if r.picks[key].Model != "" {
+		if p := r.picks[key]; p.Model != "" && !p.Copy {
 			count[name(key)]++
 		}
 	}
 	for _, key := range r.jobs {
 		name, p := name(key), r.picks[key]
 		switch {
+		case p.Copy:
 		case p.Model != "":
 			fmt.Fprintf(&b, "| %s | %s | `%s` | %s |\n", name, p.Harness, p.Model, p.effort())
 		case count[name] > 0:

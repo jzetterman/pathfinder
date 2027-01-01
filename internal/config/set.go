@@ -116,7 +116,13 @@ func Diff(a, b Config) (all []Setting) {
 func literal(v reflect.Value) string {
 	var parts []string
 	if reviewers, ok := v.Interface().(Reviewers); ok {
-		v = reflect.ValueOf(reviewers.String())
+		text := reviewers.String()
+		if len(strings.Fields(text)) == 2 && len(reviewers) == 2 {
+			// A pf that knows one reviewer would read the second one as the effort of the first. It refuses three words, and then
+			// picks the reviewer itself.
+			text = strings.Replace(text, ",", " ,", 1)
+		}
+		v = reflect.ValueOf(text)
 	}
 	switch v.Kind() {
 	case reflect.Slice:

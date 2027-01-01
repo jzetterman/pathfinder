@@ -92,7 +92,8 @@ func TestProfile(t *testing.T) {
 		t.Error(readFile(work))
 	}
 	// The next one goes after it, and the models of each have a file.
-	tryAll(t, home, []try{{"profile add play --yes", "", "profiles = work,play", ""}, {"config set models.hard none --profile play", "", "hard", ""}, {"models", "", "Profile play", ""}, {"models --profile play", "", "hard    none", ""}})
+	tryAll(t, home, []try{{"profile add play --yes", "", "profiles = work,play", ""}, {"config set models.hard none --profile play", "", "hard", ""}, {"models", "", "Profile play", ""}, {"models --profile play", "", "hard    none", ""},
+		{"config add models.review claude/nova", "", "Profile play\n", ""}, {"config set models.review auto", "", "Profile play\n", ""}})
 	if one, two := readFile(home+"/.local/state/pathfinder/models/work.md"), readFile(home+"/.local/state/pathfinder/models/play.md"); one == two || !strings.Contains(two, "pf config set --profile play") {
 		t.Errorf("%s\n%s", one, two)
 	}
