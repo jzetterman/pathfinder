@@ -473,6 +473,9 @@ func TestSyncOnStart(t *testing.T) {
 		"partial clone": {on, "startup", func(m *machine, clone, _ string) {
 			m.git(clone, "config", "remote.origin.promisor", "true")
 		}, "in a partial clone", false},
+		"partial clone by its filter": {on, "startup", func(m *machine, clone, _ string) {
+			m.git(clone, "config", "remote.origin.partialclonefilter", "blob:none")
+		}, "in a partial clone", false},
 		"no origin":      {on, "startup", func(m *machine, clone, _ string) { m.git(clone, "remote", "remove", "origin") }, "", false},
 		"origin is gone": {on, "startup", func(m *machine, _, _ string) { os.RemoveAll(m.home + "/origin.git") }, "Could not update local main: git fetch failed", false},
 	} {
@@ -485,7 +488,11 @@ func TestSyncOnStart(t *testing.T) {
 				c.change(m, clone, tree)
 			}
 			before := m.git(clone, "rev-parse", "main")
+			m.write(clone+"/.git/FETCH_HEAD", "a branch to merge\n")
 			got := m.atStart(clone, c.source)
+			if kept, _ := os.ReadFile(clone + "/.git/FETCH_HEAD"); string(kept) != "a branch to merge\n" {
+				t.Errorf("FETCH_HEAD is now %q", kept)
+			}
 			if !strings.Contains(got, c.want) || (got == "") != (c.want == "") {
 				t.Errorf("got %q", got)
 			}
@@ -559,14 +566,14 @@ func TestSyncIsNotCutOff(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	for name, wait := range map[string]string{"stopped": "2", "slow": "17"} {
+	for name, wait := range map[string]string{"stopped": "2", "slow": "8"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := newMachine(t, "[hooks]\nsync-on-start = true\n")
 			clone, head := m.merged(true)
 			m.script(m.home+"/fake-bin/git", `case " $* " in *" merge "*) touch "$HOME/merging"; sleep `+wait+`;; esac; exec "`+real+`" "$@"`)
 			if name == "slow" {
-				m.contains(m.atStart(clone, "startup"), "takes longer than 15s. Git goes on with it.")
+				m.contains(m.atStart(clone, "startup"), "takes longer than 5s. Git goes on with it.")
 			} else {
 				cmd := exec.Command(hookCommand[0], append(slices.Clone(hookCommand[1:]), "session-start")...)
 				cmd.Env, cmd.Stdin = m.environ(), strings.NewReader(`{"cwd": "`+clone+`"}`)

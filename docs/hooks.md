@@ -30,7 +30,7 @@ At the start of a session:
 
 - You hear about it only when main moved or could not be updated.
 - The session waits for it. `pf` gives up if the download takes longer than 5 seconds. An update of many files that takes
-  longer than 15 seconds goes on in the background.
+  longer than 5 seconds goes on in the background.
 - Git and ssh cannot ask for a password. An SSH agent that asks you to approve each use, such as 1Password's, still does.
 - Nothing happens if the harness says that it compacts, forks or reloads a session, since the agent is then in the middle of
   its work.

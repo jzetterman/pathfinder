@@ -161,7 +161,7 @@ func pullState(root, selector string) string {
 // partialClone reports whether the clone gets its files from origin only when it needs them, as after
 // `git clone --filter=blob:none`.
 func partialClone(root string) bool {
-	out, _ := git(root, "config", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`)
+	out, _ := git(root, "config", "--get-regexp", `^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$`)
 	return out != ""
 }
 
@@ -206,7 +206,8 @@ var (
 	afterMerge = syncWay{write: true, network: 60 * time.Second, merge: 60 * time.Second}
 	onlyLook   = syncWay{}
 	// The user waits for the start of a session, and a question from Git or ssh would land in the harness's screen.
-	atStart = syncWay{write: true, network: 5 * time.Second, merge: 15 * time.Second,
+	// Hermes waits 14 seconds, and has to hear it when Git goes on with the update.
+	atStart = syncWay{write: true, network: 5 * time.Second, merge: 5 * time.Second,
 		env: []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "GCM_INTERACTIVE=never", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"}}
 )
 
@@ -237,8 +238,9 @@ func syncMain(root string, way syncWay) (synced, error) {
 	}
 	if way.write {
 		// An empty --refmap ignores remote.origin.fetch, which could name a local branch. A
-		// submodule has its own, so the fetch stays out of submodules.
-		if _, err := gitEnv(env, way.network, root, "fetch", "--quiet", "--no-recurse-submodules", "--refmap=", "origin",
+		// submodule has its own, so the fetch stays out of submodules. FETCH_HEAD can hold a branch that the user
+		// is about to merge.
+		if _, err := gitEnv(env, way.network, root, "fetch", "--quiet", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin",
 			"+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 			return synced{}, err
 		}
