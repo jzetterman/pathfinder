@@ -14,7 +14,7 @@ computer, and you want them to check their work, ask before big steps, and never
 Claude Code: ~/.claude/settings.json
   guard          add  blocks tool calls that break a guard rule
   stop           add  runs the repo's bin/check before a turn ends
-  session-start  add  looks for newer models
+  session-start  add  looks for newer models, and can update local main
 
 Claude Code: ~/.claude/CLAUDE.md
   instructions   add  working rules; to read them: pf instructions

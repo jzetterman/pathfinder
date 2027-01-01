@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -64,19 +66,61 @@ func gitEnv(env []string, limit time.Duration, dir string, args ...string) (stri
 func gitInput(input string, env []string, limit time.Duration, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath=/dev/null", "-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", gitArgs(dir, args)...)
 	cmd.Env, cmd.Stdin = env, strings.NewReader(input)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if ctx.Err() != nil {
+			err = errors.New(tookLonger + limit.String())
+		} else if errors.As(err, &exit) {
 			err = errors.New(clip(strings.TrimSpace(string(exit.Stderr)), 300))
 		}
 		return "", fmt.Errorf("git %s failed: %w", args[0], err)
 	}
 	return string(out), nil
+}
+
+func gitArgs(dir string, args []string) []string {
+	return append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", dir}, args...)
+}
+
+// gitToEnd runs a git command that changes files. Nothing stops it halfway, since that leaves a mix of old and new files.
+// If it takes longer than limit, done is false and it goes on by itself, also after this hook ends or is stopped.
+func gitToEnd(env []string, limit time.Duration, dir string, args ...string) (done bool, err error) {
+	said, err := os.CreateTemp("", "pf-git-") // not a pipe, which would break when this hook ends
+	if err != nil {
+		return true, err
+	}
+	defer said.Close()
+	os.Remove(said.Name())
+	cmd := exec.Command("git", gitArgs(dir, args)...)
+	cmd.Env, cmd.Stderr = env, said
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a harness stops the group of the hook
+	if err := cmd.Start(); err != nil {
+		return true, err
+	}
+	ended := make(chan error, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				ended <- fmt.Errorf("internal error: %v", p)
+			}
+		}()
+		ended <- cmd.Wait()
+	}()
+	select {
+	case err = <-ended:
+	case <-time.After(limit):
+		return false, nil
+	}
+	if err != nil {
+		said.Seek(0, io.SeekStart)
+		text, _ := io.ReadAll(said)
+		err = fmt.Errorf("git %s failed: %s", args[0], clip(strings.TrimSpace(string(text)), 300))
+	}
+	return true, err
 }
 
 // gitLine is git's output without its last newline.

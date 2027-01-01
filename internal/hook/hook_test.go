@@ -1,6 +1,7 @@
 package hook_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"slices"
@@ -424,6 +425,183 @@ func TestDefaultBranchFromOrigin(t *testing.T) {
 	m.contains(m.afterMerge(clone, "gh pr merge 7"), "Synced local trunk")
 	if got := m.git(clone, "rev-parse", "trunk", "main"); got != head+"\n"+before {
 		t.Errorf("got %s", got)
+	}
+}
+
+// atStart starts a session in dir, and gives what the user hears.
+func (m *machine) atStart(dir, source string) string {
+	m.t.Helper()
+	got := m.hook("session-start", obj{"cwd": dir, "source": source})
+	if got.code != 0 || got.err != "" {
+		m.t.Fatalf("got %+v", got)
+	}
+	if got.stdout == "" {
+		return ""
+	}
+	var said map[string]string
+	if err := json.Unmarshal([]byte(got.stdout), &said); err != nil || len(said) != 1 {
+		m.t.Fatalf("%v: %s", err, got.stdout)
+	}
+	return said["systemMessage"]
+}
+
+// TestSyncOnStart: the session starts on a branch, and main is checked out in another worktree.
+func TestSyncOnStart(t *testing.T) {
+	t.Parallel()
+	const on = "[hooks]\nsync-on-start = true\n"
+	for name, c := range map[string]struct {
+		settings, source string
+		change           func(m *machine, clone, tree string)
+		want             string // in the message; "" is no message
+		moves            bool
+	}{
+		"startup":           {on, "startup", nil, "pathfinder: Synced local main to origin/main", true},
+		"resume":            {on, "resume", nil, "Synced", true},
+		"no source":         {on, "", nil, "Synced", true},
+		"compact":           {on, "compact", nil, "", false},
+		"fork":              {on, "fork", nil, "", false},
+		"reload":            {on, "reload", nil, "", false},
+		"off":               {"[hooks]\nsync-main = true\n", "startup", nil, "", false},
+		"uncommitted files": {on, "startup", func(m *machine, _, tree string) { m.write(tree+"/new.txt", "mine\n") }, "uncommitted changes, so it was not synced.", false},
+		"own commits": {on, "startup", func(m *machine, _, tree string) {
+			m.git(tree, "commit", "-q", "--allow-empty", "-m", "mine")
+		}, "has commits that are not on origin/main", false},
+		"only ahead": {on, "startup", func(m *machine, _, tree string) {
+			m.git(tree, "pull", "-q", "--ff-only", "origin", "main")
+			m.git(tree, "commit", "-q", "--allow-empty", "-m", "mine")
+		}, "", false},
+		"partial clone": {on, "startup", func(m *machine, clone, _ string) {
+			m.git(clone, "config", "remote.origin.promisor", "true")
+		}, "in a partial clone", false},
+		"partial clone by its filter": {on, "startup", func(m *machine, clone, _ string) {
+			m.git(clone, "config", "remote.origin.partialclonefilter", "blob:none")
+		}, "in a partial clone", false},
+		"no origin":      {on, "startup", func(m *machine, clone, _ string) { m.git(clone, "remote", "remove", "origin") }, "", false},
+		"origin is gone": {on, "startup", func(m *machine, _, _ string) { os.RemoveAll(m.home + "/origin.git") }, "Could not update local main: git fetch failed", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t, c.settings)
+			clone, head := m.merged(true)
+			tree := m.home + "/main-wt"
+			if c.change != nil {
+				c.change(m, clone, tree)
+			}
+			before := m.git(clone, "rev-parse", "main")
+			m.write(clone+"/.git/FETCH_HEAD", "a branch to merge\n")
+			got := m.atStart(clone, c.source)
+			if kept, _ := os.ReadFile(clone + "/.git/FETCH_HEAD"); string(kept) != "a branch to merge\n" {
+				t.Errorf("FETCH_HEAD is now %q", kept)
+			}
+			if !strings.Contains(got, c.want) || (got == "") != (c.want == "") {
+				t.Errorf("got %q", got)
+			}
+			if strings.Contains(got, "the user") {
+				t.Errorf("the user reads advice for an agent: %q", got)
+			}
+			want := before
+			if c.moves {
+				want = head
+			}
+			if now := m.git(clone, "rev-parse", "main"); now != want {
+				t.Errorf("main is at %s, not %s", now, want)
+			}
+			if c.moves {
+				if _, err := os.Stat(tree + "/merged.txt"); err != nil {
+					t.Error(err)
+				}
+				if got := m.atStart(clone, c.source); got != "" {
+					t.Errorf("the second time: %q", got)
+				}
+			}
+		})
+	}
+	m := newMachine(t, on)
+	if got := m.atStart(m.home, "startup"); got != "" {
+		t.Errorf("outside a repo: %q", got)
+	}
+}
+
+// TestSyncOnStartTogether: of the sessions that start at one time, one does the update, and the others say nothing.
+func TestSyncOnStartTogether(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[hooks]\nsync-on-start = true\n")
+	clone, head := m.merged(true)
+	folder, err := os.Open(clone + "/.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.atStart(m.home+"/main-wt", "startup"); got != "" || m.git(clone, "rev-parse", "main") == head {
+		t.Errorf("another session is at it, and this one did it too: %q", got)
+	}
+	folder.Close()
+	m.contains(m.atStart(m.home+"/main-wt", "startup"), "Synced local main")
+}
+
+// TestSyncOnStartWaitsShortly: an origin that never answers must not hold up a session, and ssh must not ask anything.
+func TestSyncOnStartWaitsShortly(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[hooks]\nsync-on-start = true\n")
+	clone, _ := m.merged(true)
+	m.script(m.home+"/fake-bin/ssh", `echo "$GIT_TERMINAL_PROMPT $GIT_ASKPASS $SSH_ASKPASS $SSH_ASKPASS_REQUIRE" > "$HOME/asked"; exec sleep 30`)
+	m.git(clone, "remote", "set-url", "origin", "git@example.com:o/r.git")
+	start := time.Now()
+	m.contains(m.atStart(clone, "startup"), "took longer than 5s. If this happens each time, run git fetch origin once yourself.")
+	if took := time.Since(start); took > 15*time.Second {
+		t.Errorf("it took %s", took)
+	}
+	if got, _ := os.ReadFile(m.home + "/asked"); string(got) != "0 false false force\n" {
+		t.Errorf("ssh got %q", got)
+	}
+}
+
+// TestSyncIsNotCutOff: an update that stops halfway leaves a mix of old and new files, so it goes on when the harness stops
+// the hook, and when it takes too long.
+func TestSyncIsNotCutOff(t *testing.T) {
+	t.Parallel()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	for name, wait := range map[string]string{"stopped": "2", "slow": "8"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t, "[hooks]\nsync-on-start = true\n")
+			clone, head := m.merged(true)
+			m.script(m.home+"/fake-bin/git", `case " $* " in *" merge "*) touch "$HOME/merging"; sleep `+wait+`;; esac; exec "`+real+`" "$@"`)
+			if name == "slow" {
+				m.contains(m.atStart(clone, "startup"), "takes longer than 5s. Git goes on with it.")
+			} else {
+				cmd := exec.Command(hookCommand[0], append(slices.Clone(hookCommand[1:]), "session-start")...)
+				cmd.Env, cmd.Stdin = m.environ(), strings.NewReader(`{"cwd": "`+clone+`"}`)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+					if _, err := os.Stat(m.home + "/merging"); err == nil {
+						break
+					}
+				}
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				cmd.Wait()
+			}
+			if m.git(clone, "rev-parse", "main") == head {
+				t.Fatal("the update was done already, so this tested nothing")
+			}
+			for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && m.git(clone, "rev-parse", "main") != head; {
+				time.Sleep(50 * time.Millisecond)
+			}
+			if got := m.git(clone, "rev-parse", "main"); got != head {
+				t.Errorf("main is at %s, not %s", got, head)
+			}
+			if got := m.git(m.home+"/main-wt", "status", "--porcelain"); got != "" {
+				t.Errorf("half updated: %s", got)
+			}
+		})
 	}
 }
 

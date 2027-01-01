@@ -355,6 +355,8 @@ far._get_env_config = lambda: {'env_type': 'ssh', 'cwd': '/far'}; far.tool_sessi
 show('tool_execution', tool_name='patch', args={}, next_call=lambda args: '{}')
 show('pre_verify', session_id='s')
 show('pre_tool_call', tool_name='terminal', args={'command': 'x'}, session_id='s')
+p.call('session-start', 30, 'elsewhere', None)
+p.news.pop('elsewhere', None)
 far._get_env_config = lambda: {'env_type': 'local', 'cwd': '/far'}
 w = sys.modules['terminal_backends'] = types.ModuleType('terminal_backends'); w = w.workspace_paths = sys.modules['terminal_backends.workspace_paths'] = types.ModuleType('w')
 w._terminal_env_type_for_task = lambda task: 'docker' if task == 'far' else 'local'
@@ -395,6 +397,9 @@ pre_tool_call null
 `
 	if string(out) != want {
 		t.Errorf("%v\ngot  %s\nwant %s", err, out, want)
+	}
+	if events := text(dir + "/events"); !strings.Contains(events, `{"session_id": "elsewhere", "cwd": "/"}`) { // so pf updates no repo here
+		t.Error(events)
 	}
 	if events := text(dir + "/events"); !strings.Contains(events, `"cwd": "/`) || !strings.Contains(events, `"session_id": "s"`) || !strings.Contains(events, `"prompt": "hi"`) {
 		t.Error(events)
