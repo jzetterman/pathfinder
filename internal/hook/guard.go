@@ -259,7 +259,7 @@ func (g *guard) checkSigning(c shell.Command, dir string) string {
 	}
 	if (c.Cleared || slices.ContainsFunc(c.Unset, isGitVar)) && signsOrPushes(c.Args, dir) {
 		return "Blocked: this command signs or pushes, but runs without the session's Git settings, such as the " +
-			"commit signer. Run it without `env -i`, `env -u GIT_CONFIG_...`, `sudo` or `pkexec`."
+			"commit signer. Run it without `env -i`, `env -u GIT_CONFIG_...`, `mise exec --deny-env`, `sudo` or `pkexec`."
 	}
 	return ""
 }

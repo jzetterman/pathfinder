@@ -1,6 +1,7 @@
 // Package shell reads a shell command line and lists the simple commands it can run:
 // those in pipelines, substitutions, functions and loops, and those behind `sh -c`,
-// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout, sudo and `op run`.
+// `sh <<EOF`, `find -exec`, eval and wrappers such as env, timeout, sudo, `op run` and
+// `mise exec`.
 //
 // It does not run or expand anything, so it answers "could this run X", not "will it".
 package shell
@@ -44,11 +45,11 @@ type Command struct {
 	Texts   []string  // here-documents and here-strings it reads, or that a substitution in its words reads
 	Vars    []Var     // assignments this command makes
 	Unset   []string  // variables that env -u takes from it
-	Cleared bool      // env -i, sudo or pkexec gives it a new environment
-	Dirs    []string  // directories env -C and sudo -D move it to, in order
+	Cleared bool      // env -i, sudo, pkexec or mise's --deny-env gives it a new environment
+	Dirs    []string  // directories env -C, sudo -D and mise -C move it to, in order
 	Root    []string  // the tools it takes root with, such as sudo
 	Via     []string  // the wrappers in front of the program, such as env, sudo and op
-	Before  []Command // each `op run` in front of the program, with its path, options and folders
+	Before  []Command // each `op run` and `mise exec` in front of the program, with its path and folders, and the options of op
 }
 
 // Found is where find looks, and the names it takes and leaves out. A -name * is no name.
@@ -463,6 +464,19 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 			i += 1 + n
 			continue
 		}
+		if name == "mise" {
+			before := Command{Program: name, Path: w.text, Dirs: slices.Clone(c.Dirs)}
+			if n, script := miseExec(c, args[i+1:]); n > 0 {
+				c.Via, c.Before = append(c.Via, name), append(c.Before, before)
+				if script != "" {
+					s.parse(script, *c, depth+1)
+					return
+				}
+				vars = false
+				i += 1 + n
+				continue
+			}
+		}
 		wrap, ok := wrappers[name]
 		if !ok {
 			c.Program, c.Path, c.Args = name, w.text, texts(args[i+1:])
@@ -543,6 +557,73 @@ func opRun(name string, args []word) int {
 		return 0
 	}
 	return opOptions.skip(&Command{}, args, i+1)
+}
+
+// The options of mise and of `mise exec` that take a value, also those that its help does not show. In front of the
+// subcommand, -c is another option, without a value.
+var (
+	miseLong = []string{"allow-connect-port", "allow-env", "allow-net", "allow-read", "allow-unix", "allow-write", "cd",
+		"command", "env", "jobs", "log-level", "output", "profile", "secrets", "shell", "tool"}
+	miseShort, miseExecShort = "CEPjst", "CEPcj"
+)
+
+// miseExec gives the number of words in front of the command that `mise exec` or `mise x` starts after --, or 0 when
+// mise does something else. With -c, script is what it runs instead. It tells c the folder and the environment.
+func miseExec(c *Command, args []word) (n int, script string) {
+	exec, cleared, dir := false, false, ""
+	for n < len(args) {
+		arg := args[n].text
+		if arg == "--" && exec {
+			n++
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' { // the subcommand, and after it the tools, such as node@24
+			if !exec && arg != "exec" && arg != "x" {
+				return 0, ""
+			}
+			exec = true
+			n++
+			continue
+		}
+		if arg == "--" {
+			return 0, ""
+		}
+		n++
+		name, value, inline := strings.Cut(arg[2:], "=")
+		takes := slices.Contains(miseLong, name)
+		if arg[1] != '-' {
+			short := miseShort
+			if exec {
+				short = miseExecShort
+			}
+			at := strings.IndexAny(arg, short)
+			if at < 0 {
+				continue
+			}
+			name, takes = arg[at:at+1], true
+			value, inline = strings.TrimPrefix(arg[at+1:], "="), at+1 < len(arg)
+		}
+		if takes && !inline && n < len(args) {
+			value = args[n].text
+			n++
+		}
+		switch name {
+		case "C", "cd":
+			dir = value // the last one counts
+		case "c", "command":
+			script = value
+		case "allow-env", "deny-all", "deny-env":
+			cleared = true
+		}
+	}
+	if !exec {
+		return 0, ""
+	}
+	if dir != "" {
+		c.Dirs = append(c.Dirs, dir)
+	}
+	c.Cleared = c.Cleared || cleared
+	return n, script
 }
 
 // findCommands gives the commands that find runs with -exec and its kind, the folders it
