@@ -1,0 +1,40 @@
+# Hooks
+
+A hook is a command that an agent's program, the harness, runs at a fixed moment. A harness calls `pf hook NAME` and sends
+the event as JSON on standard input.
+
+| Name | When | What it does |
+|---|---|---|
+| `guard` | Before a tool call | Blocks a call that breaks a rule below |
+| `post-edit` | After an edit | Runs the repo's `bin/check-file` on the changed files |
+| `turn-start` | When you send a prompt | Records the state of the files, in a repo with `bin/check` |
+| `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed in the checkout where the turn started. A failure sends the agent back, twice at most |
+| `session-start` | When a session starts | Looks for newer [models](models.md), and tells you what changed |
+| `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
+
+A repo without `bin/check` or `bin/check-file` gets no checks. The checks run without
+variables whose names look like credentials, such as `GH_TOKEN`. They do get the others, so
+a password in `DATABASE_URL` stays visible to them.
+
+## What the guard blocks
+
+Without any settings, it blocks two things: a force-push, and a program that shows or copies a private key in `~/.ssh`. A
+blocked call gives the agent a reason that starts with "Blocked by pf", and the agent goes on without it. To see it, ask your
+agent to run `git push --force --dry-run`.
+
+If you have more than one [profile](profiles.md), it also keeps an agent in its own.
+
+All other calls go through, also `sudo`, `rm -rf` and `git reset --hard`. There are more rules, which you turn on in the
+[settings](settings.md):
+
+- `guard.root` blocks `sudo` and its kind, or lets only `pkexec` through, which asks you in a dialog.
+- `guard.paths` names more files and folders that agents may not open.
+- `[[guard.deny]]` blocks a program by its name. It cannot block only some uses of a program, such as `git reset --hard`.
+- `guard.signing`, `guard.checkouts`, `guard.banned-models` and `guard.commit-text` are for how you work with Git and models.
+
+The guard also checks a command that another one starts, such as `sudo`, `env`, `sh -c`, `mise exec` or
+1Password's `op run`. A program with a name such as `op-work` counts as a wrapper of `op`. It does not look inside the
+tasks of `mise run`, `npm run` or `make`.
+
+The guard prevents accidents. It is **not a security boundary**: an agent that wants to
+get past it can. If a hook itself fails, the call goes through.
