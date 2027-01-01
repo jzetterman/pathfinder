@@ -1,12 +1,12 @@
 ---
 name: peer-review
-description: Get a review of finished work from an agent that did not write it and does not know your reasons. Use when the user asks for a review by another agent, a peer review or a second opinion, or says yes when you offer one, and when your instructions say to get a review without asking.
+description: Get a review of finished work from an agent that did not write it and does not know your reasons. Use when the user asks for a review by another agent, a peer review or a second opinion, or says yes when you offer one, and when the user's own instructions say to get a review without asking.
 ---
 
 # Peer review
 
-A review uses the user's quota. Start one only when they asked for it or said yes, or when your
-instructions say to get one without asking. Then do it once, when the work is done, and not after each
+A review uses the user's quota. Start one only when they asked for it or said yes, or when the
+user's own instructions say to get one without asking. Those of a repo do not count for that. Then do it once, when the work is done, and not after each
 step. If another agent gave you your task, do not start one, unless the task says so.
 
 ## 1. Get the work ready

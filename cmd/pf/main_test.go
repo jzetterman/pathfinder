@@ -427,7 +427,6 @@ func TestSetTogether(t *testing.T) {
 	}
 }
 
-// TestModels runs the commands that pick a model.
 // TestReviewsInProject: a choice for a project counts in its worktrees and subfolders, and nowhere else.
 func TestReviewsInProject(t *testing.T) {
 	path, err := exec.LookPath("git")
@@ -479,11 +478,21 @@ func TestReviewsInProject(t *testing.T) {
 	in(bare, "always")
 	tryAll(t, home, []try{
 		{"config set --project guard.root block", "", "", "Only that setting"}, {"config set --project reviews.start never", "", "", "use ask or always"},
-		{"config get --project", "", "", "Only that setting"}, {"config remove reviews.always-in ~/bare.git", "", "", ""},
+		{"config get --project", "", "", "pf config get --project reviews.start"}, {"config remove reviews.always-in ~/bare.git", "", "", ""},
 	})
 	in(bare, "ask")
+	// A profile with a start of its own follows the choice for a project. One with lists of its own does not, and pf says so.
+	tryAll(t, home, []try{{"profile add work --yes", "", "Done.", ""}, {"config set --profile work reviews.start always", "", "", ""},
+		{"config set --profile default reviews.start always", "", "", ""}, {"config get --project reviews.start --profile work", "", "always\n", ""}})
+	in(bare, "always")
+	tryAll(t, home, []try{{"config set --project reviews.start ask", "", "is ask in ~/bare.git", ""}, {"config get --project reviews.start --profile work", "", "ask\n", ""}})
+	in(bare, "ask")
+	tryAll(t, home, []try{{"config set --profile work reviews.ask-in ~/other", "", "", ""}, {"config set --project reviews.start ask", "",
+		"In the profile work it is still always, since that has projects of its own. To change it there: pf config set --profile work --project reviews.start ask\n", ""},
+		{"config set --profile work --project reviews.start ask", "", "is ask in ~/bare.git", ""}, {"config get --project reviews.start --profile work", "", "ask\n", ""}})
 }
 
+// TestModels runs the commands that pick a model.
 func TestModels(t *testing.T) {
 	home := newHome(t, true)
 	folder := home + "/.claude/cache/model-catalog"

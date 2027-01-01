@@ -64,7 +64,9 @@ func Instructions(home string, cfg config.Config) (string, error) {
 		Start, AskProject string // when to get a review, or the command that tells it for a project
 		ForcePush         bool
 	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.Join(rules, "\n\n"), string(cfg.Reviews.Start), "", cfg.Guard.ForcePush}
-	if len(cfg.Reviews.AskIn)+len(cfg.Reviews.AlwaysIn) > 0 {
+	if slices.Contains(cfg.Models.Review, config.NoModel) { // nothing can review, so an agent does not start one
+		about.Start = string(config.StartAsk)
+	} else if len(cfg.Reviews.AskIn)+len(cfg.Reviews.AlwaysIn) > 0 {
 		about.AskProject = Program + " config get --project " + config.StartKey
 		if cfg.Profile != "" {
 			about.AskProject += " --profile " + cfg.Profile

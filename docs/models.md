@@ -44,8 +44,12 @@ pf config get --project reviews.start           # what counts here
 
 - The first change for a project also changes the text that your agents read, so run `pf apply` after it. `pf` tells you when.
 - A project is a repo with all its worktrees. In the settings, `reviews.always-in` and `reviews.ask-in` hold the folders. A folder
-  counts for all projects in it, and the closest one decides. If you move a project, set it again.
-- The choice is in your own settings, and never in the repo. So a repo that you clone cannot use up your quota.
+  counts for all projects in it, and the one closest to the main checkout decides. If you move a project, set it again.
+- It counts in every [profile](profiles.md), also in one with its own `reviews.start`. Only a profile with its own lists needs its own
+  choice, and `pf` says so.
+- The choice is in your own settings. `pf` reads none from a repo, and the `peer-review` skill tells agents not to take one from
+  there. That is an instruction, and no wall.
+- With `models.review none`, no agent starts one.
 - The agent decides what is substantial. An agent that works for another agent starts no review.
 
 ## How pf picks

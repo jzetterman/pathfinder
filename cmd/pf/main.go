@@ -244,7 +244,7 @@ func (c cli) project(profile string, args []string) error {
 		return err
 	}
 	if len(args) < 2 || args[1] != config.StartKey || !(args[0] == "get" && len(args) == 2 || args[0] == "set" && len(args) == 3) {
-		return fmt.Errorf("with --project, use `pf config get %s` or `pf config set %[1]s always`. Only that setting can differ for a project", config.StartKey)
+		return fmt.Errorf("use `pf config get --project %s` or `pf config set --project %[1]s always`. Only that setting can differ for a project", config.StartKey)
 	}
 	paths := hook.Project(folder)
 	if args[0] == "set" {
@@ -256,6 +256,13 @@ func (c cli) project(profile string, args []string) error {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s is %s in %s, also in its worktrees.\n", args[1], args[2], name)
+		all, _ := config.All(c.home, nil) // a profile can have lists of its own, and then it does not see this
+		for _, cfg := range all {
+			if now := cfg.Reviews.In(c.home, paths...); string(now) != args[2] && (profile == "" || profile == cfg.Name()) {
+				fmt.Fprintf(c.out, "In the profile %s it is still %s, since that has projects of its own. To change it there: pf config set --profile %[1]s --project %[3]s %[4]s\n",
+					cfg.Name(), now, args[1], args[2])
+			}
+		}
 		return nil
 	}
 	cfg, broken := config.LoadProfile(c.home, cmp.Or(profile, config.DefaultProfile)) // as the agents of that profile have it

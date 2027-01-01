@@ -28,25 +28,29 @@ const (
 // StartKey is the setting that a project can have for itself.
 const StartKey = "reviews.start"
 
-// In gives what counts in a project. paths are its folders: the main checkout, and the worktree if it is another one. The
-// closest folder in the lists decides, and between two that are as close, asking wins.
+// In gives what counts in a project. paths are its folders: the main checkout, and the worktree if it is another one. The main
+// checkout decides, and the worktree only if no folder in the lists has that. Of the folders that have it, the closest one
+// counts, and between two that are as close, asking wins.
 func (r Reviews) In(home string, paths ...string) Start {
-	start, best := r.Start, 0
-	for _, list := range []struct {
-		folders Names
-		start   Start
-	}{{r.AskIn, StartAsk}, {r.AlwaysIn, StartAlways}} {
-		for _, folder := range list.folders {
-			folder = full(home, folder)
-			for _, path := range paths {
-				path = full(home, path)
+	for _, path := range paths {
+		path = full(home, path)
+		start, best := r.Start, 0
+		for _, list := range []struct {
+			folders Names
+			start   Start
+		}{{r.AskIn, StartAsk}, {r.AlwaysIn, StartAlways}} {
+			for _, folder := range list.folders {
+				folder = full(home, folder)
 				if (path == folder || strings.HasPrefix(path, strings.TrimSuffix(folder, "/")+"/")) && len(folder) > best {
 					start, best = list.start, len(folder)
 				}
 			}
 		}
+		if best > 0 {
+			return start
+		}
 	}
-	return start
+	return r.Start
 }
 
 // full gives the real path of a folder in the settings.
@@ -60,8 +64,8 @@ func full(home, path string) string {
 	return filepath.Clean(path)
 }
 
-// SetIn gives the text of a settings file in which this start counts for one project. A project that gets what it would have
-// anyway leaves the lists. now has the settings that count, see Add.
+// SetIn gives the text of a settings file in which this start counts for one project. It names the project also if that would
+// have this start anyway, since a profile can have another one. now has the settings that count, see Add.
 func SetIn(text string, now Config, home, project, value string) (string, error) {
 	start := Start(value)
 	if start != StartAsk && start != StartAlways {
@@ -71,10 +75,8 @@ func SetIn(text string, now Config, home, project, value string) (string, error)
 	r := &after.Reviews
 	other := func(folder string) bool { return full(home, folder) == full(home, project) }
 	r.AskIn, r.AlwaysIn = slices.DeleteFunc(r.AskIn, other), slices.DeleteFunc(r.AlwaysIn, other)
-	if r.In(home, project) != start {
-		list := map[Start]*Names{StartAsk: &r.AskIn, StartAlways: &r.AlwaysIn}[start]
-		*list = append(*list, project)
-	}
+	list := map[Start]*Names{StartAsk: &r.AskIn, StartAlways: &r.AlwaysIn}[start]
+	*list = append(*list, project)
 	for _, list := range []struct {
 		key      string
 		old, new Names
