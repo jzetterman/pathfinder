@@ -460,6 +460,7 @@ func TestSyncOnStart(t *testing.T) {
 		"no source":         {on, "", nil, "Synced", true},
 		"compact":           {on, "compact", nil, "", false},
 		"fork":              {on, "fork", nil, "", false},
+		"reload":            {on, "reload", nil, "", false},
 		"off":               {"[hooks]\nsync-main = true\n", "startup", nil, "", false},
 		"uncommitted files": {on, "startup", func(m *machine, _, tree string) { m.write(tree+"/new.txt", "mine\n") }, "uncommitted changes, so it was not synced.", false},
 		"own commits": {on, "startup", func(m *machine, _, tree string) {
@@ -535,15 +536,62 @@ func TestSyncOnStartWaitsShortly(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t, "[hooks]\nsync-on-start = true\n")
 	clone, _ := m.merged(true)
-	m.script(m.home+"/fake-bin/ssh", `echo "$GIT_TERMINAL_PROMPT $SSH_ASKPASS $SSH_ASKPASS_REQUIRE" > "$HOME/asked"; exec sleep 30`)
+	m.script(m.home+"/fake-bin/ssh", `echo "$GIT_TERMINAL_PROMPT $GIT_ASKPASS $SSH_ASKPASS $SSH_ASKPASS_REQUIRE" > "$HOME/asked"; exec sleep 30`)
 	m.git(clone, "remote", "set-url", "origin", "git@example.com:o/r.git")
 	start := time.Now()
 	m.contains(m.atStart(clone, "startup"), "took longer than 5s")
 	if took := time.Since(start); took > 15*time.Second {
 		t.Errorf("it took %s", took)
 	}
-	if got, _ := os.ReadFile(m.home + "/asked"); string(got) != "0 false force\n" {
+	if got, _ := os.ReadFile(m.home + "/asked"); string(got) != "0 false false force\n" {
 		t.Errorf("ssh got %q", got)
+	}
+}
+
+// TestSyncIsNotCutOff: an update that stops halfway leaves a mix of old and new files, so it goes on when the harness stops
+// the hook, and when it takes too long.
+func TestSyncIsNotCutOff(t *testing.T) {
+	t.Parallel()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	for name, wait := range map[string]string{"stopped": "2", "slow": "17"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t, "[hooks]\nsync-on-start = true\n")
+			clone, head := m.merged(true)
+			m.script(m.home+"/fake-bin/git", `case " $* " in *" merge "*) touch "$HOME/merging"; sleep `+wait+`;; esac; exec "`+real+`" "$@"`)
+			if name == "slow" {
+				m.contains(m.atStart(clone, "startup"), "takes longer than 15s. Git goes on with it.")
+			} else {
+				cmd := exec.Command(hookCommand[0], append(slices.Clone(hookCommand[1:]), "session-start")...)
+				cmd.Env, cmd.Stdin = m.environ(), strings.NewReader(`{"cwd": "`+clone+`"}`)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+					if _, err := os.Stat(m.home + "/merging"); err == nil {
+						break
+					}
+				}
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				cmd.Wait()
+			}
+			if m.git(clone, "rev-parse", "main") == head {
+				t.Fatal("the update was done already, so this tested nothing")
+			}
+			for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && m.git(clone, "rev-parse", "main") != head; {
+				time.Sleep(50 * time.Millisecond)
+			}
+			if got := m.git(clone, "rev-parse", "main"); got != head {
+				t.Errorf("main is at %s, not %s", got, head)
+			}
+			if got := m.git(m.home+"/main-wt", "status", "--porcelain"); got != "" {
+				t.Errorf("half updated: %s", got)
+			}
+		})
 	}
 }
 

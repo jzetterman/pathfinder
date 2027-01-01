@@ -3,6 +3,7 @@ package hook
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -58,8 +59,8 @@ func (h *Hook) newerModels() (string, error) {
 // syncAtStart updates the local default branch of the repo in which the session starts. It says what the user should
 // hear: that the branch moved, or why it could not.
 func (h *Hook) syncAtStart(e Event) string {
-	if !h.cfg.Hooks.SyncOnStart || e.Source == "compact" || e.Source == "fork" { // the agent is in the middle of its work
-		return ""
+	if !h.cfg.Hooks.SyncOnStart || slices.Contains([]string{"compact", "fork", "reload"}, e.Source) {
+		return "" // the agent is in the middle of its work
 	}
 	root := repoRoot(e.Cwd)
 	if root == "" {

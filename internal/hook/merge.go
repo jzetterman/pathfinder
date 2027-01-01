@@ -191,7 +191,7 @@ var (
 // syncWay is how syncMain goes about it. A harness stops a hook after the time in setup.hooks, so the limits stay below that.
 type syncWay struct {
 	write          bool          // without it, syncMain changes nothing, and only reports a branch that already matches
-	network, merge time.Duration // the most that each call to origin takes, and the update of a checkout
+	network, merge time.Duration // how long to wait for each call to origin, and for the update of a checkout
 	env            []string      // more variables for the calls to origin
 }
 
@@ -200,7 +200,7 @@ var (
 	onlyLook   = syncWay{}
 	// The user waits for the start of a session, and a question from Git or ssh would land in the harness's screen.
 	atStart = syncWay{write: true, network: 5 * time.Second, merge: 15 * time.Second,
-		env: []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"}}
+		env: []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "GCM_INTERACTIVE=never", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"}}
 )
 
 // synced is what syncMain did.
@@ -292,8 +292,13 @@ func syncMain(root string, way syncWay) (synced, error) {
 					"that its " + branch + " is behind origin/" + branch + "."}, nil
 		}
 		// In English, so inTheWay can read the answer.
-		_, err = gitEnv(append(scriptEnv(), "LC_ALL=C"), way.merge, checkout, "merge", "--ff-only", "--no-squash",
+		var ended bool
+		ended, err = gitToEnd(append(scriptEnv(), "LC_ALL=C"), way.merge, checkout, "merge", "--ff-only", "--no-squash",
 			"--no-overwrite-ignore", "--quiet", remote)
+		if !ended {
+			return synced{did: "The update of local " + branch + " in " + checkout + " takes longer than " + way.merge.String() +
+				". Git goes on with it.", advice: "Wait until `git status` is clean there before you work in it."}, nil
+		}
 		if err != nil && inTheWay.MatchString(err.Error()) {
 			return synced{did: "Local " + branch + " is checked out at " + checkout + ", where the sync would replace " +
 				"ignored files, so it was not synced: " + err.Error() + " (The list may be cut short.)",

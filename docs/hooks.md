@@ -29,9 +29,10 @@ name is.
 At the start of a session:
 
 - You hear about it only when main moved or could not be updated.
-- The session waits for it. `pf` gives up if `origin` does not answer in 5 seconds.
+- The session waits for it. `pf` gives up if `origin` does not answer in 5 seconds. An update of many files that takes
+  longer than 15 seconds goes on in the background.
 - Git and ssh cannot ask for a password. An SSH agent that asks you to approve each use, such as 1Password's, still does.
-- Nothing happens when a session is compacted or forked, since the agent is then in the middle of its work.
+- Nothing happens when a session is compacted, forked or reloaded, since the agent is then in the middle of its work.
 
 ## What the guard blocks
 

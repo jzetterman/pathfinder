@@ -71,8 +71,8 @@ export default function (pi: ExtensionAPI) {
     return { no: false, text };
   }
 
-  pi.on("session_start", async (_event, ctx) => {
-    await call("session-start", 30, ctx, {});
+  pi.on("session_start", async (event, ctx) => {
+    await call("session-start", 30, ctx, { source: event.reason });
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
