@@ -476,14 +476,14 @@ const noAgent = `pf found no coding agent on this computer. It works with Antigr
 Install one of them, and then run: pf install
 `
 
-// agents reports whether there is a coding agent here that pf can set up.
-func (c cli) agents() bool {
-	return slices.ContainsFunc(setup.Places(c.home, config.Config{}), func(p setup.Place) bool { return p.Found })
+// agents reports whether there is a coding agent that pf can set up: one that is here, or one that these settings name.
+func (c cli) agents(cfg config.Config) bool {
+	return slices.ContainsFunc(setup.Places(c.home, cfg), func(p setup.Place) bool { return p.Found || p.Chosen })
 }
 
-// remains says what is still here after an uninstall, and how to delete it.
-func (c cli) remains() (text string) {
-	if setup.Ready(c.home) == nil {
+// remains says what is still here after an uninstall, and how to delete it. A program that hooks still call has to stay.
+func (c cli) remains(called bool) (text string) {
+	if !called && setup.Ready(c.home) == nil {
 		text = "The program itself is still here. To delete it: rm " + setup.Program + "\n"
 	}
 	folder := filepath.Dir(config.Path(c.home))
@@ -607,7 +607,7 @@ func (c cli) do(run request) error {
 		return fmt.Errorf("by your settings, pf does not add %s", only)
 	}
 	if empty && command == setup.Apply && open == "" {
-		if !c.agents() {
+		if !c.agents(config.Config{}) {
 			fmt.Fprint(c.out, noAgent)
 		} else {
 			fmt.Fprintln(c.out, "Your settings name no agent that is here, so there is none to set up. To take each one that pf finds: pf config set harnesses auto")
@@ -762,11 +762,12 @@ func (c cli) do(run request) error {
 		return errors.New("a file that pf skipped earlier still has its hooks. Run `pf uninstall` again")
 	}
 	if command == setup.Uninstall && !job.Skipped {
-		if left := now.Left(); len(left) > 0 {
+		left := now.Left()
+		if len(left) > 0 {
 			fmt.Fprintf(c.out, "Some hooks still call pf. Take them out before you delete the program:\n  %s\n",
 				strings.Join(left, "\n  "))
 		}
-		fmt.Fprint(c.out, c.remains())
+		fmt.Fprint(c.out, c.remains(len(left) > 0))
 	}
 	return skipped
 }

@@ -143,6 +143,33 @@ func TestInstallScript(t *testing.T) {
 	}
 }
 
+// TestPathLine: bash on a Mac reads only the first of three files when it starts, so a new one would hide the others.
+func TestPathLine(t *testing.T) {
+	text, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.LastIndex(string(text), `main "$@"`)
+	for _, c := range []struct{ os, shell, have, want string }{
+		{"darwin", "/bin/bash", "", ".bash_profile"},
+		{"darwin", "/bin/bash", ".profile", ".profile"},
+		{"darwin", "/bin/bash", ".profile .bash_login", ".bash_login"},
+		{"darwin", "/bin/bash", ".profile .bash_profile", ".bash_profile"},
+		{"darwin", "/bin/zsh", ".profile", ".zshrc"},
+		{"linux", "/bin/bash", ".profile", ".bashrc"},
+	} {
+		home := t.TempDir()
+		for _, name := range strings.Fields(c.have) {
+			os.WriteFile(filepath.Join(home, name), nil, 0o644)
+		}
+		cmd := exec.Command("sh", "-c", string(text[:start])+"path\n}")
+		cmd.Env = []string{"HOME=" + home, "SHELL=" + c.shell, "PATH=/usr/bin:/bin", "os=" + c.os, "folder=" + home + "/.local/bin", "pf=" + home + "/.local/bin/pf"}
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), ">> ~/"+c.want+"\n") {
+			t.Errorf("%v: %v\n%s", c, err, out)
+		}
+	}
+}
+
 // TestHalfAScript cuts the script off at each place near its end, where the shell has all of main already.
 func TestHalfAScript(t *testing.T) {
 	text, err := os.ReadFile("../../install.sh")

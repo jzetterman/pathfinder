@@ -56,7 +56,7 @@ func (c cli) install(command, profile string, args []string) error {
 	if command == configure && len(args) == 0 && !c.terminal {
 		return errors.New("there is no terminal to ask in. Choose with options, such as `pf configure --model review=none --yes`")
 	}
-	if wizard && command != configure && !c.agents() && !setup.Applied(c.home) {
+	if wizard && command != configure && !c.agents(before) && !setup.Applied(c.home) {
 		fmt.Fprint(c.out, noAgent)
 		return nil
 	}
