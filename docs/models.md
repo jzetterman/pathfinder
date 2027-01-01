@@ -38,18 +38,22 @@ After a substantial change, your agent asks if you want a review. To get one eac
 
 ```sh
 pf config set reviews.start always              # in every project
-pf config set --project reviews.start always    # only in the project of this folder; ask turns it around
+pf config set --project reviews.start always    # only in the repo of this folder; ask turns it around
 pf config get --project reviews.start           # what counts here
 ```
 
 - The first change for a project also changes the text that your agents read, so run `pf apply` after it. `pf` tells you when.
-- A project is a repo with all its worktrees. In the settings, `reviews.always-in` and `reviews.ask-in` hold the folders. A folder
-  counts for all projects in it, and the one closest to the main checkout decides. If you move a project, set it again.
+- A project is a repo with all its worktrees. A submodule, or another repo inside it, is a project of its own.
+- In the settings, `reviews.always-in` and `reviews.ask-in` hold the folders. One that is no repo counts for all projects in it,
+  such as after `pf config add reviews.always-in ~/work`. The one closest to the main checkout decides. If you move a project, set
+  it again.
 - It counts in every [profile](profiles.md), also in one with its own `reviews.start`. Only a profile with its own lists needs its own
   choice, and `pf` says so.
 - The choice is in your own settings. `pf` reads none from a repo, and the `peer-review` skill tells agents not to take one from
   there. That is an instruction, and no wall.
 - With `models.review none`, no agent starts one.
+- `pf` before 0.4.0 does not know these settings. If you go back to it with `pf rollback`, the plan tells you, and its `pf apply`
+  and `pf models` stop with a message until you take the `[reviews]` part out of the file.
 - The agent decides what is substantial. An agent that works for another agent starts no review.
 
 ## How pf picks

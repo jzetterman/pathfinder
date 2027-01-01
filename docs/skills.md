@@ -34,8 +34,8 @@ pf apply                                # add them, or take them out
 - A skill that you changed is yours: `pf` does not update it any more. `pf apply --overwrite claude/unslop` puts
   `pf`'s back, and `pf rollback` undoes that. If you changed `pf`'s version by then, the
   rollback waits: move that one away, and run it again to get your older one.
-- A review uses the quota of the account that runs it. Agents offer one, and start it only when you say yes, or when
-  you ask for `full-stop`.
+- A review uses the quota of the account that runs it. Agents offer one, and start it when you say yes, when you ask for
+  `full-stop`, or each time if you [set that](models.md#when-a-review-starts).
 - Several are adapted from the work of others. Each of those has its license in its folder.
 
 ## Your own skills

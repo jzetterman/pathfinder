@@ -95,11 +95,11 @@ func repoRoot(dir string) string {
 }
 
 // Project gives the folders of the project that holds dir: its main checkout first, and then the worktree if dir is in another
-// one. Outside Git, it is dir itself.
+// one. Outside Git there is no project, and it gives nothing.
 func Project(dir string) []string {
 	top := repoRoot(dir)
 	if top == "" {
-		return []string{realpath(dir)}
+		return nil
 	}
 	common, err := gitLine(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	common = realpath(common)

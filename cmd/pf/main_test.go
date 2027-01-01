@@ -465,7 +465,10 @@ func TestReviewsInProject(t *testing.T) {
 	for folder, want := range map[string]string{app: "always", tree: "always", app + "/deep/er": "always", home: "ask", bare: "ask"} {
 		in(folder, want)
 	}
-	in(app+"/sub", "always") // it is in the folder
+	in(app+"/sub", "ask") // a repo of its own
+	os.MkdirAll(home+"/plain", 0o755)
+	in(home+"/plain", "ask")
+	tryAll(t, home, []try{{"config set --project reviews.start always", "", "", "pf config add reviews.always-in ~/plain"}})
 	// A home folder can be a link, and Git gives the real path.
 	link := t.TempDir() + "/home"
 	os.Symlink(home, link)
@@ -476,6 +479,9 @@ func TestReviewsInProject(t *testing.T) {
 	t.Chdir(bare)
 	tryAll(t, home, []try{{"config set reviews.start always --project", "", "is always in ~/bare.git", ""}})
 	in(bare, "always")
+	const nobody = "models.review is none, so no agent starts a review."
+	tryAll(t, home, []try{{"config set models.review none", "", "you turned it off", ""}, {"config set --project reviews.start always", "", nobody, ""},
+		{"config set reviews.start always", "", nobody, ""}, {"config set reviews.start ask", "", "", ""}, {"config set models.review auto", "", "none yet", ""}})
 	tryAll(t, home, []try{
 		{"config set --project guard.root block", "", "", "Only that setting"}, {"config set --project reviews.start never", "", "", "use ask or always"},
 		{"config get --project", "", "", "pf config get --project reviews.start"}, {"config remove reviews.always-in ~/bare.git", "", "", ""},

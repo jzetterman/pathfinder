@@ -21,6 +21,15 @@ func TestReviewsIn(t *testing.T) {
 			t.Errorf("%s gives %s, not %s", path, got, want)
 		}
 	}
+	// A repo in the lists counts for itself, and not for another repo in it.
+	os.MkdirAll(filepath.Join(home, "code/app/.git"), 0o755)
+	os.MkdirAll(filepath.Join(home, "both/objects"), 0o755)
+	os.WriteFile(filepath.Join(home, "both/HEAD"), nil, 0o644)
+	for path, want := range map[string]Start{"code/app": StartAsk, "code/app/sub": StartAlways, "both": StartAsk, "both/sub": StartAsk} {
+		if got := (Reviews{StartAsk, r.AskIn, r.AlwaysIn}).In(home, filepath.Join(home, path)); got != want {
+			t.Errorf("with repos, %s gives %s, not %s", path, got, want)
+		}
+	}
 	// The main checkout decides, and a worktree only if no folder has that.
 	main, tree := filepath.Join(home, "code/app"), filepath.Join(home, "code/trees/very/long/one")
 	if got := r.In(home, main, tree); got != StartAsk {
@@ -44,11 +53,17 @@ func TestSetIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if text, err = SetIn(text, now, "/home/ada", step.project, step.value); err != nil || text != step.want {
+		if text, err = SetIn(text, now, "/home/ada", step.project, step.value, false); err != nil || text != step.want {
 			t.Fatalf("%s %s: %v\n%s", step.project, step.value, err, text)
 		}
 	}
-	if _, err := SetIn("", Default(), "/home/ada", "~/app", "never"); err == nil || !strings.Contains(err.Error(), "use ask or always") {
+	// The file of a profile gets both lists, so a later change in the shared one does not turn it around.
+	shared := Default()
+	shared.Reviews.AlwaysIn = Names{"~/app"}
+	if text, err := SetIn("", shared, "/home/ada", "~/app", "always", true); err != nil || text != "[reviews]\nask-in = []\nalways-in = [\"~/app\"]\n" {
+		t.Errorf("%v\n%s", err, text)
+	}
+	if _, err := SetIn("", Default(), "/home/ada", "~/app", "never", false); err == nil || !strings.Contains(err.Error(), "use ask or always") {
 		t.Error(err)
 	}
 	c, err := Parse("[reviews]\nstart = \"often\"\nalways-in = [\"app\", \"~/b\"]\n")

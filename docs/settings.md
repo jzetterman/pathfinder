@@ -63,7 +63,7 @@ quick = "auto"         # clear, mechanical work
 
 [reviews]
 start = "ask"          # after a substantial change: "ask" you first, or "always" get a review
-ask-in = []            # projects, or folders with projects, where it is "ask"
+ask-in = []            # repos, or folders with projects, where it is "ask"
 always-in = []         # and where it is "always"
 
 # Your own rules, as many as you like

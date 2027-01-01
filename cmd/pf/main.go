@@ -247,10 +247,18 @@ func (c cli) project(profile string, args []string) error {
 		return fmt.Errorf("use `pf config get --project %s` or `pf config set --project %[1]s always`. Only that setting can differ for a project", config.StartKey)
 	}
 	paths := hook.Project(folder)
+	repo := len(paths) > 0
+	if !repo {
+		paths = []string{folder}
+	}
 	if args[0] == "set" {
-		name := c.short(paths[0])
+		real := c
 		if home, err := filepath.EvalSymlinks(c.home); err == nil { // Git gives real paths
-			name = cli{home: home}.short(paths[0])
+			real.home = home
+		}
+		name := real.short(paths[0])
+		if !repo && (args[2] == string(config.StartAsk) || args[2] == string(config.StartAlways)) {
+			return fmt.Errorf("this folder is in no Git repo, so it is no project. For all projects in it: pf config add reviews.%s-in %s", args[2], name)
 		}
 		if err := c.set(profile, name, args[1], args[2]); err != nil {
 			return err
@@ -295,7 +303,7 @@ func (c cli) set(profile, how, key, value string) error {
 		case "remove":
 			file.after, err = config.Remove(file.before, now, key, value)
 		default:
-			file.after, err = config.SetIn(file.before, now, c.home, how, value)
+			file.after, err = config.SetIn(file.before, now, c.home, how, value, profile != "")
 		}
 	}
 	if err != nil {
@@ -320,6 +328,9 @@ func (c cli) set(profile, how, key, value string) error {
 		fmt.Fprintln(c.out, "Run `pf apply` to set up these profiles, and to clean up the others.")
 	case !slices.Equal(c.instructions(), before):
 		fmt.Fprintln(c.out, "The text that your agents read changes with this. Run `pf apply` to update it.")
+	}
+	if cfg, err := c.load(profile, nil); err == nil && key == config.StartKey && value == string(config.StartAlways) && cfg.Models.Review.String() == config.NoModel {
+		fmt.Fprintln(c.out, "models.review is none, so no agent starts a review. To let pf pick a model for it: pf config set models.review auto")
 	}
 	mine := strings.HasPrefix(key, "models.")
 	if mine || (key == "guard.banned-models" || key == "harnesses") && models.Picked(c.home, "") {

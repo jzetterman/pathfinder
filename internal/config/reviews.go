@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -13,7 +14,7 @@ import (
 // repo can spend the user's quota.
 type Reviews struct {
 	Start    Start `toml:"start"`
-	AskIn    Names `toml:"ask-in"`    // projects, or folders with projects, with StartAsk whatever Start says
+	AskIn    Names `toml:"ask-in"`    // repos, or folders with projects, with StartAsk whatever Start says
 	AlwaysIn Names `toml:"always-in"` // the same for StartAlways
 }
 
@@ -30,7 +31,7 @@ const StartKey = "reviews.start"
 
 // In gives what counts in a project. paths are its folders: the main checkout, and the worktree if it is another one. The main
 // checkout decides, and the worktree only if no folder in the lists has that. Of the folders that have it, the closest one
-// counts, and between two that are as close, asking wins.
+// counts, and between two that are as close, asking wins. A folder that is a repo has no other project.
 func (r Reviews) In(home string, paths ...string) Start {
 	for _, path := range paths {
 		path = full(home, path)
@@ -41,7 +42,8 @@ func (r Reviews) In(home string, paths ...string) Start {
 		}{{r.AskIn, StartAsk}, {r.AlwaysIn, StartAlways}} {
 			for _, folder := range list.folders {
 				folder = full(home, folder)
-				if (path == folder || strings.HasPrefix(path, strings.TrimSuffix(folder, "/")+"/")) && len(folder) > best {
+				inside := strings.HasPrefix(path, strings.TrimSuffix(folder, "/")+"/") && !isRepo(folder)
+				if (path == folder || inside) && len(folder) > best {
 					start, best = list.start, len(folder)
 				}
 			}
@@ -51,6 +53,11 @@ func (r Reviews) In(home string, paths ...string) Start {
 		}
 	}
 	return r.Start
+}
+
+func isRepo(folder string) bool {
+	there := func(name string) bool { _, err := os.Stat(filepath.Join(folder, name)); return err == nil }
+	return there(".git") || there("HEAD") && there("objects") // a bare one
 }
 
 // full gives the real path of a folder in the settings.
@@ -65,8 +72,9 @@ func full(home, path string) string {
 }
 
 // SetIn gives the text of a settings file in which this start counts for one project. It names the project also if that would
-// have this start anyway, since a profile can have another one. now has the settings that count, see Add.
-func SetIn(text string, now Config, home, project, value string) (string, error) {
+// have this start anyway, since a profile can have another one. now has the settings that count, see Add. both writes the two
+// lists in any case: the file of a profile needs them, so that a later change in the shared one does not count there.
+func SetIn(text string, now Config, home, project, value string, both bool) (string, error) {
 	start := Start(value)
 	if start != StartAsk && start != StartAlways {
 		return "", badStart(start)
@@ -81,7 +89,7 @@ func SetIn(text string, now Config, home, project, value string) (string, error)
 		key      string
 		old, new Names
 	}{{"reviews.ask-in", now.Reviews.AskIn, r.AskIn}, {"reviews.always-in", now.Reviews.AlwaysIn, r.AlwaysIn}} {
-		if slices.Equal(list.old, list.new) {
+		if !both && slices.Equal(list.old, list.new) {
 			continue
 		}
 		var err error
