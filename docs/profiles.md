@@ -34,7 +34,8 @@ pf config get --profile work                     # what counts there
 pf configure --profile work                      # the questions, for one profile
 ```
 
-- The `config.toml` of a profile has only what differs. A list in it takes the place of the shared one. `t3` and `profiles` go
+- The `config.toml` of a profile has only what differs. A list in it takes the place of the shared one, and `pf config add`
+  starts from the shared one. `t3` and `profiles` go
   in the shared file.
 - The rules in the `AGENTS.md` of a profile come after the shared ones.
 - A skill of a profile comes before a shared one with the same name.

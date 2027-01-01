@@ -27,6 +27,7 @@ type Pick struct {
 	Effort  string `json:"effort,omitempty"`
 	Was     string `json:"was,omitempty"` // the model before this one
 	Note    string `json:"note,omitempty"`
+	For     string `json:"for,omitempty"` // the setting of this one, for a job with more than one model
 }
 
 // auto is what pf picks by itself: the first that works in a harness that pf sets up. A review
@@ -43,9 +44,9 @@ type Report struct {
 	Stale   bool        // agents still read something else in setup.ModelsFile
 	files   [][2]string // to save: a name and its text
 	moves   []string
-	fresh   []string // the new families
-	jobs    []string
-	picks   map[string]Pick
+	fresh   []string        // the new families
+	jobs    []string        // the keys of picks, in order: review, then review 2 for the second reviewer
+	picks   map[string]Pick // of each model of a job
 	lists   []*list
 	guard   config.Guard
 	profile string // "" is the default one
@@ -147,15 +148,33 @@ func Preview(home string, cfg config.Config) *Report {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
 	for _, job := range cfg.Models.Jobs() {
-		last := old.Jobs[job.Name]
-		pick := r.job(job, last)
-		if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
-			pick.Was = last.Model
+		var picks, lasts []Pick
+		for i, model := range job.Models {
+			last := old.last(job, i)
+			pick := r.job(job.Name, model, last)
+			if len(job.Models) > 1 {
+				pick.For = string(model)
+			}
+			picks, lasts = append(picks, pick), append(lasts, last)
 		}
-		if pick.Model != last.Model {
-			r.moves = append(r.moves, r.move(job.Name, pick, last))
+		n := 0
+		for i, pick := range picks {
+			if twice(picks, i) {
+				continue
+			}
+			last := lasts[i]
+			if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
+				pick.Was = last.Model
+			}
+			if pick.Model != last.Model {
+				r.moves = append(r.moves, r.move(job, i, pick, last))
+			}
+			key := job.Name
+			if n++; n > 1 {
+				key = fmt.Sprintf("%s %d", job.Name, n)
+			}
+			r.jobs, r.picks[key] = append(r.jobs, key), pick
 		}
-		r.jobs, r.picks[job.Name] = append(r.jobs, job.Name), pick
 	}
 	seen := r.families(old.Families)
 	r.Changed = len(r.moves)+len(r.fresh) > 0
@@ -167,8 +186,62 @@ func Preview(home string, cfg config.Config) *Report {
 	return r
 }
 
-// move tells a person about a job's new model, and how to go back if that still works.
-func (r *Report) move(job string, p, last Pick) string {
+// last finds what one model of a job was before. Another one can have come or gone since, so the setting tells which it is.
+func (m memory) last(job config.Job, i int) Pick {
+	for key, pick := range m.Jobs {
+		if name(key) == job.Name && pick.For != "" && word(pick.For) == word(string(job.Models[i])) {
+			return pick
+		}
+	}
+	first := m.Jobs[job.Name]
+	if len(job.Models) == 1 {
+		return first
+	}
+	if first.For != "" {
+		return Pick{}
+	}
+	// It was the only one until now. It belongs to the same family, or to auto, or to the first.
+	family, _ := split(first.Model)
+	owner := slices.IndexFunc(job.Models, func(m config.Model) bool {
+		c, _ := m.Choice()
+		return c.Harness == first.Harness && first.Model != "" && (c.Pin == first.Model || c.Family == family)
+	})
+	if owner < 0 {
+		owner = max(0, slices.Index(job.Models, config.Auto))
+	}
+	if i != owner {
+		return Pick{}
+	}
+	return first
+}
+
+// name gives the job of a key in Report.picks.
+func name(key string) string { return word(key) }
+
+func word(text string) string {
+	first, _, _ := strings.Cut(text, " ")
+	return first
+}
+
+// twice reports whether another model of the job is the same one, so this one would do its work again. What pf picked by
+// itself gives way to what the user chose.
+func twice(picks []Pick, i int) bool {
+	p := picks[i]
+	family, _ := split(p.Model)
+	return p.Model != "" && slices.ContainsFunc(picks, func(other Pick) bool {
+		choice, _ := config.Model(other.For).Choice()
+		return p.For == config.Auto && other.For != config.Auto && other.Model != "" && other.Harness == p.Harness && (other.Model == p.Model || choice.Family == family)
+	}) || p.Model != "" && slices.ContainsFunc(picks[:i], func(other Pick) bool {
+		return other.For != config.Auto && other.Harness == p.Harness && other.Model == p.Model
+	})
+}
+
+// move tells a person about the new model of a job, its number i, and how to go back if that still works.
+func (r *Report) move(j config.Job, i int, p, last Pick) string {
+	job := j.Name
+	if p.Model == "" && len(j.Models) > 1 {
+		return fmt.Sprintf("%s has no model for %s now: %s.", job, j.Models[i], p.Note)
+	}
 	if p.Model == "" {
 		return fmt.Sprintf("%s has no model now: %s.", job, p.Note)
 	}
@@ -181,8 +254,9 @@ func (r *Report) move(job string, p, last Pick) string {
 	if m := l.entry(last.Model); m == nil || l.bars(*m, last.Effort) != "" || r.guard.Banned(m.id) {
 		return text
 	}
-	return fmt.Sprintf("%s To go back: %s models.%s \"%s\"", text, r.set(), job,
-		strings.TrimSpace(last.Harness+"/"+last.Model+" "+last.Effort))
+	back := config.Reviewers(slices.Clone(j.Models)) // the command sets all of them
+	back[i] = config.Model(strings.TrimSpace(last.Harness + "/" + last.Model + " " + last.Effort))
+	return fmt.Sprintf("%s To go back: %s models.%s \"%s\"", text, r.set(), job, back)
 }
 
 // families notes the families that are new since the last update, and gives all that pf ever saw. A
@@ -218,18 +292,18 @@ func (r *Report) families(old map[string][]string) map[string][]string {
 // News tells what changed, in one line for each thing.
 func (r *Report) News() string { return strings.Join(append(slices.Clone(r.moves), r.fresh...), "\n") }
 
-// job picks for one job, by its setting.
-func (r *Report) job(job config.Job, old Pick) Pick {
-	if *job.Model == config.NoModel {
+// job picks for one job, by one model in its setting.
+func (r *Report) job(job string, setting config.Model, old Pick) Pick {
+	if setting == config.NoModel {
 		return Pick{Note: "you turned it off"}
 	}
-	if *job.Model != config.Auto {
-		choice, _ := job.Model.Choice() // the settings are checked already
+	if setting != config.Auto {
+		choice, _ := setting.Choice() // the settings are checked already
 		return r.list(choice.Harness).pick(choice, old, r.guard)
 	}
 	var skipped []string
 	harness := ""
-	for _, model := range auto[job.Name] {
+	for _, model := range auto[job] {
 		choice, _ := model.Choice()
 		l := r.list(choice.Harness)
 		if !l.place.Chosen {
@@ -390,14 +464,17 @@ func (r *Report) Lines() string {
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	for _, name := range r.jobs {
-		p := r.picks[name]
+	for _, key := range r.jobs {
+		name, p := name(key), r.picks[key]
 		var notes []string
 		if p.Was != "" {
 			notes = append(notes, "was "+p.Was)
 		}
 		if p.Note != "" {
 			notes = append(notes, p.Note)
+		}
+		if p.Model == "" && p.For != "" {
+			notes = append(notes, "your setting names "+p.For)
 		}
 		if p.Model == "" {
 			fmt.Fprintf(w, "%s\tnone\t\t\t%s\n", name, strings.Join(notes, "; "))
@@ -427,7 +504,8 @@ func (r *Report) String() string {
 		}
 		fmt.Fprintf(&b, "  %s: %s (list of %s)\n", l.place.Name, strings.Join(l.families(r.guard), ", "), l.saved.Local().Format("2006-01-02 15:04"))
 	}
-	b.WriteString("\nTo change one: " + r.set() + " models.review \"claude/opus high\"\n")
+	b.WriteString("\nTo change one: " + r.set() + " models.review \"claude/opus high\"\n" +
+		"To add a second reviewer: " + strings.Replace(r.set(), "set", "add", 1) + " models.review \"claude/opus high\"\n")
 	return b.String()
 }
 
@@ -438,12 +516,25 @@ func (r *Report) markdown() string {
 		"`pf` writes this file. To change a job: `" + r.set() + " models.review \"claude/opus high\"`.\n\n" +
 		"| Job | Harness | Model | Effort |\n|---|---|---|---|\n")
 	var off strings.Builder
-	for _, name := range r.jobs {
-		if p := r.picks[name]; p.Model != "" {
+	count := map[string]int{}
+	for _, key := range r.jobs {
+		if r.picks[key].Model != "" {
+			count[name(key)]++
+		}
+	}
+	for _, key := range r.jobs {
+		name, p := name(key), r.picks[key]
+		switch {
+		case p.Model != "":
 			fmt.Fprintf(&b, "| %s | %s | `%s` | %s |\n", name, p.Harness, p.Model, p.effort())
-		} else {
+		case count[name] > 0:
+			fmt.Fprintf(&off, "\nOne model for %s is missing, %s: %s. Use the others, and tell the user.\n", name, p.For, p.Note)
+		default:
 			fmt.Fprintf(&off, "\nNo model for %s: %s. Do not hand that work to another agent.\n", name, p.Note)
 		}
+	}
+	if count["review"] > 1 {
+		fmt.Fprintf(&b, "\nEach of the %d models for review does every review, on its own.\n", count["review"])
 	}
 	return b.String() + off.String()
 }

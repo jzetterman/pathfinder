@@ -8,6 +8,8 @@ pf config get                      # every setting
 pf config get guard.root           # one, for a script
 pf config set guard.root pkexec
 pf config set guard.paths '~/work/secrets,/etc/app'
+pf config add guard.paths '~/keys'        # one more in a list
+pf config remove guard.paths /etc/app     # one out of it
 ```
 
 `guard.deny` is the one setting that only the file can change. These are the defaults:
@@ -56,7 +58,7 @@ models = true          # look for newer models when a session starts
 
 [models]
 hard = "auto"          # difficult work, and a second opinion
-review = "auto"        # a review by an agent that did not write the work
+review = "auto"        # a review by an agent that did not write the work; several with commas all review
 quick = "auto"         # clear, mechanical work
 
 # Your own rules, as many as you like
