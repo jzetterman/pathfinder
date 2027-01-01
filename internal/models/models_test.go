@@ -440,9 +440,11 @@ func TestAntigravity(t *testing.T) {
 	if text := r.markdown(); strings.Contains(text, "ntigravity") || !strings.Contains(text, "| review | claude | `claude-opus-5-6` | high |") {
 		t.Errorf("the agents of the profile read about it: %s", text)
 	}
-	m.cfg.Models.Review = config.Reviewers{"antigravity/neon high"}
-	if text := m.expect("review", "", "only the default profile").markdown(); !strings.Contains(text, "No model for review: only the default profile has Antigravity.") {
-		t.Error(text)
+	for _, only := range []config.Reviewers{{"antigravity/neon high"}, {"antigravity/neon high", "antigravity/carbon high"}} {
+		m.cfg.Models.Review = only
+		if text := m.expect("review", "", "only the default profile").markdown(); strings.Count(text, "No model for review: only the default profile has Antigravity.") != 1 {
+			t.Error(text)
+		}
 	}
 }
 

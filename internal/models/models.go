@@ -635,12 +635,13 @@ func (r *Report) markdown() string {
 		"`pf` writes this file. To change a job: `" + r.set() + " models.review \"claude/opus high\"`.\n\n" +
 		"| Job | Harness | Model | Effort |\n|---|---|---|---|\n")
 	var off strings.Builder
-	count, all := map[string]int{}, map[string]int{}
+	count, told := map[string]int{}, map[string]bool{} // told: another model of the job, or its reason, is in the text
 	for _, key := range r.jobs {
-		all[name(key)]++
-		if p := r.picks[key]; p.Model != "" && !p.Copy {
+		p := r.picks[key]
+		if p.Model != "" && !p.Copy {
 			count[name(key)]++
 		}
+		told[name(key)] = told[name(key)] || p.Note != elsewhere
 	}
 	for _, key := range r.jobs {
 		name, p := name(key), r.picks[key]
@@ -648,11 +649,12 @@ func (r *Report) markdown() string {
 		case p.Copy:
 		case p.Model != "":
 			fmt.Fprintf(&b, "| %s | %s | `%s` | %s |\n", name, p.Harness, p.Model, p.effort())
-		case all[name] > 1 && p.Note == elsewhere:
+		case told[name] && p.Note == elsewhere:
 		case count[name] > 0:
 			fmt.Fprintf(&off, "\nOne model for %s is missing, %s: %s. Use the others, and tell the user.\n", name, p.For, p.Note)
 		default:
 			fmt.Fprintf(&off, "\nNo model for %s: %s. Do not hand that work to another agent.\n", name, p.Note)
+			told[name] = true
 		}
 	}
 	if count["review"] > 1 {

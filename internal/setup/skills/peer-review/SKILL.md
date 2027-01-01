@@ -96,7 +96,8 @@ cd "$dir/work" && agy --settings '{"agentMode": "", "permissions": {"deny": ["wr
   --model <model>-<effort> -p "$(cat "$dir/request.md")" > "$dir/review.md"
 ```
 
-Leave out `--effort` if the table says `default`. These options prevent accidents. They are not a wall:
+Leave out `--effort` if the table says `default`. For Antigravity, then use the model alone if `agy models`
+lists that name, and with `-high` otherwise. These options prevent accidents. They are not a wall:
 for example, hooks that a company manages still run.
 
 If it fails, say so and show the error. Do not change to another model by yourself. A review that

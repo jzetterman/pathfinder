@@ -133,7 +133,7 @@ func readClaude(folder string) (models []model, saved time.Time, err error) {
 
 const antigravity = "antigravity"
 
-var errNoT3 = errors.New("pf reads the models of Antigravity from T3 Code, and there is no list yet. Without T3 Code, name one model with its version, such as antigravity/gemini-4-neon")
+var errNoT3 = errors.New("pf reads the models of Antigravity from T3 Code, and there is no list yet. Without T3 Code, name one model with its version, such as \"antigravity/gemini-4-neon high\"")
 
 // readAntigravity reads the list that T3 Code keeps.
 func readAntigravity(path string) (models []model, saved time.Time, err error) {
