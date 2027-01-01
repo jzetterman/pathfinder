@@ -249,6 +249,9 @@ func (c cli) project(profile string, args []string) error {
 	paths := hook.Project(folder)
 	repo := len(paths) > 0
 	if !repo {
+		if real, err := filepath.EvalSymlinks(folder); err == nil { // as Git does
+			folder = real
+		}
 		paths = []string{folder}
 	}
 	if args[0] == "set" {

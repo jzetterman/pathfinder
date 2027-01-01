@@ -23,6 +23,7 @@ func TestReviewsIn(t *testing.T) {
 	}
 	// A repo in the lists counts for itself, and not for another repo in it.
 	os.MkdirAll(filepath.Join(home, "code/app/.git"), 0o755)
+	os.MkdirAll(filepath.Join(home, "code/app/sub"), 0o755)
 	os.MkdirAll(filepath.Join(home, "both/objects"), 0o755)
 	os.WriteFile(filepath.Join(home, "both/HEAD"), nil, 0o644)
 	for path, want := range map[string]Start{"code/app": StartAsk, "code/app/sub": StartAlways, "both": StartAsk, "both/sub": StartAsk} {
