@@ -123,6 +123,47 @@ func TestPathsOfOp(t *testing.T) {
 	m.expect("allow", "op run --env-file app/.env -- git -C app status", "env -C app op run --env-file .env -- env -C .. ls")
 }
 
+// TestBehindMise: every rule sees the command that `mise exec` starts after --, and the script of its -c.
+func TestBehindMise(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, strict)
+	m.keys()
+	for _, x := range []string{"mise exec", "mise x", "~/.local/bin/mise x"} {
+		m.expect("deny",
+			x+" -- git push -f", x+" -- sudo ls", x+" -- cat ~/.ssh/id_rsa", x+" -- git commit --no-gpg-sign -m x",
+			x+" -- claude --model haiku", x+" -- git switch -c x", x+" -- git commit -m 'a \u2014 b'",
+			// With tools and options in front of the command.
+			x+" node@24 python@3.13 -- git push -f", x+" -C app node@24 -j 4 -- git push -f", x+" --env=dev -qy -- git push -f",
+			x+" --allow-read /tmp -- git push -f",
+			// A script.
+			x+" -c 'git push -f'", x+" node@24 --command 'cd app && git push -f'", x+" --command='git push -f'",
+			x+" -c='git push -f'", x+" '-cgit push -f'", x+" -qc 'git push -f'", x+" -c 'git push -f' -C app",
+			// Behind more than one program.
+			"env A=1 "+x+" -- git push -f", x+" -- env A=1 timeout 5 git push -f", x+" -- sh -c 'git push -f'",
+			x+" -- "+x+" -- git push -f", "op-work run -- "+x+" -- git push -f", x+" -- sh <<'EOF'\ngit push -f\nEOF",
+			// git does not get the variables that make it sign.
+			x+" --deny-env -- git commit -m x", x+" --deny-all -c 'git commit -m x'")
+		m.expect("allow",
+			x+" -- git push", x+" -- go test ./...", x+" -- bin/check", x+" -c 'echo $X'", x+" node@24", x, x+" --help",
+			x+" -- git commit -m x", x+" -- echo -c 'git push -f'", x+" -- echo git push -f")
+	}
+	m.expect("deny", "mise -C app exec -- git push -f", "mise -E dev -q x -- git push -f", "M=mise; $M x -- git push -f")
+	m.expect("allow", "mise run x -- sudo", "mise install", "mise -- x -- sudo ls", "misex x -- sudo ls", "echo mise x -- sudo ls")
+}
+
+// TestPathsOfMise: -C moves the command, and the last one counts.
+func TestPathsOfMise(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "[guard]\npaths = [\"~/repo/app/.env\", \"~/tools\"]\n")
+	m.write(m.repo+"/app/.env", "x")
+	m.write(m.repo+"/lib/.env", "x")
+	m.write(m.home+"/tools/mise", "x")
+	m.expect("deny", "mise x -C app -- cat .env", "mise -C app x -- cat .env", "mise x --cd=app -c 'cat .env'",
+		"mise x -c 'cat .env' -Capp", "mise -C lib x -C app -- cat .env", "env -C app mise x -- cat .env", "~/tools/mise x -- true",
+		"~/tools/mise x -c true")
+	m.expect("allow", "mise x -- cat .env", "mise x -C lib -- cat .env", "mise -C app x -C lib -- cat .env")
+}
+
 // TestDenyExcept: a rule can leave out the agents that may run the program.
 func TestDenyExcept(t *testing.T) {
 	t.Parallel()
