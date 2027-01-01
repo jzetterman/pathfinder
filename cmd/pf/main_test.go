@@ -467,6 +467,13 @@ func TestReviewsInProject(t *testing.T) {
 		in(folder, want)
 	}
 	in(app+"/sub", "always") // it is in the folder
+	// A home folder can be a link, and Git gives the real path.
+	link := t.TempDir() + "/home"
+	os.Symlink(home, link)
+	t.Chdir(app)
+	if out, err := pf(link, "config set --project reviews.start always", ""); err != nil || !strings.Contains(out, "always in ~/code/app,") {
+		t.Errorf("%v\n%s", err, out)
+	}
 	t.Chdir(bare)
 	tryAll(t, home, []try{{"config set reviews.start always --project", "", "is always in ~/bare.git", ""}})
 	in(bare, "always")

@@ -248,10 +248,14 @@ func (c cli) project(profile string, args []string) error {
 	}
 	paths := hook.Project(folder)
 	if args[0] == "set" {
-		if err := c.set(profile, c.short(paths[0]), args[1], args[2]); err != nil {
+		name := c.short(paths[0])
+		if home, err := filepath.EvalSymlinks(c.home); err == nil { // Git gives real paths
+			name = cli{home: home}.short(paths[0])
+		}
+		if err := c.set(profile, name, args[1], args[2]); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.out, "%s is %s in %s, also in its worktrees.\n", args[1], args[2], c.short(paths[0]))
+		fmt.Fprintf(c.out, "%s is %s in %s, also in its worktrees.\n", args[1], args[2], name)
 		return nil
 	}
 	cfg, broken := config.LoadProfile(c.home, cmp.Or(profile, config.DefaultProfile)) // as the agents of that profile have it
