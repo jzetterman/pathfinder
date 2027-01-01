@@ -27,10 +27,10 @@ pf config remove models.review grok/grok                        # take one out
 - A family moves to its new versions by itself. Only a model with a version, such as `codex/gpt-6.1-sol`, stays until you
   take it out.
 - If one cannot review, for example because its quota is gone, your agent tells you, and uses the others.
-- `pf` before 0.4.0 knows only one reviewer. After a rollback to it, it shows a message and picks the reviewer itself, until you
-  set one. Your other settings still count. If you edit the file by hand, write the reviewers as one text with commas, as `pf`
-  does. A list with `[` and `]` works now, but an older `pf` cannot read a file with one, and then uses the defaults for all
-  settings, also for the guard rules.
+- `pf` before 0.4.0 knows only one reviewer. If you go back to it with `pf rollback`, the plan tells you, and its `pf apply` and
+  `pf models` stop with a message until you set one. The guard goes on with your other settings. If you edit the file by hand,
+  write the reviewers as one text with commas, as `pf` does. A list with `[` and `]` works now, but an older `pf` cannot read a
+  file with one, and then uses the defaults for all settings, also for the guard rules.
 
 ## When a review starts
 

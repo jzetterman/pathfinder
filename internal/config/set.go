@@ -118,8 +118,7 @@ func literal(v reflect.Value) string {
 	if reviewers, ok := v.Interface().(Reviewers); ok {
 		text := reviewers.String()
 		if len(strings.Fields(text)) == 2 && len(reviewers) == 2 {
-			// A pf that knows one reviewer would read the second one as the effort of the first. It refuses three words, and then
-			// picks the reviewer itself.
+			// A pf that knows one reviewer would read the second one as the effort of the first. It refuses three words.
 			text = strings.Replace(text, ",", " ,", 1)
 		}
 		v = reflect.ValueOf(text)
@@ -198,6 +197,9 @@ func Remove(text string, now Config, key, value string) (string, error) {
 		i := place(list, key, item)
 		if i < 0 {
 			return nil, fmt.Errorf("%s does not have %q. It has: %s", key, item, cmp.Or(strings.Join(list, ", "), "nothing"))
+		}
+		if _, err := Model(item).Choice(); key == reviewKey && err != nil { // such as two models without a comma
+			return nil, fmt.Errorf("%q: %w", item, err)
 		}
 		if key == reviewKey && len(list) == 1 {
 			return nil, fmt.Errorf("%s is the only reviewer. Use `pf config set %s auto` to let pf pick one, or none for no reviews", list[i], key)

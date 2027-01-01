@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/jzetterman/pathfinder/internal/config"
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
@@ -128,12 +130,46 @@ func (j *Job) planProgram() error {
 			}
 		}
 		does, j.replaces = other.Version+" becomes "+goal.Version, true
+		if j.from == "" && goal == j.record.Program.Old {
+			does += complaints(j.home, goal)
+		}
 		j.Changes++
 	default:
 		does = "stays, since another pf is there by now"
 	}
 	j.Text += fmt.Sprintf("The program: %s\n  %s\n\n", Program, does)
 	return nil
+}
+
+// complaints tells what an older pf says about the settings, which can have something that it does not know. It gives ""
+// if there is nothing.
+func complaints(home string, p program) string {
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	asks := [][]string{{"config", "get"}}
+	own, _ := filepath.Glob(config.ProfilePath(home, "*"))
+	for _, path := range own {
+		asks = append(asks, []string{"config", "get", "--profile", filepath.Base(filepath.Dir(path))})
+	}
+	var all []string
+	for _, args := range asks {
+		var said strings.Builder
+		cmd := exec.CommandContext(ctx, state(home, programs+"/"+p.Hash), args...)
+		cmd.Env, cmd.Stderr = append(os.Environ(), "HOME="+home), &said
+		if cmd.Run() == nil {
+			continue
+		}
+		for line := range strings.Lines(said.String()) {
+			line = "    " + strings.TrimPrefix(strings.TrimSpace(line), "pf: ") + "\n"
+			if strings.Contains(line, "config.toml") && !slices.Contains(all, line) { // one that knows no profiles says something else
+				all = append(all, line)
+			}
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n  %s cannot use all of your settings. It says:\n%s  Its `pf apply` and `pf models` stop until you change that.", p.Version, strings.Join(all, ""))
 }
 
 // keepPrograms saves a copy of both programs, before the record names them.

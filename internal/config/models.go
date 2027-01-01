@@ -102,7 +102,7 @@ func (m Model) Choice() (c Choice, err error) {
 		return c, nil
 	}
 	words := strings.Fields(string(m))
-	if strings.Count(string(m), "/") > 1 && len(words) > 1 {
+	if len(words) > 1 && (strings.Count(string(m), "/") > 1 || slices.Contains(words, Auto)) {
 		return c, errors.New("write one harness and model, such as \"codex/sol high\". Only a review takes more, with a comma between two models")
 	}
 	bad := errors.New(`use auto, none, or a harness and a model, such as "codex/sol high"`)
