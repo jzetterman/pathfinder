@@ -49,7 +49,7 @@ type Command struct {
 	Dirs    []string  // directories env -C, sudo -D and mise -C move it to, in order
 	Root    []string  // the tools it takes root with, such as sudo
 	Via     []string  // the wrappers in front of the program, such as env, sudo and op
-	Before  []Command // each `op run` and `mise exec` in front of the program, with its path, options and folders
+	Before  []Command // each `op run` and `mise exec` in front of the program, with its path and folders, and the options of op
 }
 
 // Found is where find looks, and the names it takes and leaves out. A -name * is no name.
@@ -467,7 +467,6 @@ func (s *Script) unwrap(c *Command, args []word, depth int) {
 		if name == "mise" {
 			before := Command{Program: name, Path: w.text, Dirs: slices.Clone(c.Dirs)}
 			if n, script := miseExec(c, args[i+1:]); n > 0 {
-				before.Args, before.Script = texts(args[i+1:i+1+n]), script
 				c.Via, c.Before = append(c.Via, name), append(c.Before, before)
 				if script != "" {
 					s.parse(script, *c, depth+1)
@@ -560,9 +559,13 @@ func opRun(name string, args []word) int {
 	return opOptions.skip(&Command{}, args, i+1)
 }
 
-// miseOptions are the options of `mise exec` that take a value, and those of mise itself.
-var miseOptions = wrapper{short: "CEcj", long: []string{"allow-connect-port", "allow-env", "allow-net", "allow-read",
-	"allow-unix", "allow-write", "cd", "command", "env", "jobs", "secrets"}}
+// The options of mise and of `mise exec` that take a value, also those that its help does not show. In front of the
+// subcommand, -c is another option, without a value.
+var (
+	miseLong = []string{"allow-connect-port", "allow-env", "allow-net", "allow-read", "allow-unix", "allow-write", "cd",
+		"command", "env", "jobs", "log-level", "output", "profile", "secrets", "shell", "tool"}
+	miseShort, miseExecShort = "CEPjst", "CEPcj"
+)
 
 // miseExec gives the number of words in front of the command that `mise exec` or `mise x` starts after --, or 0 when
 // mise does something else. With -c, script is what it runs instead. It tells c the folder and the environment.
@@ -587,9 +590,13 @@ func miseExec(c *Command, args []word) (n int, script string) {
 		}
 		n++
 		name, value, inline := strings.Cut(arg[2:], "=")
-		takes := slices.Contains(miseOptions.long, name)
+		takes := slices.Contains(miseLong, name)
 		if arg[1] != '-' {
-			at := strings.IndexAny(arg, miseOptions.short)
+			short := miseShort
+			if exec {
+				short = miseExecShort
+			}
+			at := strings.IndexAny(arg, short)
 			if at < 0 {
 				continue
 			}

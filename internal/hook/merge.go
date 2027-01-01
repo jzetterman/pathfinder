@@ -53,6 +53,10 @@ func (h *Hook) postMerge(e Event) Result {
 		return note("You ran gh pr merge inside a compound command, so nothing was synced. Confirm the merge, then sync " +
 			"that repo's local main yourself.")
 	}
+	if len(script.Commands[at].Dirs) > 0 {
+		return note("The merge ran in another folder, so nothing was synced. Confirm the merge, then sync that repo's " +
+			"local main yourself.")
+	}
 	if repo != "" && !sameRepo(repo, root) {
 		return note("The merge was in " + repo + ", not in this session's repo, so nothing was synced. If you keep a " +
 			"clone of it, sync its local main yourself.")

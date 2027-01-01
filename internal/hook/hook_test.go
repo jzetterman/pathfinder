@@ -147,7 +147,11 @@ func TestBehindMise(t *testing.T) {
 			x+" -- git push", x+" -- go test ./...", x+" -- bin/check", x+" -c 'echo $X'", x+" node@24", x, x+" --help",
 			x+" -- git commit -m x", x+" -- echo -c 'git push -f'", x+" -- echo git push -f")
 	}
-	m.expect("deny", "mise -C app exec -- git push -f", "mise -E dev -q x -- git push -f", "M=mise; $M x -- git push -f")
+	m.expect("deny", "mise -C app exec -- git push -f", "mise -E dev -q x -- git push -f", "M=mise; $M x -- git push -f",
+		// Options that the help of mise does not show. In front of x, -c takes no value.
+		"mise -qc x -- git push -f", "mise -P dev x -- git push -f", "mise --profile dev x -- git push -f",
+		"mise --log-level debug x -- git push -f", "mise -t node@24 x -- git push -f", "mise --tool node@24 x -- git push -f",
+		"mise --output prefix x -- git push -f", "mise x -P dev -- git push -f")
 	m.expect("allow", "mise run x -- sudo", "mise install", "mise -- x -- sudo ls", "misex x -- sudo ls", "echo mise x -- sudo ls")
 }
 
@@ -161,7 +165,9 @@ func TestPathsOfMise(t *testing.T) {
 	m.expect("deny", "mise x -C app -- cat .env", "mise -C app x -- cat .env", "mise x --cd=app -c 'cat .env'",
 		"mise x -c 'cat .env' -Capp", "mise -C lib x -C app -- cat .env", "env -C app mise x -- cat .env", "~/tools/mise x -- true",
 		"~/tools/mise x -c true")
-	m.expect("allow", "mise x -- cat .env", "mise x -C lib -- cat .env", "mise -C app x -C lib -- cat .env")
+	m.expect("allow", "mise x -- cat .env", "mise x -C lib -- cat .env", "mise -C app x -C lib -- cat .env",
+		// A script that only names a path.
+		"mise x -c 'echo ~/tools'", "mise x --command='echo ~/tools'", "mise x '-cecho ~/tools'")
 }
 
 // TestDenyExcept: a rule can leave out the agents that may run the program.
@@ -657,6 +663,9 @@ func TestMergeInTheEnvironmentsRepo(t *testing.T) {
 	m.env["GH_REPO"] = "other/repo"
 	m.contains(m.afterMerge(clone, "gh pr merge 7"), "other/repo")
 	m.git(clone, "config", "branch.main.mergeOptions", "--squash")
+	for _, in := range []string{"env -C /tmp", "mise x -C /tmp --"} { // the folder can be another repo
+		m.contains(m.afterMerge(clone, in+" gh pr merge 7"), "another folder")
+	}
 	m.contains(m.afterMerge(clone, "env -u GH_REPO gh pr merge 7"), "Synced local main")
 	if main, remote := m.git(clone, "rev-parse", "main"), m.git(clone, "rev-parse", "origin/main"); main != remote {
 		t.Errorf("main is at %s, not %s", main, remote)
