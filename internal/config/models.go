@@ -110,7 +110,10 @@ func (m Model) Choice() (c Choice, err error) {
 		return c, bad
 	}
 	harness, model, _ := strings.Cut(words[0], "/")
-	if !slices.Contains(ModelHarnesses, harness) || model == "" || strings.Contains(model, "/") {
+	if model != "" && !slices.Contains(ModelHarnesses, harness) {
+		return c, fmt.Errorf("%w. The harnesses are: %s", bad, strings.Join(ModelHarnesses, ", "))
+	}
+	if model == "" || strings.Contains(model, "/") {
 		return c, bad
 	}
 	c.Harness = harness

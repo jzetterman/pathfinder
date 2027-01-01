@@ -64,6 +64,12 @@ and ask what to use.
 out. Start them side by side, with the same request and the same copy. Give each an answer file of its
 own, such as `review-1.md`. Do not show one what another found. Wait for all of them.
 
+**It is `antigravity`, and you have T3 Code's tool `delegate_task`.** Use that, also if you run in
+Antigravity yourself. Set `providerInstanceId` to `antigravity`, `isolation` to `worktree`, the model from the
+line, and the option `thought_level` to the effort. Leave that option out if the line says `default`. The task is the
+text of the request, with the full path of the copy. The worktree only keeps the reviewer out of your
+checkout.
+
 **The harness is the one you run in.** Start a subagent with that model and with fresh context. In
 Codex, that means that it does not inherit your conversation. Give it the path of the request and
 of the copy.
@@ -84,9 +90,14 @@ cd "$dir/work" && claude -p --restricted --safe-mode --strict-mcp-config --tools
 # Grok: it can only read and search
 cd "$dir/work" && grok --prompt-file "$dir/request.md" --tools read_file,grep,list_dir \
   --deny 'MCPTool(*)' --model <model> --effort <effort> > "$dir/review.md"
+
+# Antigravity: it can only read and search. Its models have the effort in their name, see `agy models`
+cd "$dir/work" && agy --settings '{"agentMode": "", "permissions": {"deny": ["write_file(*)", "command(*)", "mcp(*)"]}}' \
+  --model <model>-<effort> -p "$(cat "$dir/request.md")" > "$dir/review.md"
 ```
 
-Leave out `--effort` if the table says `default`. These options prevent accidents. They are not a wall:
+Leave out `--effort` if the table says `default`. For Antigravity, then use the model alone if `agy models`
+lists that name, and with `-high` otherwise. These options prevent accidents. They are not a wall:
 for example, hooks that a company manages still run.
 
 If it fails, say so and show the error. Do not change to another model by yourself. A review that

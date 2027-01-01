@@ -59,13 +59,21 @@ type list struct {
 // readers read the list that each harness keeps on disk. The harness refreshes it by itself, so pf
 // never uses the network. The files are private to the harness and can change. pf then has no
 // list, and keeps the models that it had.
-var readers = map[string]func(folder string) ([]model, time.Time, error){"claude": readClaude, "codex": readCodex, "grok": readGrok}
+var readers = map[string]func(folder string) ([]model, time.Time, error){"antigravity": readAntigravity, "claude": readClaude,
+	"codex": readCodex, "grok": readGrok}
 
 func read(home string, place setup.Place) *list {
 	l := &list{place: place}
-	l.models, l.saved, l.err = readers[place.Name](place.Folder)
+	folder := place.Folder
+	if place.Name == antigravity {
+		folder = setup.T3Models(home)
+	}
+	l.models, l.saved, l.err = readers[place.Name](folder)
 	if l.err == nil && len(l.models) == 0 {
 		l.err = errors.New("the list is empty")
+		if place.Name == antigravity {
+			l.err = errors.New("there is no list of models yet. To get one, turn Antigravity on in T3 Code, under Providers")
+		}
 	}
 	l.version = sync.OnceValue(func() []int { return programVersion(home, place.Program) })
 	return l
@@ -123,9 +131,54 @@ func readClaude(folder string) (models []model, saved time.Time, err error) {
 	return models, saved, err
 }
 
+const antigravity = "antigravity"
+
+var errNoT3 = errors.New("pf reads the models of Antigravity from T3 Code, and there is no list yet. Without T3 Code, name one model with its version, such as \"antigravity/gemini-4-neon high\"")
+
+// readAntigravity reads the list that T3 Code keeps.
+func readAntigravity(path string) (models []model, saved time.Time, err error) {
+	var f struct {
+		CheckedAt time.Time
+		Models    []struct {
+			Slug         string
+			Capabilities struct {
+				Options []struct {
+					ID      string
+					Options []struct{ ID string }
+				} `json:"optionDescriptors"`
+			}
+		}
+	}
+	if err := readFile(path, &f); err != nil {
+		if err == errNoList {
+			err = errNoT3
+		}
+		return nil, saved, err
+	}
+	for _, m := range f.Models {
+		family, version := split(m.Slug)
+		var efforts []string
+		for _, option := range m.Capabilities.Options {
+			if option.ID == "thought_level" {
+				for _, level := range option.Options {
+					efforts = append(efforts, level.ID)
+				}
+			}
+		}
+		if slices.Contains(efforts, "") { // it calls them something else now
+			efforts = nil
+		}
+		models = append(models, model{id: m.Slug, family: family, version: version, efforts: efforts})
+	}
+	return models, f.CheckedAt, nil
+}
+
 // readCache reads the one file in which a harness keeps its list.
 func readCache(folder string, into any) error {
-	path := filepath.Join(folder, "models_cache.json")
+	return readFile(filepath.Join(folder, "models_cache.json"), into)
+}
+
+func readFile(path string, into any) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return errNoList

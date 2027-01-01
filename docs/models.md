@@ -60,8 +60,8 @@ pf config get --project reviews.start           # what counts here
 
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews
   and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why. Grok
-  comes last. Hermes and Pi get no jobs, since they can reach one model through several accounts. Antigravity gets none
-  yet.
+  comes last. Hermes and Pi get no jobs, since they can reach one model through several accounts. Antigravity gets one only
+  if you [name it](#antigravity).
 - A name without a version is a family, such as `opus` or `sol`. A job that names one
   stays in that family and that harness. `pf models` lists the families you have.
 - The harness decides which account pays. A new version can cost more than the old one. `pf models` shows what a job
@@ -69,10 +69,21 @@ pf config get --project reviews.start           # what counts here
 - `pf` never goes back to an older version by itself, unless the harness retires the
   new one or cannot run it, or you ban it or ask for an effort that it does not have.
 - It never changes the model of your own session, and it never picks one in `guard.banned-models`.
-- `pf` reads the lists that Claude Code, Codex and Grok keep on your disk, and does not use the network. These
+- `pf` reads the lists that Claude Code, Codex, Grok and T3 Code keep on your disk, and does not use the network. These
   files are not a public format. If one changes, the jobs keep the models that they have.
 - Agents read the result in `~/.local/state/pathfinder/models.md`. Those of an added profile read it in
   `~/.local/state/pathfinder/models/NAME.md`, and `pf models --profile NAME` shows it.
+
+### Antigravity
+
+```sh
+pf config add models.review "antigravity/neon high"
+```
+
+- Antigravity keeps no list of its models. `pf` reads the one that [T3 Code](t3-code.md) has, and follows new versions with it. Without
+  T3 Code, name one model with its version, such as `antigravity/gemini-4-neon high`. `pf` cannot check that one.
+- In T3 Code, your agent starts the review there, so turn Antigravity on under Providers. Elsewhere, it runs the command `agy`.
+- Only the default profile has Antigravity. An added profile leaves that reviewer out, and uses the others.
 
 `pf` checks when a session starts, and tells you there, once, when a job moved or a harness has a new family. A
 run without a screen, such as `codex exec`, can be the one that gets the message. `pf models` always shows the

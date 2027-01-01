@@ -8,6 +8,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,10 @@ type Pick struct {
 	Copy    bool   `json:"copy,omitempty"` // another model of the job is the same one, so this one does nothing
 }
 
-const turnedOff = "you turned it off"
+const (
+	turnedOff = "you turned it off"
+	elsewhere = "only the default profile has Antigravity" // an added one leaves it out, and that is no news
+)
 
 // auto is what pf picks by itself: the first that works in a harness that pf sets up. A review
 // goes to another maker's model than most work, if there is one.
@@ -58,7 +62,29 @@ type Report struct {
 // memory is what pf keeps between two updates.
 type memory struct {
 	Jobs     map[string]Pick     `json:"jobs"`
-	Families map[string][]string `json:"families"` // of each harness, all that pf ever saw
+	Families map[string][]string `json:"families"`              // of each harness, all that pf ever saw
+	More     map[string]Pick     `json:"antigravity,omitempty"` // jobs of Antigravity, apart since pf 0.4.0 and older stop at it
+}
+
+// remember gives what pf keeps of these picks.
+func remember(picks map[string]Pick, families map[string][]string) memory {
+	m := memory{map[string]Pick{}, families, map[string]Pick{}}
+	for key, pick := range picks {
+		if pick.Harness == antigravity {
+			m.More[key] = pick
+		} else {
+			m.Jobs[key] = pick
+		}
+	}
+	return m
+}
+
+// all gives the picks of each job.
+func (m memory) all() map[string]Pick {
+	all := map[string]Pick{}
+	maps.Copy(all, m.Jobs)
+	maps.Copy(all, m.More)
+	return all
 }
 
 func state(home, name string) string { return filepath.Join(home, ".local/state/pathfinder", name) }
@@ -120,6 +146,9 @@ func (r *Report) Save(home string) error {
 // Choices gives a setting for each family that a harness here can run, with high effort if it has that.
 func (r *Report) Choices() (all []string) {
 	for _, l := range r.lists {
+		if l.place.Name == antigravity && !l.place.Chosen {
+			continue
+		}
 		for _, item := range l.families(r.guard) {
 			family, _, _ := strings.Cut(item, " ")
 			if strings.ContainsFunc(family, unicode.IsDigit) { // a setting would read it as one model
@@ -150,9 +179,10 @@ func Preview(home string, cfg config.Config) *Report {
 	if data, err := os.ReadFile(state(home, file(r.profile, ".json"))); err == nil {
 		_ = json.Unmarshal(data, &old) // a broken file only means that pf picks as if for the first time
 	}
+	before := old.all()
 	for _, job := range cfg.Models.Jobs() {
-		picks := r.job(job, old.Jobs)
-		for i, last := range lasts(job, picks, old.Jobs) {
+		picks := r.job(job, before)
+		for i, last := range lasts(job, picks, before) {
 			pick := &picks[i]
 			if last.Copy && last.Model != pick.Model { // it did nothing before
 				last = Pick{}
@@ -160,7 +190,7 @@ func Preview(home string, cfg config.Config) *Report {
 			if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
 				pick.Was = last.Model
 			}
-			known := last.Model == "" && (pick.Copy || had(job.Name, *pick, old.Jobs)) // only the setting is new
+			known := last.Model == "" && (pick.Copy || had(job.Name, *pick, before)) // only the setting is new
 			if pick.Model != last.Model && !known {
 				r.moves = append(r.moves, r.move(job, i, *pick, last))
 			}
@@ -173,7 +203,7 @@ func Preview(home string, cfg config.Config) *Report {
 	}
 	seen := r.families(old.Families)
 	r.Changed = len(r.moves)+len(r.fresh) > 0
-	data, _ := json.MarshalIndent(memory{r.picks, seen}, "", "  ") // plain text and lists always encode
+	data, _ := json.MarshalIndent(remember(r.picks, seen), "", "  ") // plain text and lists always encode
 	// The memory goes last. If the other write fails, the next update has the same news.
 	r.files = [][2]string{{file(r.profile, ".md"), r.markdown()}, {file(r.profile, ".json"), string(data) + "\n"}}
 	now, err := os.ReadFile(state(home, file(r.profile, ".md")))
@@ -308,6 +338,7 @@ func (r *Report) move(j config.Job, i int, p, last Pick) string {
 // new one is only news: its name does not tell whether it is better.
 func (r *Report) families(old map[string][]string) map[string][]string {
 	seen := map[string][]string{}
+	uses := slices.ContainsFunc(slices.Collect(maps.Values(r.picks)), func(p Pick) bool { return p.Harness == antigravity })
 	for _, l := range r.lists {
 		name := l.place.Name
 		before, known := old[name]
@@ -325,9 +356,15 @@ func (r *Report) families(old map[string][]string) map[string][]string {
 				continue
 			}
 			seen[name] = append(seen[name], family)
+			job := "hard"
+			if name == antigravity {
+				if job = "review"; !uses { // it does nothing by itself, so its news is only for those who chose it
+					continue
+				}
+			}
 			if i := slices.IndexFunc(allowed, func(a string) bool { return strings.HasPrefix(a, family+" ") }); known && i >= 0 {
-				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: %s models.hard %s/%s",
-					l.place.Title, allowed[i], r.set(), name, family))
+				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: %s models.%s %s/%s",
+					l.place.Title, allowed[i], r.set(), job, name, family))
 			}
 		}
 	}
@@ -344,6 +381,9 @@ func (r *Report) one(job string, setting config.Model, old map[string]Pick) Pick
 	}
 	if setting != config.Auto {
 		choice, _ := setting.Choice() // the settings are checked already
+		if choice.Harness == antigravity && r.profile != "" {
+			return Pick{Harness: choice.Harness, Note: elsewhere}
+		}
 		return r.list(choice.Harness).pick(choice, newest(job, choice, old), r.guard)
 	}
 	var skipped []string
@@ -489,7 +529,7 @@ func (p Pick) effort() string {
 // has a model, or has none for another reason.
 func (r *Report) unread() (titles []string) {
 	for _, name := range r.jobs {
-		if p := r.picks[name]; p.Model != "" || !strings.Contains(p.Note, errNoList.Error()) {
+		if p := r.picks[name]; p.Note != elsewhere && (p.Model != "" || !strings.Contains(p.Note, errNoList.Error())) {
 			return nil
 		}
 	}
@@ -572,6 +612,9 @@ func (r *Report) String() string {
 	var b strings.Builder
 	b.WriteString(r.Lines() + "\nFamilies that you can choose:\n")
 	for _, l := range r.lists {
+		if l.err != nil && l.place.Name == antigravity { // a job that names it has the reason
+			continue
+		}
 		if l.err != nil {
 			fmt.Fprintf(&b, "  %s: %v\n", l.place.Name, l.err)
 			continue
@@ -592,11 +635,13 @@ func (r *Report) markdown() string {
 		"`pf` writes this file. To change a job: `" + r.set() + " models.review \"claude/opus high\"`.\n\n" +
 		"| Job | Harness | Model | Effort |\n|---|---|---|---|\n")
 	var off strings.Builder
-	count := map[string]int{}
+	count, told := map[string]int{}, map[string]bool{} // told: another model of the job, or its reason, is in the text
 	for _, key := range r.jobs {
-		if p := r.picks[key]; p.Model != "" && !p.Copy {
+		p := r.picks[key]
+		if p.Model != "" && !p.Copy {
 			count[name(key)]++
 		}
+		told[name(key)] = told[name(key)] || p.Note != elsewhere
 	}
 	for _, key := range r.jobs {
 		name, p := name(key), r.picks[key]
@@ -604,10 +649,12 @@ func (r *Report) markdown() string {
 		case p.Copy:
 		case p.Model != "":
 			fmt.Fprintf(&b, "| %s | %s | `%s` | %s |\n", name, p.Harness, p.Model, p.effort())
+		case told[name] && p.Note == elsewhere:
 		case count[name] > 0:
 			fmt.Fprintf(&off, "\nOne model for %s is missing, %s: %s. Use the others, and tell the user.\n", name, p.For, p.Note)
 		default:
 			fmt.Fprintf(&off, "\nNo model for %s: %s. Do not hand that work to another agent.\n", name, p.Note)
+			told[name] = true
 		}
 	}
 	if count["review"] > 1 {
