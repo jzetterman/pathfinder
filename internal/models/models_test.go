@@ -408,6 +408,12 @@ func TestAntigravity(t *testing.T) {
 	}
 	m.neon("gemini-4-neon")
 	m.expect("review", "gemini-4.5-neon high", "does not list it now")
+	m.write(".t3/caches/antigravity.json", `{"models": [{"slug": "gemini-4.5-neon", "capabilities": {"optionDescriptors": [{"id": "thought_level", "options": [{"value": "high"}]}]}}]}`)
+	m.expect("review", "gemini-4.5-neon high", "") // the list has another form
+	m.neon("gemini-4.5-neon", "gemini-5-xenon")
+	if r := m.expect("review", "gemini-4.5-neon high", ""); !strings.Contains(r.News(), "Antigravity has a new family, xenon 5. To use it for a job: pf config set models.review antigravity/xenon") {
+		t.Errorf("no news for a person who uses it: %s", r.News())
+	}
 
 	// A pf that knows no Antigravity finds no pick of it, since it would stop at the harness.
 	data, _ := os.ReadFile(state(m.home, "models.json"))
@@ -424,6 +430,11 @@ func TestAntigravity(t *testing.T) {
 		t.Errorf("no hint in a new profile: %s", text)
 	}
 	m.cfg.Models = both
+	m.cfg.Models.Review = config.Reviewers{"antigravity/neon high", "claude/nova"}
+	if text := Preview(m.home, m.cfg).markdown(); strings.Contains(text, "ntigravity") || !strings.Contains(text, "No model for review: there is no list of models yet") {
+		t.Errorf("the agents of the profile read about it: %s", text)
+	}
+	m.cfg.Models = both
 	m.write(".claude-work/cache/model-catalog/a-cc.json", `{"fetchedAt": 1, "catalog": {"surface": "cc", "config": {"models": [{"id": "claude-opus-5-6", "runtime": {"effort_levels": ["high"]}}]}}}`)
 	r = m.expect("review", "", "only the default profile has Antigravity")
 	if text := r.markdown(); strings.Contains(text, "ntigravity") || !strings.Contains(text, "| review | claude | `claude-opus-5-6` | high |") {
@@ -433,6 +444,28 @@ func TestAntigravity(t *testing.T) {
 	if text := m.expect("review", "", "only the default profile").markdown(); !strings.Contains(text, "No model for review: only the default profile has Antigravity.") {
 		t.Error(text)
 	}
+}
+
+// TestNoAntigravity: a person who does not use it reads nothing about it, also when T3 Code has its list.
+func TestNoAntigravity(t *testing.T) {
+	m := newMachine(t)
+	m.cfg.Harnesses = config.Names{"claude", "codex"}
+	m.neon("gemini-4-neon")
+	m.expect("hard", "claude-opus-5-6 high", "")
+	m.neon("gemini-4-neon", "gemini-5-xenon")
+	r := m.expect("hard", "claude-opus-5-6 high", "")
+	if r.Changed || strings.Contains(fmt.Sprint(r.Choices()), "antigravity") {
+		t.Errorf("%s %v", r.News(), r.Choices())
+	}
+	for _, list := range []string{"", `{"models": []}`} {
+		m.write(".t3/caches/antigravity.json", list)
+		m.write(".gemini/config/x", "") // it is on this machine
+		if text := Preview(m.home, m.cfg).String(); strings.Contains(text, "ntigravity") {
+			t.Error(text)
+		}
+	}
+	m.cfg.Models.Review = config.Reviewers{"antigravity/neon high"}
+	m.expect("review", "", "turn Antigravity on in T3 Code")
 }
 
 // TestReviewerHistory: what a reviewer was before says nothing about another one.

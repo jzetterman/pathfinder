@@ -71,6 +71,9 @@ func read(home string, place setup.Place) *list {
 	l.models, l.saved, l.err = readers[place.Name](folder)
 	if l.err == nil && len(l.models) == 0 {
 		l.err = errors.New("the list is empty")
+		if place.Name == antigravity {
+			l.err = errors.New("there is no list of models yet. To get one, turn Antigravity on in T3 Code, under Providers")
+		}
 	}
 	l.version = sync.OnceValue(func() []int { return programVersion(home, place.Program) })
 	return l
@@ -161,6 +164,9 @@ func readAntigravity(path string) (models []model, saved time.Time, err error) {
 					efforts = append(efforts, level.ID)
 				}
 			}
+		}
+		if slices.Contains(efforts, "") { // it calls them something else now
+			efforts = nil
 		}
 		models = append(models, model{id: m.Slug, family: family, version: version, efforts: efforts})
 	}

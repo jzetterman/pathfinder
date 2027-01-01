@@ -146,6 +146,9 @@ func (r *Report) Save(home string) error {
 // Choices gives a setting for each family that a harness here can run, with high effort if it has that.
 func (r *Report) Choices() (all []string) {
 	for _, l := range r.lists {
+		if l.place.Name == antigravity && !l.place.Chosen {
+			continue
+		}
 		for _, item := range l.families(r.guard) {
 			family, _, _ := strings.Cut(item, " ")
 			if strings.ContainsFunc(family, unicode.IsDigit) { // a setting would read it as one model
@@ -335,6 +338,7 @@ func (r *Report) move(j config.Job, i int, p, last Pick) string {
 // new one is only news: its name does not tell whether it is better.
 func (r *Report) families(old map[string][]string) map[string][]string {
 	seen := map[string][]string{}
+	uses := slices.ContainsFunc(slices.Collect(maps.Values(r.picks)), func(p Pick) bool { return p.Harness == antigravity })
 	for _, l := range r.lists {
 		name := l.place.Name
 		before, known := old[name]
@@ -352,9 +356,15 @@ func (r *Report) families(old map[string][]string) map[string][]string {
 				continue
 			}
 			seen[name] = append(seen[name], family)
+			job := "hard"
+			if name == antigravity {
+				if job = "review"; !uses { // it does nothing by itself, so its news is only for those who chose it
+					continue
+				}
+			}
 			if i := slices.IndexFunc(allowed, func(a string) bool { return strings.HasPrefix(a, family+" ") }); known && i >= 0 {
-				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: %s models.hard %s/%s",
-					l.place.Title, allowed[i], r.set(), name, family))
+				r.fresh = append(r.fresh, fmt.Sprintf("%s has a new family, %s. To use it for a job: %s models.%s %s/%s",
+					l.place.Title, allowed[i], r.set(), job, name, family))
 			}
 		}
 	}
@@ -602,7 +612,7 @@ func (r *Report) String() string {
 	var b strings.Builder
 	b.WriteString(r.Lines() + "\nFamilies that you can choose:\n")
 	for _, l := range r.lists {
-		if l.err != nil && l.place.Name == antigravity && !l.place.Found { // T3 Code can have an empty list of it
+		if l.err != nil && l.place.Name == antigravity { // a job that names it has the reason
 			continue
 		}
 		if l.err != nil {
@@ -625,8 +635,9 @@ func (r *Report) markdown() string {
 		"`pf` writes this file. To change a job: `" + r.set() + " models.review \"claude/opus high\"`.\n\n" +
 		"| Job | Harness | Model | Effort |\n|---|---|---|---|\n")
 	var off strings.Builder
-	count := map[string]int{}
+	count, all := map[string]int{}, map[string]int{}
 	for _, key := range r.jobs {
+		all[name(key)]++
 		if p := r.picks[key]; p.Model != "" && !p.Copy {
 			count[name(key)]++
 		}
@@ -637,7 +648,7 @@ func (r *Report) markdown() string {
 		case p.Copy:
 		case p.Model != "":
 			fmt.Fprintf(&b, "| %s | %s | `%s` | %s |\n", name, p.Harness, p.Model, p.effort())
-		case count[name] > 0 && p.Note == elsewhere:
+		case all[name] > 1 && p.Note == elsewhere:
 		case count[name] > 0:
 			fmt.Fprintf(&off, "\nOne model for %s is missing, %s: %s. Use the others, and tell the user.\n", name, p.For, p.Note)
 		default:
