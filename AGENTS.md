@@ -8,6 +8,7 @@ paths and accounts of real people and companies out of it.
 | `cmd/pf` | The command. `install.go` has the options of `pf install` and `pf configure`, `wizard.go` the questions, `profile.go` the profiles, and `launch.go` starts an agent in one |
 | `install.sh` | What people run to install a release. `TestInstallScript` runs it |
 | `bin/release` | Builds the files of a release |
+| `docs` | What users read after `README.md`, one file for each subject |
 | `internal/shell` | Lists the commands that a shell line can run, behind wrappers and quotes |
 | `internal/hook` | The hooks. `guard.go`, `paths.go`, `checkouts.go` and `text.go` hold the guard's rules. `profiles.go` keeps an agent in its profile, and `t3.go` does so for the tools of T3 Code. `antigravity.go` translates the events and answers of Antigravity |
 | `internal/config` | The settings file, its defaults, and `pf config`. `profiles.go` lays the file of a profile over it |
@@ -42,11 +43,12 @@ Rules:
 - `instructions.md` goes to every user. Keep it short and general, and let each line about a rule follow its
   setting.
 - A skill goes to every user too: no names, paths or habits of one person, and no command that they may not have
-  without saying so. A new one needs a field in `config.Skills` and a row in `README.md`. One that is adapted from
+  without saying so. A new one needs a field in `config.Skills` and a row in `docs/skills.md`. One that is adapted from
   other work keeps its license next to it.
 - The wizard only fills in settings that an option can set too. `TestEveryAnswerHasAnOption` and
   `TestSameChangeWithOptions` check it. A new skill needs a line in `SkillLines`, for the wizard and the plan.
-- A change to a setting, a skill or a hook changes `README.md` in the same pull request.
+- A change to a setting, a skill or a hook changes its file in `docs/` in the same pull request. `README.md` is the first page
+  for a new person. Keep it short, and its demo the same as what `pf` prints.
 
 Run `bin/check` before you finish.
 
