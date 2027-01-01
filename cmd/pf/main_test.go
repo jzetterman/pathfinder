@@ -359,6 +359,10 @@ func TestUninstall(t *testing.T) {
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
 	tryAll(t, home, []try{{"uninstall --yes", "", "Some hooks still call pf", ""},
 		{"uninstall --yes", "", "Some hooks still call pf", ""}})
+	os.WriteFile(home+"/.local/bin/pf", program, 0o755)
+	if out, err := pf(home, "uninstall --yes", ""); err != nil || !strings.Contains(out, "Some hooks still call pf") || strings.Contains(out, "rm ") {
+		t.Errorf("pf says to delete a program that hooks still call: %v\n%s", err, out)
+	}
 	// A rollback that brings hooks back needs pf in its place.
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
 	ours, _ = os.ReadFile(home + "/.local/bin/pf.old")

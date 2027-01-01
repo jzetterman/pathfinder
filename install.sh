@@ -37,7 +37,15 @@ path() {
   add="echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >>"
   case "${SHELL:-}" in
     */zsh) add="$add ~/.zshrc" ;;
-    */bash) if [ "$os" = darwin ]; then add="$add ~/.bash_profile"; else add="$add ~/.bashrc"; fi ;;
+    */bash)
+      file=.bashrc
+      if [ "$os" = darwin ]; then # bash reads only the first of these there, so a new one would hide the others
+        for file in .bash_profile .bash_login .profile .bash_profile; do
+          [ ! -e "$HOME/$file" ] || break
+        done
+      fi
+      add="$add ~/$file"
+      ;;
     */fish) add='fish_add_path ~/.local/bin' ;;
     *) add= ;;
   esac

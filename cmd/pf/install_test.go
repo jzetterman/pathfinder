@@ -80,7 +80,12 @@ func TestNoAgent(t *testing.T) {
 	if out, err := pf(home, "install --yes", ""); err != nil || !strings.HasPrefix(out, noAgent) || strings.Contains(out, "Models") {
 		t.Errorf("%v\n%s", err, out)
 	}
-	tryAll(t, home, []try{{"install --guard root=block --yes", "", "guard.root = block", ""}, {"install --harness claude --yes", "", "Done.", ""}})
+	tryAll(t, home, []try{{"install --guard root=block --yes", "", "guard.root = block", ""}})
+	// A person can choose an agent before it is here.
+	tryAll(t, home, []try{{"config set harnesses claude", "", "", ""}})
+	if out, err := wizard(home, "1 y"); err != nil || !strings.Contains(out, "Done.") || !setup.Applied(home) {
+		t.Errorf("with an agent in the settings: %v\n%s", err, out)
+	}
 }
 
 // TestFirstSteps: the first install says what to do next, and a later one does not.
