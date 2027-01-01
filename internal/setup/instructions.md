@@ -58,8 +58,11 @@ command, don't work around it. Fix the cause or ask me.
 
 ## Other agents
 
-- After a substantial change, offer me a review by an agent that didn't write it.
-{{if .Models}}- When you hand work to another agent, take its model from `{{.Models}}`.
+{{if .AskProject}}- After a substantial change, run `{{.AskProject}}` in the project. If it says `always`,
+  get a review by an agent that didn't write it, and don't ask me first. If it says `ask`, offer me one.
+{{else if eq .Start "always"}}- After a substantial change, get a review by an agent that didn't write it. Don't ask me first.
+{{else}}- After a substantial change, offer me a review by an agent that didn't write it.
+{{end}}{{if .Models}}- When you hand work to another agent, take its model from `{{.Models}}`.
 {{end}}- If another agent gave you your task, do only that task. Don't start a review or more agents unless
   it asked you to.
 {{if .Own}}

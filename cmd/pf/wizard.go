@@ -81,13 +81,14 @@ type answers struct {
 	root         config.Root
 	instructions config.Instructions
 	models       config.Models
+	start        config.Start // of a review
 	t3           bool
 	profiles     string // the added ones, with commas between them
 	one          bool   // these are the settings of one profile
 }
 
 func newAnswers(home string, cfg config.Config) *answers {
-	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models, t3: cfg.T3, profiles: strings.Join(cfg.Profiles, ", ")}
+	a := &answers{skills: cfg.Skills.On(), root: cfg.Guard.Root, instructions: cfg.Instructions, models: cfg.Models, start: cfg.Reviews.Start, t3: cfg.T3, profiles: strings.Join(cfg.Profiles, ", ")}
 	for _, place := range setup.Places(home, cfg) {
 		if place.Chosen {
 			a.harnesses = append(a.harnesses, place.Name)
@@ -123,6 +124,7 @@ func (a *answers) settings(cfg config.Config, was *answers) config.Config {
 	for i, rule := range rules {
 		*rule.of(&cfg) = slices.Contains(a.rules, i)
 	}
+	cfg.Reviews.Start = a.start
 	reviewers := cfg.Models.Review
 	cfg.Guard.Root, cfg.Models, cfg.Instructions.Enabled = a.root, a.models, a.instructions.Enabled
 	if cfg.Models.Review = a.models.Review; same(a.models.Review, was.models.Review) {
@@ -431,6 +433,10 @@ func (c cli) modelFields(a *answers, cfg config.Config) []huh.Field {
 		one("quick  simple, mechanical work", &a.models.Quick),
 		huh.NewMultiSelect[config.Model]().Title("review  by another agent. Each one that you check reviews; check none for no reviews").
 			Options(reviewers...).Height(1 + len(reviewers)).Filterable(false).Value((*[]config.Model)(&a.models.Review)),
+		huh.NewSelect[config.Start]().Title("After a substantial change").
+			Options(huh.NewOption("the agent asks you if you want a review", config.StartAsk),
+				huh.NewOption("the agent gets a review without asking", config.StartAlways)).
+			Inline(true).Value(&a.start),
 	}
 }
 

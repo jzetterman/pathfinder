@@ -32,6 +32,30 @@ pf config remove models.review grok/grok                        # take one out
   write the reviewers as one text with commas, as `pf` does. A list with `[` and `]` works now, but an older `pf` cannot read a
   file with one, and then uses the defaults for all settings, also for the guard rules.
 
+## When a review starts
+
+After a substantial change, your agent asks if you want a review. To get one each time without the question:
+
+```sh
+pf config set reviews.start always              # in every project
+pf config set --project reviews.start always    # only in the repo of this folder; ask turns it around
+pf config get --project reviews.start           # what counts here
+```
+
+- The first change for a project also changes the text that your agents read, so run `pf apply` after it. `pf` tells you when.
+- A project is a repo with all its worktrees. A submodule, or another repo inside it, is a project of its own.
+- In the settings, `reviews.always-in` and `reviews.ask-in` hold the folders. One that is no repo counts for all projects in it,
+  such as after `pf config add reviews.always-in ~/work`. The one closest to the main checkout decides. If you move a project, set
+  it again.
+- It counts in every [profile](profiles.md), also in one with its own `reviews.start`. Only a profile with its own lists needs its own
+  choice, and `pf` says so.
+- The choice is in your own settings. `pf` reads none from a repo, and the `peer-review` skill tells agents not to take one from
+  there. That is an instruction, and no wall.
+- With `models.review none`, no agent starts one.
+- `pf` before 0.4.0 does not know these settings. If you go back to it with `pf rollback`, the plan tells you, and its `pf apply`
+  and `pf models` stop with a message until you take the `[reviews]` part out of the file.
+- The agent decides what is substantial. An agent that works for another agent starts no review.
+
 ## How pf picks
 
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews

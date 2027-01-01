@@ -427,6 +427,77 @@ func TestSetTogether(t *testing.T) {
 	}
 }
 
+// TestReviewsInProject: a choice for a project counts in its worktrees and subfolders, and nowhere else.
+func TestReviewsInProject(t *testing.T) {
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	tools := "PATH=" + os.Getenv("PATH")
+	home, bin := newHome(t, true), t.TempDir()
+	os.Symlink(path, bin+"/git")
+	t.Setenv("PATH", bin) // no agents of this machine
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(path, append([]string{"-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), tools) // git submodule is a shell script
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	app, tree, bare := home+"/code/app", home+"/trees/one", home+"/bare"
+	git("init", "-q", app)
+	git("-C", app, "commit", "-q", "--allow-empty", "-m", "x")
+	git("-C", app, "worktree", "add", "-q", tree)
+	git("clone", "-q", "--bare", app, bare+".git")
+	git("-C", bare+".git", "worktree", "add", "-q", "-b", "two", bare)
+	git("-C", app, "-c", "protocol.file.allow=always", "submodule", "add", "-q", bare+".git", "sub")
+	os.MkdirAll(app+"/deep/er", 0o755)
+	in := func(folder, want string) {
+		t.Helper()
+		t.Chdir(folder)
+		tryAll(t, home, []try{{"config get --project reviews.start", "", want + "\n", ""}})
+	}
+	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
+	in(app, "ask")
+	t.Chdir(tree)
+	tryAll(t, home, []try{{"config set --project reviews.start always", "", "Run `pf apply` to update it.\nreviews.start is always in ~/code/app, also in its worktrees.\n", ""}})
+	for folder, want := range map[string]string{app: "always", tree: "always", app + "/deep/er": "always", home: "ask", bare: "ask"} {
+		in(folder, want)
+	}
+	in(app+"/sub", "ask") // a repo of its own
+	os.MkdirAll(home+"/plain", 0o755)
+	in(home+"/plain", "ask")
+	tryAll(t, home, []try{{"config set --project reviews.start always", "", "", "pf config add reviews.always-in ~/plain"}})
+	// A home folder can be a link, and Git gives the real path.
+	link := t.TempDir() + "/home"
+	os.Symlink(home, link)
+	t.Chdir(app)
+	if out, err := pf(link, "config set --project reviews.start always", ""); err != nil || !strings.Contains(out, "always in ~/code/app,") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	t.Chdir(bare)
+	tryAll(t, home, []try{{"config set reviews.start always --project", "", "is always in ~/bare.git", ""}})
+	in(bare, "always")
+	const nobody = "models.review is none, so no agent starts a review."
+	tryAll(t, home, []try{{"config set models.review none", "", "you turned it off", ""}, {"config set --project reviews.start always", "", nobody, ""},
+		{"config set reviews.start always", "", nobody, ""}, {"config set reviews.start ask", "", "", ""}, {"config set models.review auto", "", "none yet", ""}})
+	tryAll(t, home, []try{
+		{"config set --project guard.root block", "", "", "Only that setting"}, {"config set --project reviews.start never", "", "", "use ask or always"},
+		{"config get --project", "", "", "pf config get --project reviews.start"}, {"config remove reviews.always-in ~/bare.git", "", "", ""},
+	})
+	in(bare, "ask")
+	// A profile with a start of its own follows the choice for a project. One with lists of its own does not, and pf says so.
+	tryAll(t, home, []try{{"profile add work --yes", "", "Done.", ""}, {"config set --profile work reviews.start always", "", "", ""},
+		{"config set --profile default reviews.start always", "", "", ""}, {"config get --project reviews.start --profile work", "", "always\n", ""}})
+	in(bare, "always")
+	tryAll(t, home, []try{{"config set --project reviews.start ask", "", "is ask in ~/bare.git", ""}, {"config get --project reviews.start --profile work", "", "ask\n", ""}})
+	in(bare, "ask")
+	tryAll(t, home, []try{{"config set --profile work reviews.ask-in ~/other", "", "", ""}, {"config set --project reviews.start ask", "",
+		"In the profile work it is still always, since that has projects of its own. To change it there: pf config set --profile work --project reviews.start ask\n", ""},
+		{"config set --profile work --project reviews.start ask", "", "is ask in ~/bare.git", ""}, {"config get --project reviews.start --profile work", "", "ask\n", ""}})
+}
+
 // TestModels runs the commands that pick a model.
 func TestModels(t *testing.T) {
 	home := newHome(t, true)

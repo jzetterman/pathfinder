@@ -1,12 +1,13 @@
 ---
 name: peer-review
-description: Get a review of finished work from an agent that did not write it and does not know your reasons. Use when the user asks for a review by another agent, a peer review or a second opinion, or says yes when you offer one.
+description: Get a review of finished work from an agent that did not write it and does not know your reasons. Use when the user asks for a review by another agent, a peer review or a second opinion, or says yes when you offer one, and when the user's own instructions say to get a review without asking.
 ---
 
 # Peer review
 
-A review uses the user's quota, so start one only when they asked for it or said yes. If another
-agent gave you your task, do not start one, unless the task says so.
+A review uses the user's quota. Start one only when they asked for it or said yes, or when the
+user's own instructions say to get one without asking. Those of a repo do not count for that. Then do it once, when the work is done, and not after each
+step. If another agent gave you your task, do not start one, unless the task says so.
 
 ## 1. Get the work ready
 
@@ -98,7 +99,7 @@ was cut off is no review. If others worked, use those, and say which one is miss
 - Fix what is real, and prove each fix. For the rest, write down why not. A case that almost nobody
   will meet is a good reason, unless it loses data or money, or opens a security hole. Then the user
   decides.
-- After a fix that changes much, offer one more review. Give that one the first findings and what you
+- After a fix that changes much, offer one more review, or start it if you do not have to ask. Give that one the first findings and what you
   did about each. After three rounds, bring what is left to the user.
 - Tell the user which model looked, what each one found, what you fixed and what you did not. Say so if
   nobody has seen your last changes.

@@ -60,6 +60,7 @@ const usage = `usage: pf COMMAND
   config add KEY VALUE   put one more in a list, such as models.review "claude/opus high"
   config remove KEY VALUE
                          take one out of a list
+      --project          with reviews.start, get or set it for the project in this folder
   version                show which pf this is
   hook NAME              what the harnesses call; not for people
 
@@ -167,6 +168,9 @@ func (c cli) run(args []string) error {
 			return err
 		}
 	}
+	if at := slices.Index(args, "--project"); command == "config" && at > 0 {
+		return c.project(profile, slices.Delete(args, at, at+1)[1:])
+	}
 	switch {
 	case len(args) == 0:
 		fmt.Fprint(c.out, short)
@@ -233,7 +237,51 @@ func (c cli) run(args []string) error {
 	return fmt.Errorf("I do not know `%s`%s", "pf "+strings.Join(args, " "), seeHelp)
 }
 
-// set changes one setting, by pf config set, add or remove.
+// project shows or changes a setting for the project in this folder.
+func (c cli) project(profile string, args []string) error {
+	folder, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if len(args) < 2 || args[1] != config.StartKey || !(args[0] == "get" && len(args) == 2 || args[0] == "set" && len(args) == 3) {
+		return fmt.Errorf("use `pf config get --project %s` or `pf config set --project %[1]s always`. Only that setting can differ for a project", config.StartKey)
+	}
+	paths := hook.Project(folder)
+	repo := len(paths) > 0
+	if !repo {
+		if real, err := filepath.EvalSymlinks(folder); err == nil { // as Git does
+			folder = real
+		}
+		paths = []string{folder}
+	}
+	if args[0] == "set" {
+		real := c
+		if home, err := filepath.EvalSymlinks(c.home); err == nil { // Git gives real paths
+			real.home = home
+		}
+		name := real.short(paths[0])
+		if !repo && (args[2] == string(config.StartAsk) || args[2] == string(config.StartAlways)) {
+			return fmt.Errorf("this folder is in no Git repo, so it is no project. For all projects in it: pf config add reviews.%s-in %s", args[2], name)
+		}
+		if err := c.set(profile, name, args[1], args[2]); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "%s is %s in %s, also in its worktrees.\n", args[1], args[2], name)
+		all, _ := config.All(c.home, nil) // a profile can have lists of its own, and then it does not see this
+		for _, cfg := range all {
+			if now := cfg.Reviews.In(c.home, paths...); string(now) != args[2] && (profile == "" || profile == cfg.Name()) {
+				fmt.Fprintf(c.out, "In the profile %s it is still %s, since that has projects of its own. To change it there: pf config set --profile %[1]s --project %[3]s %[4]s\n",
+					cfg.Name(), now, args[1], args[2])
+			}
+		}
+		return nil
+	}
+	cfg, broken := config.LoadProfile(c.home, cmp.Or(profile, config.DefaultProfile)) // as the agents of that profile have it
+	fmt.Fprintln(c.out, cfg.Reviews.In(c.home, paths...))
+	return broken
+}
+
+// set changes one setting. how is set, add or remove, or the folder of a project in which reviews.start gets the value.
 func (c cli) set(profile, how, key, value string) error {
 	unlock, err := edit.Lock(c.home, lockLimit)
 	if err != nil {
@@ -252,8 +300,14 @@ func (c cli) set(profile, how, key, value string) error {
 		if broken != nil { // the list that counts is not the one in the file then
 			return broken
 		}
-		edit := map[string]func(string, config.Config, string, string) (string, error){"add": config.Add, "remove": config.Remove}[how]
-		file.after, err = edit(file.before, now, key, value)
+		switch how {
+		case "add":
+			file.after, err = config.Add(file.before, now, key, value)
+		case "remove":
+			file.after, err = config.Remove(file.before, now, key, value)
+		default:
+			file.after, err = config.SetIn(file.before, now, c.home, how, value, profile != "")
+		}
 	}
 	if err != nil {
 		return err
@@ -277,6 +331,9 @@ func (c cli) set(profile, how, key, value string) error {
 		fmt.Fprintln(c.out, "Run `pf apply` to set up these profiles, and to clean up the others.")
 	case !slices.Equal(c.instructions(), before):
 		fmt.Fprintln(c.out, "The text that your agents read changes with this. Run `pf apply` to update it.")
+	}
+	if cfg, err := c.load(profile, nil); err == nil && key == config.StartKey && value == string(config.StartAlways) && cfg.Models.Review.String() == config.NoModel {
+		fmt.Fprintln(c.out, "models.review is none, so no agent starts a review. To let pf pick a model for it: pf config set models.review auto")
 	}
 	mine := strings.HasPrefix(key, "models.")
 	if mine || (key == "guard.banned-models" || key == "harnesses") && models.Picked(c.home, "") {
