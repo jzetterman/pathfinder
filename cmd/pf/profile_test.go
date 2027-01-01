@@ -92,7 +92,8 @@ func TestProfile(t *testing.T) {
 		t.Error(readFile(work))
 	}
 	// The next one goes after it, and the models of each have a file.
-	tryAll(t, home, []try{{"profile add play --yes", "", "profiles = work,play", ""}, {"config set models.hard none --profile play", "", "hard", ""}, {"models", "", "Profile play", ""}, {"models --profile play", "", "hard    none", ""}})
+	tryAll(t, home, []try{{"profile add play --yes", "", "profiles = work,play", ""}, {"config set models.hard none --profile play", "", "hard", ""}, {"models", "", "Profile play", ""}, {"models --profile play", "", "hard    none", ""},
+		{"config add models.review claude/nova", "", "Profile play\n", ""}, {"config set models.review auto", "", "Profile play\n", ""}})
 	if one, two := readFile(home+"/.local/state/pathfinder/models/work.md"), readFile(home+"/.local/state/pathfinder/models/play.md"); one == two || !strings.Contains(two, "pf config set --profile play") {
 		t.Errorf("%s\n%s", one, two)
 	}
@@ -215,7 +216,7 @@ func TestProfileWizard(t *testing.T) {
 	if err != nil || strings.Contains(out, "T3 Code") || strings.Contains(out, "Profiles ") || strings.Contains(out, "Hermes") {
 		t.Errorf("%v\n%s", err, out)
 	}
-	out, err = asked(home, []string{"2", "", "", "y"}, "configure", "models", "--profile", "work")
+	out, err = asked(home, []string{"2", "", "0", "y"}, "configure", "models", "--profile", "work")
 	if err != nil || !strings.Contains(out, "pf configure --profile work --model hard=") || !strings.Contains(readFile(config.ProfilePath(home, "work")), "hard = ") ||
 		strings.Contains(settingsOf(home), "hard") {
 		t.Errorf("%v\n%s", err, out)

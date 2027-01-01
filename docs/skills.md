@@ -11,7 +11,7 @@ the work calls for it.
 | `correct` | Turns mistakes that agents repeat into checks | On |
 | `create-verification-skill` | Writes a skill for your project that drives the real app | On |
 | `full-stop` | Takes a change to a pull request that is ready to merge, without asking on the way, and stops there. It pushes, opens the pull request and gets one review. Only when you say "full stop" | On |
-| `peer-review` | Gets a review from an agent that did not write the work, with the model for [`review`](models.md) | On |
+| `peer-review` | Gets a review from an agent that did not write the work, with each model for [`review`](models.md) | On |
 | `unslop` | Takes the habits of AI writing out of text | On |
 | `context7` | Looks up current docs with [Context7](https://context7.com). Sends the question to that service, and needs `npx` | Off |
 | `rails-patterns` | Rails 8 defaults and idioms | Off |

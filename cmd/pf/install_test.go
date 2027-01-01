@@ -142,14 +142,14 @@ func TestWizard(t *testing.T) {
 	}
 	// Choose each part: no Codex; no babysit-pr; no force-push rule, but signing; root; the models. Then go back, and
 	// put babysit-pr on again.
-	out, err := wizard(home, "2 2 0 2 0 1 3 0 2 1 2 1 b 2 0 2 0 0 2 1 2 1 y")
+	out, err := wizard(home, "2 2 0 2 0 1 3 0 2 1 1 1 0 b 2 0 2 0 0 2 1 1 0 y")
 	if err != nil || !strings.Contains(out, "Done.") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	want := config.Default()
 	want.Harnesses = config.Names{"claude"}
 	want.Guard.ForcePush, want.Guard.Signing, want.Guard.Root = false, true, config.RootPkexec
-	want.Models.Review = config.NoModel
+	want.Models.Review = config.Reviewers{config.NoModel}
 	if cfg, err := config.Load(home); err != nil || cfg.String() != want.String() {
 		t.Errorf("%v\n%s", config.Diff(want, cfg), out)
 	}
@@ -180,13 +180,13 @@ func TestWizardAsksAboutT3(t *testing.T) {
 	if out, err := wizard(home, "1 2 n"); err != nil || !strings.Contains(out, question) || strings.Contains(out, plugin) {
 		t.Errorf("no: %v\n%s", err, out)
 	}
-	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 n"); err != nil || strings.Contains(out, question) {
+	if out, err := wizard(home, "2 5 0 0 0 1 1 1 0 n"); err != nil || strings.Contains(out, question) {
 		t.Errorf("each part, without Antigravity: %v\n%s", err, out)
 	}
-	if out, err := wizard(home, "2 5 0 0 0 1 1 1 1 b 1 2 n"); err != nil || strings.Count(out, question) != 1 {
+	if out, err := wizard(home, "2 5 0 0 0 1 1 1 0 b 1 2 n"); err != nil || strings.Count(out, question) != 1 {
 		t.Errorf("back, and then the recommended setup: %v\n%s", err, out)
 	}
-	if out, err := wizard(home, "2 0 0 0 1 1 1 1 1 b 2 5 0 0 0 1 1 1 1 n"); err != nil || strings.Count(out, "t3 = on\n") != 1 {
+	if out, err := wizard(home, "2 0 0 0 1 1 1 0 1 b 2 5 0 0 0 1 1 1 0 n"); err != nil || strings.Count(out, "t3 = on\n") != 1 {
 		t.Errorf("yes, back, and then without Antigravity: %v\n%s", err, out)
 	}
 	out, err := wizard(home, "1 1 y")
@@ -229,7 +229,7 @@ func TestWizardAsksAboutProfilesInT3(t *testing.T) {
 	if out, err := wizard(home, "1 1 n"); err != nil || !strings.Contains(out, question) || !strings.Contains(out, entries) {
 		t.Errorf("%v\n%s", err, out)
 	}
-	if out, err := wizard(home, "2 1 0 0 0 1 1 1 1 n"); err != nil || strings.Contains(out, question) {
+	if out, err := wizard(home, "2 1 0 0 0 1 1 1 0 n"); err != nil || strings.Contains(out, question) {
 		t.Errorf("only Grok: %v\n%s", err, out)
 	}
 	if out, err := wizard(home, "1 1 y"); err != nil || !strings.Contains(out, entries) || !strings.Contains(out, "Done.") || strings.Contains(out, "pf rollback") {
@@ -394,7 +394,7 @@ func TestConfigure(t *testing.T) {
 		{"configure --dry-run", "", "This was a preview", ""},
 	})
 	// The menu, then the instructions. From the plan, go back and change the models too.
-	out, err := asked(home, []string{"4", "", " Ada O'Neil ", "Europe/Paris", "", "b", "5", "", "", "2", "y"}, "configure")
+	out, err := asked(home, []string{"4", "", " Ada O'Neil ", "Europe/Paris", "", "b", "5", "", "2", "0", "y"}, "configure")
 	if err != nil || !strings.Contains(out, "Done.") {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -414,7 +414,7 @@ func TestConfigure(t *testing.T) {
 		t.Errorf("the agents do not read it:\n%s", text)
 	}
 	// One part without the menu. An answer that stays the same changes nothing.
-	if out, err := asked(home, []string{"", "", ""}, "configure", "models"); err != nil || strings.Contains(out, "What do you want") ||
+	if out, err := asked(home, []string{"", "", "0"}, "configure", "models"); err != nil || strings.Contains(out, "What do you want") ||
 		!strings.Contains(out, "nothing to do") || strings.Contains(out, "without questions") {
 		t.Errorf("%v\n%s", err, out)
 	}
@@ -426,7 +426,7 @@ func TestConfigure(t *testing.T) {
 		t.Errorf("it does not say what the name is:\n%s", out)
 	}
 	// From the plan of one part, "b" leads to the menu.
-	if out, err := asked(home, []string{"2", "", "", "b", "2", "0", "n"}, "configure", "models"); err != nil ||
+	if out, err := asked(home, []string{"2", "", "0", "b", "2", "0", "n"}, "configure", "models"); err != nil ||
 		!strings.Contains(out, "What do you want to change?") || !strings.Contains(out, "Models              hard none") || strings.Contains(out, "\x1b") {
 		t.Errorf("%v\n%q", err, out)
 	}
@@ -483,8 +483,11 @@ func TestSameChangeWithOptions(t *testing.T) {
 		}
 		text := func() string { return pick("", "Ada O'Neil", "-x", "a=b, \"c\" $d", "Zoë") }
 		a.instructions = config.Instructions{Enabled: r.IntN(2) == 0, Name: text(), Timezone: text(), Style: text()}
-		for _, job := range a.models.Jobs() {
-			*job.Model = config.Model(pick("auto", "none", "codex/sol high"))
+		for _, model := range []*config.Model{&a.models.Hard, &a.models.Quick} {
+			*model = config.Model(pick("auto", "none", "codex/sol high"))
+		}
+		for _, model := range some([]string{"auto", "codex/sol high", "claude/opus"}) {
+			a.models.Review = append(a.models.Review, config.Model(model))
 		}
 		return a
 	}
@@ -538,7 +541,7 @@ func TestWizardEnds(t *testing.T) {
 	os.Remove(run)
 	// Codex comes while the wizard is open. Nobody chose a list of harnesses, so it stays "auto".
 	b.Reset()
-	err = cli{home, &lines{strings.Fields("2 0 0 0 1 1 1 1 n"), func() { os.MkdirAll(home+"/.codex", 0o700) }}, &b, &b, true}.
+	err = cli{home, &lines{strings.Fields("2 0 0 0 1 1 1 0 n"), func() { os.MkdirAll(home+"/.codex", 0o700) }}, &b, &b, true}.
 		run([]string{"install"})
 	if err != nil || strings.Contains(b.String(), "harnesses =") || !strings.Contains(b.String(), "Nothing changed.") {
 		t.Errorf("%v\n%s", err, b.String())
@@ -548,7 +551,7 @@ func TestWizardEnds(t *testing.T) {
 	if out, err := wizard(home, "1 y"); err != nil || !strings.Contains(out, undo) {
 		t.Errorf("%v\n%s", err, out)
 	}
-	if out, err := wizard(home, "2 0 0 0 1 1 1 2 y"); err != nil || !strings.Contains(out, "Done.") || strings.Contains(out, undo) {
+	if out, err := wizard(home, "2 0 0 0 1 1 2 0 y"); err != nil || !strings.Contains(out, "Done.") || strings.Contains(out, undo) {
 		t.Errorf("only a model changed, so a rollback would undo the run before: %v\n%s", err, out)
 	}
 }
@@ -577,7 +580,7 @@ func TestEveryAnswerHasAnOption(t *testing.T) {
 		{each: true, profiles: "work, play"},
 		{each: true},
 		{each: true, harnesses: []string{"codex", "claude"}, skills: all, rules: []int{0, 1, 2, 3, 4, 5, 6}, root: config.RootBlock,
-			models: config.Models{Hard: "claude/opus high", Review: "codex/gpt-6.1-sol", Quick: config.NoModel}},
+			models: config.Models{Hard: "claude/opus high", Review: config.Reviewers{"codex/gpt-6.1-sol", "claude/opus high"}, Quick: config.NoModel}},
 		{each: true, harnesses: []string{"claude"}, skills: []string{"context7"}, rules: []int{2}, root: config.RootPkexec, models: start.models},
 	} {
 		a.instructions = start.instructions // "pf configure" asks for these

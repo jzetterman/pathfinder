@@ -78,6 +78,67 @@ func TestSet(t *testing.T) {
 	}
 }
 
+// TestAddAndRemove changes a list one by one.
+func TestAddAndRemove(t *testing.T) {
+	const two = "[models]\nreview = \"codex/sol high, claude/opus high\" # mine\n"
+	for _, c := range []struct{ how, text, key, value, want string }{
+		{"add", "", "models.review", "claude/opus high", "[models]\nreview = \"auto, claude/opus high\"\n"},
+		{"add", "[models]\nreview = \"none\"\n", "models.review", "claude/opus high", "[models]\nreview = \"claude/opus high\"\n"},
+		{"add", "[models]\nreview = [\"codex/sol high\"]\n", "models.review", "claude/opus high", strings.Replace(two, " # mine", "", 1)},
+		{"add", two, "models.review", "codex/sol xhigh", strings.Replace(two, "sol high", "sol xhigh", 1)},
+		{"add", two, "models.review", "grok/grok, codex/luna", strings.Replace(two, "opus high", "opus high, grok/grok, codex/luna", 1)},
+		{"remove", two, "models.review", "codex/sol", "[models]\nreview = \"claude/opus high\" # mine\n"},
+		{"remove", two, "models.review", "codex/sol,claude/opus", "the only reviewer"},
+		{"remove", two, "models.review", "codex/luna", "does not have \"codex/luna\". It has: codex/sol high, claude/opus high"},
+		{"remove", two, "models.review", "codex/sol claude/opus", "a comma between two models"},
+		{"add", "", "models.review", "codex/sol auto", "a comma between two models"},
+		{"add", "", "models.review", "auto claude/opus", "a comma between two models"},
+		{"add", two, "models.review", "none", "none beside other models"},
+		{"add", two, "models.review", "opus", "such as \"codex/sol high\""},
+		{"add", "", "models.review", "codex/sol claude/opus", "a comma between two models"},
+		{"add", "", "models.review", "codex/sol high claude/opus high", "a comma between two models"},
+		{"add", "[models]\nreview = \"codex/sol\"\n", "models.review", "claude/opus", "[models]\nreview = \"codex/sol , claude/opus\"\n"}, // see literal
+		{"add", "", "guard.paths", "~/a  b", "[guard]\npaths = [\"~/a  b\"]\n"},
+		{"add", "harnesses = [\"claude\"]\n", "harnesses", "claude", "harnesses = [\"claude\"]\n"},
+		{"remove", "harnesses = [\"claude\", \"codex\"]\n", "harnesses", "claude", "harnesses = [\"codex\"]\n"},
+		{"remove", "", "profiles", "work", "It has: nothing"},
+		{"add", "", "models.hard", "claude/opus", "one value"},
+		{"add", "", "guard.deny", "x", "in the file"},
+		{"add", "", "profiles", " ,", "say which"},
+	} {
+		now, err := Parse(c.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := map[string]func(string, Config, string, string) (string, error){"add": Add, "remove": Remove}[c.how](c.text, now, c.key, c.value)
+		if got != c.want && (err == nil || got != "" || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s %s %q to %q gives %q, %v", c.how, c.key, c.value, c.text, got, err)
+		}
+	}
+	// A profile without a list of its own starts from the one that counts.
+	now := Default()
+	now.Guard.Paths = Names{"/a,b"}
+	if got, err := Add("", now, "guard.paths", "/c"); err != nil || got != "[guard]\npaths = [\"/a,b\", \"/c\"]\n" {
+		t.Errorf("%q, %v", got, err)
+	}
+}
+
+// TestReviewersInFile: a mistake in one reviewer leaves the others, and the rest of the file counts.
+func TestReviewersInFile(t *testing.T) {
+	for text, want := range map[string]string{
+		`["codex/sol high", "claude/opus"]`: "codex/sol high, claude/opus", `"codex/sol high,claude/opus"`: "codex/sol high, claude/opus",
+		`"vim/x, claude/opus"`: "claude/opus", `"codex/sol, codex/sol high"`: "codex/sol", `"none, auto"`: "auto", `""`: "auto", `[]`: "auto", `"none"`: "none",
+	} {
+		c, wrong, err := parse(Default(), []byte("[guard]\nsigning = true\n[models]\nreview = "+text+"\n"))
+		if err != nil || !c.Guard.Signing || c.Models.Review.String() != want {
+			t.Errorf("%s gives %q, %v", text, c.Models.Review, err)
+		}
+		if fine := strings.Contains(text, "sol high\", \"claude") || strings.Contains(text, "high,claude") || text == `"none"`; fine != (len(wrong) == 0) {
+			t.Errorf("%s: %v", text, wrong)
+		}
+	}
+}
+
 // TestString: what `pf config get` prints is a settings file with the same settings.
 func TestString(t *testing.T) {
 	c, wrong, err := parse(Default(), []byte(sample))

@@ -35,7 +35,7 @@ const usage = `usage: pf COMMAND
       --t3               also in T3 Code: for Antigravity, which has a folder of its own there, and an entry for the
                          Claude Code and the Codex of each added profile; --no-t3 takes that out
       --guard NAME=VALUE such as root=pkexec,signing=on
-      --model JOB=MODEL  such as review="codex/sol high"
+      --model JOB=MODEL  such as review="codex/sol high"; with commas, several models review
       --name NAME        yours, for agents to read; also --timezone and --style, which is how they should write
       --set KEY=VALUE    any other setting; see pf config get
   configure [PART]       change one part of that: harnesses, skills, guard, instructions, models or t3. Without a part,
@@ -57,6 +57,9 @@ const usage = `usage: pf COMMAND
   instructions           show the text that pf adds to what your agents read
   config get [KEY]       show one setting, or all of them
   config set KEY VALUE   change one setting; a list takes commas
+  config add KEY VALUE   put one more in a list, such as models.review "claude/opus high"
+  config remove KEY VALUE
+                         take one out of a list
   version                show which pf this is
   hook NAME              what the harnesses call; not for people
 
@@ -221,13 +224,17 @@ func (c cli) run(args []string) error {
 		text, err := cfg.Get(args[2])
 		fmt.Fprint(c.out, text)
 		return errors.Join(err, broken)
-	case command == "config" && len(args) == 4 && args[1] == "set":
-		return c.set(profile, args[2], args[3])
+	case command == "config" && len(args) > 3 && slices.Contains([]string{"set", "add", "remove"}, args[1]):
+		if len(args) > 4 && !strings.HasPrefix(args[2], "models.") { // a model and its effort are two words
+			break
+		}
+		return c.set(profile, args[1], args[2], strings.Join(args[3:], " "))
 	}
 	return fmt.Errorf("I do not know `%s`%s", "pf "+strings.Join(args, " "), seeHelp)
 }
 
-func (c cli) set(profile, key, value string) error {
+// set changes one setting, by pf config set, add or remove.
+func (c cli) set(profile, how, key, value string) error {
 	unlock, err := edit.Lock(c.home, lockLimit)
 	if err != nil {
 		return err
@@ -238,7 +245,17 @@ func (c cli) set(profile, key, value string) error {
 		return err
 	}
 	before := c.instructions()
-	if file.after, err = config.Set(file.before, key, value); err != nil {
+	if how == "set" {
+		file.after, err = config.Set(file.before, key, value)
+	} else {
+		now, broken := c.load(profile, nil)
+		if broken != nil { // the list that counts is not the one in the file then
+			return broken
+		}
+		edit := map[string]func(string, config.Config, string, string) (string, error){"add": config.Add, "remove": config.Remove}[how]
+		file.after, err = edit(file.before, now, key, value)
+	}
+	if err != nil {
 		return err
 	}
 	unsaved := map[string]string{file.path: file.after}
@@ -267,7 +284,7 @@ func (c cli) set(profile, key, value string) error {
 		if err != nil {
 			return fmt.Errorf("the setting is saved, but pf did not pick the models: %w", err)
 		}
-		fmt.Fprint(c.out, picks.lines(func(r *models.Report) bool { return mine && len(picks) == 1 || r.Changed }))
+		fmt.Fprint(c.out, picks.lines(func(r *models.Report) bool { return mine || r.Changed }))
 	}
 	return nil
 }

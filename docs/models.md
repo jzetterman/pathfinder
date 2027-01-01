@@ -10,6 +10,30 @@ pf config set models.review codex/gpt-6.1-sol  # stay on this one
 pf config set models.quick none                # no model: agents do that work themselves
 ```
 
+## More than one reviewer
+
+`review` can have several models. Then each of them does every review, side by side, and none sees what another found. Your
+agent checks the findings and makes one list of them.
+
+```sh
+pf config set models.review "codex/sol high, claude/opus high"  # these two
+pf config add models.review "grok/grok high"                    # one more; with one that is there, only its effort changes
+pf config remove models.review grok/grok                        # take one out
+```
+
+- Each reviewer uses your quota, so two cost about twice as much as one.
+- `auto` can be one of them: `auto, claude/opus high` is the one that `pf` picks, and Opus. If `pf` would pick Opus too, it
+  reviews once, and `pf models` says so.
+- A family moves to its new versions by itself. Only a model with a version, such as `codex/gpt-6.1-sol`, stays until you
+  take it out.
+- If one cannot review, for example because its quota is gone, your agent tells you, and uses the others.
+- `pf` before 0.4.0 knows only one reviewer. If you go back to it with `pf rollback`, the plan tells you, and its `pf apply` and
+  `pf models` stop with a message until you set one. The guard goes on with your other settings. If you edit the file by hand,
+  write the reviewers as one text with commas, as `pf` does. A list with `[` and `]` works now, but an older `pf` cannot read a
+  file with one, and then uses the defaults for all settings, also for the guard rules.
+
+## How pf picks
+
 - The jobs are `hard`, `review` and `quick`. With `auto`, `pf` prefers Opus for hard work, Sol for reviews
   and Luna for quick work. It takes another one if you do not have that harness, and `pf models` says why. Grok
   comes last. Hermes and Pi get no jobs, since they can reach one model through several accounts. Antigravity gets none

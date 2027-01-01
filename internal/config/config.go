@@ -166,7 +166,7 @@ func Default() Config {
 		Hooks:        Hooks{Check: true, Models: true},
 		Skills: Skills{Enabled: true, BabysitPR: true, BlastRadius: true, CatchUp: true, Correct: true,
 			CreateVerificationSkill: true, FullStop: true, PeerReview: true, Unslop: true},
-		Models: Models{Auto, Auto, Auto},
+		Models: Models{Auto, Reviewers{Auto}, Auto},
 	}
 }
 
@@ -259,12 +259,14 @@ func parse(base Config, data []byte) (c Config, wrong []string, err error) {
 			*line = ""
 		}
 	}
-	for _, job := range c.Models.Jobs() {
-		if _, err := job.Model.Choice(); err != nil {
-			wrong = append(wrong, fmt.Sprintf("models.%s is %q; %v", job.Name, *job.Model, err))
-			*job.Model = Auto
+	for key, model := range map[string]*Model{"hard": &c.Models.Hard, "quick": &c.Models.Quick} {
+		if _, err := model.Choice(); err != nil {
+			wrong = append(wrong, fmt.Sprintf("models.%s is %q; %v", key, *model, err))
+			*model = Auto
 		}
 	}
+	reviewers, mistakes := c.Models.Review.check()
+	c.Models.Review, wrong = reviewers, append(wrong, mistakes...)
 	c.Harnesses = slices.DeleteFunc(c.Harnesses, func(name string) bool {
 		if slices.Contains(Harnesses, name) {
 			return false
@@ -288,5 +290,6 @@ func parse(base Config, data []byte) (c Config, wrong []string, err error) {
 func (c Config) clone() Config {
 	c.Harnesses, c.Profiles = slices.Clone(c.Harnesses), slices.Clone(c.Profiles)
 	c.Guard.Paths, c.Guard.BannedModels, c.Guard.Deny = slices.Clone(c.Guard.Paths), slices.Clone(c.Guard.BannedModels), slices.Clone(c.Guard.Deny)
+	c.Models.Review = slices.Clone(c.Models.Review)
 	return c
 }

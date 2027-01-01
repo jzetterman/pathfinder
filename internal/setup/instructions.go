@@ -63,7 +63,7 @@ func Instructions(home string, cfg config.Config) (string, error) {
 		Root, Models, Own string
 		ForcePush         bool
 	}{cfg.Instructions, string(cfg.Guard.Root), "", strings.Join(rules, "\n\n"), cfg.Guard.ForcePush}
-	if slices.ContainsFunc(cfg.Models.Jobs(), func(job config.Job) bool { return *job.Model != config.NoModel }) {
+	if slices.ContainsFunc(cfg.Models.Jobs(), func(job config.Job) bool { return !slices.Contains(job.Models, config.NoModel) }) {
 		about.Models = ModelsFile(cfg)
 	}
 	var b strings.Builder

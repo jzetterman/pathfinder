@@ -13,7 +13,7 @@ an open PR that passes the merge gate below. Then hand it over. Never merge.
 ## What the request allows
 
 - Commit and push this task's branch, and open its PR.
-- One review of the work by another agent, with its follow-ups. That uses the user's quota.
+- One review of the work, by each model that the user has for reviews, with its follow-ups. That uses the user's quota.
 - The ways to test that a proof needs: run the app or a dev server, drive a browser or a simulator,
   take screenshots. The project's rules on how to test still apply.
 

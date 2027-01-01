@@ -40,6 +40,36 @@ func hasPf(t *testing.T, what, dir, version string, copies int) {
 	}
 }
 
+// TestOlderSettings: a rollback to a pf that cannot read a setting says so in the plan, before anything changes.
+func TestOlderSettings(t *testing.T) {
+	everyCase(t)
+	old := `#!/bin/sh
+case "$*" in
+version) echo pf 1 ;;
+"config get") echo "pf: $HOME/.config/pathfinder/config.toml: models.review is two" >&2; exit 1 ;;
+"config get --profile work") echo "pf: $HOME/.config/pathfinder/config.toml: models.review is two
+pf: $HOME/work/config.toml: no setting reviews" >&2; exit 1 ;;
+*) echo "pf: I do not know those options" >&2; exit 1 ;;
+esac
+`
+	dir := home(t, map[string]string{".local/bin/pf": old, ".config/pathfinder/profiles/work/config.toml": "", ".config/pathfinder/profiles/other/config.toml": ""})
+	do(t, upgradeTo(t, dir, full, "2"))
+	j, err := Undo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "  2 becomes 1\n  1 cannot use all of your settings. It says:\n" +
+		"    " + dir + "/.config/pathfinder/config.toml: models.review is two\n    " + dir + "/work/config.toml: no setting reviews\n" +
+		"  Its `pf apply` and `pf models` stop until you change that.\n"
+	if !strings.Contains(j.Text, want) {
+		t.Errorf("no %q in\n%s", want, j.Text)
+	}
+	undo(t, dir)
+	if at := text(dir + "/.local/bin/pf"); at != old {
+		t.Errorf("the old one is not back: %q", at)
+	}
+}
+
 // TestStopUpgradeAnywhere stops an upgrade and its rollback after each change on the disk, and then finishes it and
 // undoes it. There is an earlier upgrade, so the copies for its rollback are there too.
 func TestStopUpgradeAnywhere(t *testing.T) {

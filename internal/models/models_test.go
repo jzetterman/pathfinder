@@ -149,10 +149,10 @@ func TestGrok(t *testing.T) {
 	m.cfg.Harnesses = config.Names{"grok"}
 	m.expect("hard", "grok-4.10 high", "")
 	m.expect("quick", "grok-4.10 low", "")
-	m.cfg.Models.Review = "grok/build-fast"
+	m.cfg.Models.Review = config.Reviewers{"grok/build-fast"}
 	m.expect("review", "grok-4.10-build-fast", "")
 	m.grok("grok-4.10 -", "grok-4.9") // the first takes no effort
-	m.cfg.Models.Review = "grok/grok high"
+	m.cfg.Models.Review = config.Reviewers{"grok/grok high"}
 	m.expect("review", "grok-4.9 high", "grok-4.10 has no effort high")
 	m.cfg.Models.Hard = "grok/grok-4.10 high"
 	m.expect("hard", "", "grok-4.10 has no effort high")
@@ -229,9 +229,9 @@ func TestNewer(t *testing.T) {
 
 	m.codex("gpt-6.10-sol", "gpt-7-sol low")
 	m.expect("review", "gpt-6.10-sol high", "gpt-7-sol has no effort high")
-	m.cfg.Models.Review = "codex/sol"
+	m.cfg.Models.Review = config.Reviewers{"codex/sol"}
 	m.expect("review", "gpt-7-sol", "")
-	m.cfg.Models.Review = "codex/sol high"
+	m.cfg.Models.Review = config.Reviewers{"codex/sol high"}
 	m.expect("review", "gpt-6.10-sol high", "gpt-7-sol has no effort high")
 
 	m.cfg.Models.Hard = "claude/opus"
@@ -254,9 +254,9 @@ func TestNewer(t *testing.T) {
 	m.expect("hard", "claude-opus-5-6 high", "")
 
 	m.claude("claude-sol-9")
-	m.cfg.Models.Review = "claude/sol"
+	m.cfg.Models.Review = config.Reviewers{"claude/sol"}
 	m.expect("review", "claude-sol-9", "")
-	m.cfg.Models.Review = "codex/sol" // the same family name elsewhere
+	m.cfg.Models.Review = config.Reviewers{"codex/sol"} // the same family name elsewhere
 	m.expect("review", "gpt-7-sol", "")
 }
 
@@ -287,7 +287,7 @@ func TestNeverBack(t *testing.T) {
 		t.Errorf("the change does not show: %s", r)
 	}
 	m.cfg.Guard.BannedModels = config.Names{"gpt-6.1"}
-	m.cfg.Models.Review = "codex/sol high"
+	m.cfg.Models.Review = config.Reviewers{"codex/sol high"}
 	m.expect("review", "", "bans sol")
 }
 
@@ -297,6 +297,154 @@ func TestEmptyList(t *testing.T) {
 	m.expect("hard", "claude-opus-5-6 high", "")
 	m.claude()
 	m.expect("hard", "claude-opus-5-6 high", "the list is empty")
+}
+
+// TestReviewers: each reviewer has a model of its own, and keeps its history when another one comes or goes.
+func TestReviewers(t *testing.T) {
+	m := newMachine(t)
+	rows := func(want string, news string) *Report {
+		m.Helper()
+		r, err := Update(m.home, m.cfg)
+		if err != nil {
+			m.Fatal(err)
+		}
+		var got []string
+		for _, key := range r.jobs {
+			if p := r.picks[key]; strings.HasPrefix(key, "review") && !p.Copy {
+				got = append(got, strings.TrimSpace(p.Model+" "+p.Effort))
+			}
+		}
+		if strings.Join(got, ", ") != want {
+			m.Errorf("%v gives %q, not %q", m.cfg.Models.Review, got, want)
+		}
+		if r.News() != news {
+			m.Errorf("the news is %q, not %q", r.News(), news)
+		}
+		return r
+	}
+	set := func(all ...config.Model) { m.cfg.Models.Review = all }
+	m.cfg.Models = config.Models{Hard: "none", Quick: "none"}
+	set("codex/sol high")
+	rows("gpt-6.2-sol high", "review now uses gpt-6.2-sol.")
+	set("claude/opus high", "codex/sol high") // the one that was there is the second now
+	text := rows("claude-opus-5-6 high, gpt-6.2-sol high", "review now uses claude-opus-5-6.").markdown()
+	for _, want := range []string{"| review | claude | `claude-opus-5-6` | high |\n| review | codex | `gpt-6.2-sol` | high |\n", "Each of the 2 models for review"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	m.codex("gpt-6.2-sol", "gpt-6.3-sol")
+	rows("claude-opus-5-6 high, gpt-6.3-sol high", "review now uses gpt-6.3-sol (was gpt-6.2-sol). "+
+		`To go back: pf config set models.review "claude/opus high, codex/gpt-6.2-sol high"`)
+
+	// A shorter list moves none of them back, whatever comes, goes or changes its place.
+	m.codex("gpt-6.2-sol")
+	rows("claude-opus-5-6 high, gpt-6.3-sol high", "")
+	set("auto")
+	rows("gpt-6.3-sol high", "")
+	set("auto", "codex/sol low")
+	r := rows("gpt-6.3-sol low", "")
+	if !strings.Contains(r.Lines(), "auto picks gpt-6.3-sol too, so it reviews once.") {
+		t.Errorf("it does not say why there is one: %s", r.Lines())
+	}
+	set("auto", "claude/opus")
+	rows("gpt-6.3-sol high, claude-opus-5-6", "review now uses claude-opus-5-6.")
+	set("codex/gpt-6.3-sol high", "codex/sol high")
+	rows("gpt-6.3-sol high", "")
+	rows("gpt-6.3-sol high", "")
+	set("codex/sol high")
+	rows("gpt-6.3-sol high", "")
+
+	// One that does not work leaves the other.
+	set("codex/sol high", "claude/nova")
+	text = rows("gpt-6.3-sol high, ", "").markdown()
+	if !strings.Contains(text, "One model for review is missing, claude/nova: Claude Code has no family nova") || strings.Contains(text, "No model for review") {
+		t.Error(text)
+	}
+
+	// pf's own pick can become a copy of the other one. That is news, once.
+	m.codex("gpt-6.3-sol")
+	set("auto", "claude/opus high")
+	rows("gpt-6.3-sol high, claude-opus-5-6 high", "review now uses claude-opus-5-6.")
+	m.cfg.Guard.BannedModels = config.Names{"sol"}
+	rows("claude-opus-5-6 high", "review: auto now picks claude-opus-5-6 (was gpt-6.3-sol). Another reviewer uses it already, so it reviews once.")
+	rows("claude-opus-5-6 high", "")
+}
+
+// TestReviewerHistory: what a reviewer was before says nothing about another one.
+func TestReviewerHistory(t *testing.T) {
+	m := newMachine(t)
+	m.cfg.Models = config.Models{Hard: "none", Quick: "none"}
+	var news string
+	expect := func(want string, all ...config.Model) {
+		m.Helper()
+		m.cfg.Models.Review = all
+		r, err := Update(m.home, m.cfg)
+		if err != nil {
+			m.Fatal(err)
+		}
+		var got []string
+		for _, key := range r.jobs {
+			if p := r.picks[key]; strings.HasPrefix(key, "review") && !p.Copy {
+				got = append(got, p.Model)
+			}
+		}
+		if news = r.News(); strings.Join(got, ", ") != want {
+			m.Errorf("%v gives %q, not %q", all, got, want)
+		}
+	}
+
+	// A wrong version is not the newest of its family, and it goes when the user takes it out.
+	expect("gpt-6.2-sol", "codex/sol high")
+	expect("gpt-6.2-sol, gpt-9-sol", "codex/sol high", "codex/gpt-9-sol high")
+	expect("gpt-6.2-sol, gpt-9-sol", "codex/sol high", "codex/gpt-9-sol high")
+	expect("gpt-6.2-sol", "codex/sol high")
+	expect("gpt-9-sol", "codex/gpt-9-sol")
+	expect("gpt-6.2-sol", "codex/sol high")
+
+	// Two versions of a family are two reviewers.
+	m.codex("gpt-6.2-sol", "gpt-6.3-sol low")
+	expect("gpt-6.2-sol, gpt-6.3-sol", "auto", "codex/sol low")
+
+	// One that did nothing before is new, so there is nothing to go back to.
+	m.codex("gpt-6.2-sol")
+	m.cfg.Guard.BannedModels = config.Names{"sol"}
+	expect("claude-opus-5-6", "auto", "claude/opus high")
+	m.cfg.Guard.BannedModels = nil
+	expect("gpt-6.2-sol, claude-opus-5-6", "auto", "claude/opus high")
+	if news != "review now uses gpt-6.2-sol." {
+		t.Errorf("the news is %q", news)
+	}
+
+	// The command to go back is one that pf takes.
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol")
+	expect("gpt-6.2-sol, gpt-6.1-sol", "codex/sol high", "codex/gpt-6.1-sol high")
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-sol")
+	expect("gpt-6.3-sol, gpt-6.2-sol", "codex/sol high", "codex/gpt-6.2-sol low")
+	expect("gpt-6.3-sol, gpt-6.2-sol", "codex/sol high", "codex/gpt-6.2-sol low")
+	m.codex("gpt-6.3-sol", "gpt-6.4-sol")
+	expect("gpt-6.4-sol, gpt-6.3-sol", "codex/sol high", "codex/gpt-6.3-sol low")
+	if strings.Contains(news, "To go back") {
+		t.Errorf("the command has one model twice: %s", news)
+	}
+}
+
+// TestSecondReviewer: the command that pf shows adds a model that does not review yet.
+func TestSecondReviewer(t *testing.T) {
+	m := newMachine(t)
+	for _, c := range []struct {
+		harnesses, want string
+		review          config.Reviewers
+	}{
+		{"auto", "claude/opus high", config.Reviewers{"auto"}},
+		{"auto", "codex/sol high", config.Reviewers{"claude/opus"}},
+		{"claude", "claude/sonnet high", config.Reviewers{"auto"}},
+	} {
+		m.cfg.Harnesses, m.cfg.Models.Review = config.Names{c.harnesses}, c.review
+		if text := Preview(m.home, m.cfg).String(); !strings.Contains(text, `pf config add models.review "`+c.want+`"`) {
+			t.Errorf("%v with %s: no %s in\n%s", c.review, c.harnesses, c.want, text)
+		}
+	}
 }
 
 func TestPin(t *testing.T) {
@@ -310,15 +458,15 @@ func TestPin(t *testing.T) {
 		"codex/nova":              {"", "no family nova. It has: sol 6.2"},
 		"none":                    {"", "you turned it off"},
 	} {
-		m.cfg.Models.Review = setting
+		m.cfg.Models.Review = config.Reviewers{setting}
 		m.expect("review", want[0], want[1])
 	}
 	m.codex("gpt-6.2-sol -", "gpt-6-luna -")
-	m.cfg.Models.Review = "codex/gpt-6.2-sol high"
+	m.cfg.Models.Review = config.Reviewers{"codex/gpt-6.2-sol high"}
 	m.expect("review", "", "has no effort high")
 	m.write("bin/codex", "#!/bin/sh\necho codex-cli 1.2.3\n")
 	m.codex("gpt-6.2-sol minimal_client_version=1.3.0")
-	m.cfg.Models.Review = "codex/gpt-6.2-sol"
+	m.cfg.Models.Review = config.Reviewers{"codex/gpt-6.2-sol"}
 	m.expect("review", "", "Codex is too old for gpt-6.2-sol")
 	m.cfg.Guard.BannedModels = config.Names{"sol"}
 	m.expect("review", "", "bans gpt-6.2-sol")
@@ -334,7 +482,7 @@ func TestNews(t *testing.T) {
 			m.Errorf("%v: got %q, not %q", err, r.News(), want)
 		}
 	}
-	m.cfg.Models = config.Models{Hard: "claude/opus high", Review: "none", Quick: "none"}
+	m.cfg.Models = config.Models{Hard: "claude/opus high", Review: config.Reviewers{"none"}, Quick: "none"}
 	news("hard now uses claude-opus-5-6.")
 	m.codex("gpt-6.2-sol")
 	news("")
@@ -353,7 +501,7 @@ func TestNews(t *testing.T) {
 
 	// To go back works only while the harness still offers the old model.
 	m.cfg = config.Default()
-	m.cfg.Models = config.Models{Hard: "none", Review: "codex/sol high", Quick: "none"}
+	m.cfg.Models = config.Models{Hard: "none", Review: config.Reviewers{"codex/sol high"}, Quick: "none"}
 	m.codex("gpt-6.1-sol")
 	news("review now uses gpt-6.1-sol.")
 	m.codex("gpt-6.1-sol retires=2020-01-01T00:00:00Z", "gpt-6.2-sol")

@@ -93,6 +93,9 @@ func newAnswers(home string, cfg config.Config) *answers {
 			a.harnesses = append(a.harnesses, place.Name)
 		}
 	}
+	if slices.Contains(a.models.Review, config.NoModel) { // the page shows that as no box
+		a.models.Review = nil
+	}
 	for i, rule := range rules {
 		if *rule.of(&cfg) {
 			a.rules = append(a.rules, i)
@@ -120,7 +123,13 @@ func (a *answers) settings(cfg config.Config, was *answers) config.Config {
 	for i, rule := range rules {
 		*rule.of(&cfg) = slices.Contains(a.rules, i)
 	}
+	reviewers := cfg.Models.Review
 	cfg.Guard.Root, cfg.Models, cfg.Instructions.Enabled = a.root, a.models, a.instructions.Enabled
+	if cfg.Models.Review = a.models.Review; same(a.models.Review, was.models.Review) {
+		cfg.Models.Review = reviewers // in the order of the user
+	} else if len(a.models.Review) == 0 {
+		cfg.Models.Review = config.Reviewers{config.NoModel}
+	}
 	about, is, old := &cfg.Instructions, a.instructions, was.instructions
 	for _, line := range []struct {
 		of       *string
@@ -385,33 +394,44 @@ func names(list string) (all config.Names) {
 	return all
 }
 
-// modelsNow gives the model of each job in one line.
+// modelsNow gives the models of each job in one line.
 func modelsNow(m config.Models) string {
-	var jobs []string
-	for _, job := range m.Jobs() {
-		jobs = append(jobs, job.Name+" "+string(*job.Model))
+	if len(m.Review) == 0 {
+		m.Review = config.Reviewers{config.NoModel}
 	}
-	return strings.Join(jobs, ", ")
+	return fmt.Sprintf("hard %s, review %s, quick %s", m.Hard, strings.ReplaceAll(m.Review.String(), ", ", " and "), m.Quick)
 }
 
-// modelFields asks for the model of each job. It offers the families that the harnesses here list.
-func (c cli) modelFields(a *answers, cfg config.Config) (fields []huh.Field) {
+// modelFields asks for the model of each job, and for all that review. It offers the families that the harnesses here list.
+func (c cli) modelFields(a *answers, cfg config.Config) []huh.Field {
 	families := models.Preview(c.home, cfg).Choices()
-	lines := map[string]string{"hard": "difficult work", "review": "a review by another agent", "quick": "simple, mechanical work"}
-	for _, job := range a.models.Jobs() {
-		options := []huh.Option[config.Model]{huh.NewOption("auto", config.Model(config.Auto))}
+	// options has auto, the families and what is chosen now. That one takes the place of its family with another effort.
+	options := func(now ...config.Model) []huh.Option[config.Model] {
+		all := []config.Model{config.Auto}
 		for _, family := range families {
-			options = append(options, huh.NewOption(family, config.Model(family)))
+			all = append(all, config.Model(family))
 		}
-		options = append(options, huh.NewOption("none: agents do it themselves", config.Model(config.NoModel)))
-		if !slices.ContainsFunc(options, func(o huh.Option[config.Model]) bool { return o.Value == *job.Model }) {
-			options = append(options, huh.NewOption(string(*job.Model), *job.Model))
+		for _, m := range now {
+			if i := slices.IndexFunc(all, m.Same); i >= 0 {
+				all[i] = m
+			} else if m != config.NoModel {
+				all = append(all, m)
+			}
 		}
-		fields = append(fields, huh.NewSelect[config.Model]().
-			Title(fmt.Sprintf("%-7s%s", job.Name, lines[job.Name])).
-			Options(options...).Inline(true).Value(job.Model))
+		return huh.NewOptions(all...)
 	}
-	return fields
+	one := func(title string, model *config.Model) huh.Field {
+		return huh.NewSelect[config.Model]().Title(title).
+			Options(append(options(*model), huh.NewOption("none: agents do it themselves", config.Model(config.NoModel)))...).
+			Inline(true).Value(model)
+	}
+	reviewers := options(a.models.Review...)
+	return []huh.Field{
+		one("hard   difficult work", &a.models.Hard),
+		one("quick  simple, mechanical work", &a.models.Quick),
+		huh.NewMultiSelect[config.Model]().Title("review  by another agent. Each one that you check reviews; check none for no reviews").
+			Options(reviewers...).Height(1 + len(reviewers)).Filterable(false).Value((*[]config.Model)(&a.models.Review)),
+	}
 }
 
 // fit cuts a row to the width of the window. In a list with rows that wrap, the cursor can leave the page.

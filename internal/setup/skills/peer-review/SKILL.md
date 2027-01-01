@@ -59,6 +59,10 @@ should look without your view of it.
 your instructions name another file for models, use that one. Use what the line says. If it says that there is no model for reviews, or the file is not there, tell the user
 and ask what to use.
 
+**With more than one line `review`, each of those models reviews.** The user chose them, so leave none
+out. Start them side by side, with the same request and the same copy. Give each an answer file of its
+own, such as `review-1.md`. Do not show one what another found. Wait for all of them.
+
 **The harness is the one you run in.** Start a subagent with that model and with fresh context. In
 Codex, that means that it does not inherit your conversation. Give it the path of the request and
 of the copy.
@@ -85,15 +89,16 @@ Leave out `--effort` if the table says `default`. These options prevent accident
 for example, hooks that a company manages still run.
 
 If it fails, say so and show the error. Do not change to another model by yourself. A review that
-was cut off is no review.
+was cut off is no review. If others worked, use those, and say which one is missing.
 
 ## 4. Use the result
 
-- Check each finding in the code before you act on it. Reviewers are wrong too.
+- Check each finding in the code before you act on it. Reviewers are wrong too, also when two agree.
+- From more than one reviewer, make one list. Put a finding that two have in it once.
 - Fix what is real, and prove each fix. For the rest, write down why not. A case that almost nobody
   will meet is a good reason, unless it loses data or money, or opens a security hole. Then the user
   decides.
 - After a fix that changes much, offer one more review. Give that one the first findings and what you
   did about each. After three rounds, bring what is left to the user.
-- Tell the user which model looked, what it found, what you fixed and what you did not. Say so if
+- Tell the user which model looked, what each one found, what you fixed and what you did not. Say so if
   nobody has seen your last changes.
