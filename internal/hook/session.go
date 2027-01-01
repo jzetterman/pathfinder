@@ -82,7 +82,11 @@ func (h *Hook) syncAtStart(e Event) string {
 	}
 	done, err := syncMain(root, atStart)
 	if err != nil {
-		return "Could not update local main: " + err.Error()
+		text := "Could not update local main: " + err.Error()
+		if strings.Contains(err.Error(), tookLonger) { // a download that was cut off starts from zero the next time
+			text += ". If this happens each time, run git fetch origin once yourself"
+		}
+		return text + "."
 	}
 	if done.current {
 		return ""

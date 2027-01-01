@@ -23,16 +23,19 @@ Two [settings](settings.md) do this, and both are off at first. `hooks.sync-main
 another computer. It updates only the repo in which the session starts, also if that is in a worktree.
 
 Both only move main forward to what is on `origin`. They leave it alone if it has commits of its own, or if its checkout has
-changes, files that the update would replace, or a Git filter such as Git LFS. Main is the default branch here, whatever its
-name is.
+changes, files that the update would replace, or a Git filter such as Git LFS. They also leave it alone if it is checked out
+in a partial clone. Main is the default branch here, whatever its name is.
 
 At the start of a session:
 
 - You hear about it only when main moved or could not be updated.
-- The session waits for it. `pf` gives up if `origin` does not answer in 5 seconds. An update of many files that takes
+- The session waits for it. `pf` gives up if the download takes longer than 5 seconds. An update of many files that takes
   longer than 15 seconds goes on in the background.
 - Git and ssh cannot ask for a password. An SSH agent that asks you to approve each use, such as 1Password's, still does.
-- Nothing happens when a session is compacted, forked or reloaded, since the agent is then in the middle of its work.
+- Nothing happens if the harness says that it compacts, forks or reloads a session, since the agent is then in the middle of
+  its work.
+- Git uses the settings in the repo's `.git/config`, and some of those name a program to run. `git clone` never copies that
+  file, but an archive can have one. Do not start an agent in a folder that you do not trust.
 
 ## What the guard blocks
 

@@ -36,7 +36,8 @@ Rules:
 - **`~/.local/bin/pf` can be another program.** Check it with `setup.Ready` before anything makes a
   harness call it.
 - A guard rule returns the reason to block, or "". The reason tells the agent what to do instead.
-- Hooks start no program that a repo configures, other than `bin/check` and `bin/check-file`.
+- Hooks start no program that a repo configures, other than `bin/check` and `bin/check-file`. A fetch is the exception: Git
+  then follows the repo's `.git/config`, where `core.sshCommand` and others name a program.
 - `shared_test.go` and `testdata/shared.json` also hold for the Python prototype of `pf`. Its script can run
   them; see the top of that file. Behavior that the prototype does not have goes in `hook_test.go`.
 - **A skill of one profile never goes in `~/.agents/skills`.** Codex and Grok read that folder in every profile. `common` decides.

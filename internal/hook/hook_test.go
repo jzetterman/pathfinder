@@ -470,6 +470,9 @@ func TestSyncOnStart(t *testing.T) {
 			m.git(tree, "pull", "-q", "--ff-only", "origin", "main")
 			m.git(tree, "commit", "-q", "--allow-empty", "-m", "mine")
 		}, "", false},
+		"partial clone": {on, "startup", func(m *machine, clone, _ string) {
+			m.git(clone, "config", "remote.origin.promisor", "true")
+		}, "in a partial clone", false},
 		"no origin":      {on, "startup", func(m *machine, clone, _ string) { m.git(clone, "remote", "remove", "origin") }, "", false},
 		"origin is gone": {on, "startup", func(m *machine, _, _ string) { os.RemoveAll(m.home + "/origin.git") }, "Could not update local main: git fetch failed", false},
 	} {
@@ -539,7 +542,7 @@ func TestSyncOnStartWaitsShortly(t *testing.T) {
 	m.script(m.home+"/fake-bin/ssh", `echo "$GIT_TERMINAL_PROMPT $GIT_ASKPASS $SSH_ASKPASS $SSH_ASKPASS_REQUIRE" > "$HOME/asked"; exec sleep 30`)
 	m.git(clone, "remote", "set-url", "origin", "git@example.com:o/r.git")
 	start := time.Now()
-	m.contains(m.atStart(clone, "startup"), "took longer than 5s")
+	m.contains(m.atStart(clone, "startup"), "took longer than 5s. If this happens each time, run git fetch origin once yourself.")
 	if took := time.Since(start); took > 15*time.Second {
 		t.Errorf("it took %s", took)
 	}

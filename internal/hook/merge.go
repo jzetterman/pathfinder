@@ -158,6 +158,13 @@ func pullState(root, selector string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// partialClone reports whether the clone gets its files from origin only when it needs them, as after
+// `git clone --filter=blob:none`.
+func partialClone(root string) bool {
+	out, _ := git(root, "config", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`)
+	return out != ""
+}
+
 // usesFilter reports whether an update of checkout from one commit to another can run a
 // Git filter. The commits' .gitattributes can name one, and so can a file that only this
 // checkout, the clone or the user has, which check-attr reads.
@@ -272,6 +279,12 @@ func syncMain(root string, way syncWay) (synced, error) {
 	} else {
 		// A plain git pull replaces an ignored file, so the notes give this instead.
 		safe := "`git merge --ff-only --no-overwrite-ignore origin/" + branch + "`"
+		// The merge would download the files, which can take long or need a sign-in, and stop halfway.
+		if partialClone(root) {
+			return synced{did: "Local " + branch + " is checked out at " + checkout + " in a partial clone, where an update " +
+				"has to download the files, so it was not synced.",
+				advice: "If that checkout is yours, run " + safe + " there."}, nil
+		}
 		// A filter such as Git LFS's may need a sign-in, and one that fails leaves the
 		// files half updated.
 		if usesFilter(checkout, local, remote) {

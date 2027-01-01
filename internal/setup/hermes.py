@@ -112,7 +112,7 @@ def before_turn(user_message=None, platform=None, is_first_turn=False, task_id=N
     if platform == 'subagent':  # Hermes gives it no SOUL.md, and its work is checked with that of the agent that started it
         return {'context': rules()}
     if is_first_turn:
-        call('session-start', 30, session_id, task_id)
+        call('session-start', 14, session_id, task_id)  # with turn-start below 30, after which Hermes drops both
     call('turn-start', 15, session_id, task_id, prompt=user_message if isinstance(user_message, str) else '')
     with lock:
         texts = news.pop(session_id, [])
