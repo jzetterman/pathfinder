@@ -48,7 +48,7 @@ func TestPi(t *testing.T) {
 		dir := start()
 		before := tree(t, dir)
 		j := apply(t, dir, piOnly(), "")
-		if j.has(t, "Pi: ~/.pi/agent/extensions\n  pathfinder     add\n"); !j.Calls || text(dir+piHooks) != piExtension ||
+		if j.has(t, "Pi: ~/.pi/agent/extensions\n  pathfinder     add  calls the hooks\n"); !j.Calls || text(dir+piHooks) != piExtension ||
 			!strings.Contains(text(dir+piRules), "pathfinder:begin") || text(dir+"/.agents/skills/unslop/SKILL.md") == "" {
 			t.Errorf("%s: calls: %v\n%s", name, j.Calls, j.Text)
 		}

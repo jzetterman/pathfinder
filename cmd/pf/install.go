@@ -56,6 +56,10 @@ func (c cli) install(command, profile string, args []string) error {
 	if command == configure && len(args) == 0 && !c.terminal {
 		return errors.New("there is no terminal to ask in. Choose with options, such as `pf configure --model review=none --yes`")
 	}
+	if wizard && command != configure && !c.agents(before) && !setup.Applied(c.home) {
+		fmt.Fprint(c.out, noAgent)
+		return nil
+	}
 	if wizard {
 		if err := setup.Ready(c.home); err != nil { // before a person answers all the questions
 			return err
@@ -196,10 +200,10 @@ func installOptions(args []string, enabled bool, run *request) (chosen []config.
 		flags.Func(about, "", func(text string) error { set("instructions."+about, text); return nil })
 	}
 	if err := flags.Parse(args); err != nil {
-		return nil, fmt.Errorf("%w\n\n%s", err, usage)
+		return nil, fmt.Errorf("%w%s", err, seeHelp)
 	}
 	if flags.NArg() > 0 {
-		return nil, fmt.Errorf("I do not know %q\n\n%s", flags.Arg(0), usage)
+		return nil, fmt.Errorf("I do not know %q%s", flags.Arg(0), seeHelp)
 	}
 	return chosen, nil
 }
@@ -256,7 +260,7 @@ func (c cli) command(run request) {
 	case strings.HasPrefix(run.again, "pf "+configure):
 		fmt.Fprintf(c.out, "To make this change without questions:\n  %s\n", run.again)
 	case run.again != "":
-		fmt.Fprintf(c.out, "To change one part later: pf configure\nTo set up another machine like this one:\n  %s\n", run.again)
+		fmt.Fprintf(c.out, "To change one part later: pf configure\nTo set up another machine like this one:\n  %s\n", script+strings.TrimPrefix(run.again, "pf install"))
 	}
 	fmt.Fprint(c.out, run.then)
 }

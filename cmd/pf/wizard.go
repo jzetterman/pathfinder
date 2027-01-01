@@ -20,22 +20,6 @@ import (
 	"github.com/jzetterman/pathfinder/internal/setup"
 )
 
-// skillLines says in a few words what each skill is for, in the order of the wizard.
-var skillLines = []struct{ name, line string }{
-	{"peer-review", "a second agent reviews the work"},
-	{"babysit-pr", "follow a pull request until it can merge"},
-	{"full-stop", "take a change to a finished pull request"},
-	{"catch-up", "get back into an old thread"},
-	{"unslop", "write like a person"},
-	{"blast-radius", "what a change could break elsewhere"},
-	{"correct", "make repeated mistakes impossible"},
-	{"create-verification-skill", "drive your app as a user does"},
-	{"context7", "current docs for a library; asks a service"},
-	{"rails-patterns", "Rails 8 idioms"},
-	{"active-record-patterns", "Rails models and queries"},
-	{"rspec-tdd", "tests with RSpec"},
-}
-
 // rules are the switches on the page with the guard rules.
 var rules = []struct {
 	line string
@@ -60,7 +44,7 @@ var parts = []struct {
 	page        func(c cli, a *answers, cfg config.Config) *huh.Group
 }{
 	{"harnesses", "Harnesses", harnessesNow, harnessPage},
-	{"skills", "Skills", func(_ cli, a *answers) string { return fmt.Sprintf("%d of %d", len(a.skills), len(skillLines)) }, skillPage},
+	{"skills", "Skills", func(_ cli, a *answers) string { return fmt.Sprintf("%d of %d", len(a.skills), len(setup.SkillLines)) }, skillPage},
 	{"guard", "Guard rules", func(_ cli, a *answers) string {
 		return fmt.Sprintf("%d of %d, root: %s", len(a.rules), len(rules), a.root)
 	}, guardPage},
@@ -300,12 +284,12 @@ func harnessesNow(c cli, a *answers) string {
 
 func skillPage(c cli, a *answers, _ config.Config) *huh.Group {
 	width := 0
-	for _, s := range skillLines {
-		width = max(width, len(s.name))
+	for _, s := range setup.SkillLines {
+		width = max(width, len(s.Name))
 	}
 	var options []huh.Option[string]
-	for _, s := range skillLines {
-		options = append(options, huh.NewOption(c.fit(fmt.Sprintf("%-*s  %s", width, s.name, s.line)), s.name))
+	for _, s := range setup.SkillLines {
+		options = append(options, huh.NewOption(c.fit(fmt.Sprintf("%-*s  %s", width, s.Name, s.Line)), s.Name))
 	}
 	return huh.NewGroup(huh.NewMultiSelect[string]().
 		Title("Skills").
@@ -476,14 +460,14 @@ func (c cli) show(pages ...*huh.Group) (err error) {
 // summary says in a few lines what the settings do.
 func summary(cfg config.Config) string {
 	var on, off []string
-	for _, s := range skillLines {
-		if slices.Contains(cfg.Skills.On(), s.name) {
-			on = append(on, s.name)
+	for _, s := range setup.SkillLines {
+		if slices.Contains(cfg.Skills.On(), s.Name) {
+			on = append(on, s.Name)
 		} else {
-			off = append(off, s.name)
+			off = append(off, s.Name)
 		}
 	}
-	skills := fmt.Sprintf("%d of %d", len(on), len(skillLines))
+	skills := fmt.Sprintf("%d of %d", len(on), len(setup.SkillLines))
 	if len(off) > 0 && len(on) > 0 {
 		skills += ", without " + strings.Join(off, ", ")
 	}

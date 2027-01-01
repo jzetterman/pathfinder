@@ -45,7 +45,7 @@ Rules:
   without saying so. A new one needs a field in `config.Skills` and a row in `README.md`. One that is adapted from
   other work keeps its license next to it.
 - The wizard only fills in settings that an option can set too. `TestEveryAnswerHasAnOption` and
-  `TestSameChangeWithOptions` check it. A new skill needs a line in `wizard.go`.
+  `TestSameChangeWithOptions` check it. A new skill needs a line in `SkillLines`, for the wizard and the plan.
 - A change to a setting, a skill or a hook changes `README.md` in the same pull request.
 
 Run `bin/check` before you finish.

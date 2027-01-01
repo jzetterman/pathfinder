@@ -138,6 +138,8 @@ func (h *Hook) guard(e Event) Result {
 	if why == "" {
 		return Result{}
 	}
+	// A person who meets this weeks after the install has to know where it comes from.
+	why = "Blocked by pf: " + strings.TrimPrefix(why, "Blocked: ")
 	return Result{Exit: exitBlock, Stderr: why, Stdout: encode(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}})}
 }

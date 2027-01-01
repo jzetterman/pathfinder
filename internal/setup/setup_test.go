@@ -247,10 +247,20 @@ func TestApplyAndUndo(t *testing.T) {
 	dir := home(t, map[string]string{claudeFile: mine, "bin/codex": "#!/bin/sh\n"})
 	before := tree(t, dir)
 	j := apply(t, dir, config.Default(), "")
-	if j.Changes != parts(full) || strings.Count(j.Text, " add\n") != parts(full) {
+	if j.Changes != parts(full) || j.count(Add) != parts(full) {
 		t.Errorf("%d changes\n%s", j.Changes, j.Text)
 	}
 	j.has(t, "~/.codex/hooks.json (new file)")
+	for _, line := range []string{does["guard"], does[block], SkillLines[0].Line} { // for two harnesses, once
+		if strings.Count(j.Text, line) != 1 {
+			t.Errorf("not one time %q in\n%s", line, j.Text)
+		}
+	}
+	for _, hook := range hooks {
+		if does[hook.name] == "" {
+			t.Errorf("the plan does not say what %s does", hook.name)
+		}
+	}
 	// The user's hook stays first, and each line of the file is still there, in order.
 	rest := text(dir + "/" + claudeFile)
 	for line := range strings.SplitSeq(strings.TrimSpace(mine), "\n") {
@@ -534,7 +544,7 @@ func TestForget(t *testing.T) {
 		t.Fatal(err, open(t, dir))
 	}
 	write(t, dir+"/"+claudeFile, ours)
-	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || j.count(Present) != len(hooks) {
+	if j := apply(t, dir, both, ""); j.count(Add) != len(hooks) || j.count(Present) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 	uninstall(t, dir)
@@ -1248,7 +1258,7 @@ func TestSkippedResume(t *testing.T) {
 	write(t, dir+"/"+claudeFile, mine[1:])
 	do(t, func() (*Job, error) { return Resume(dir) }).has(t, "skipped")
 	write(t, dir+"/"+claudeFile, mine)
-	if j := apply(t, dir, both, ""); strings.Count(j.Text, " add\n") != len(hooks) || j.count(Present) != len(hooks) {
+	if j := apply(t, dir, both, ""); j.count(Add) != len(hooks) || j.count(Present) != len(hooks) {
 		t.Errorf("got\n%s", j.Text)
 	}
 }

@@ -28,7 +28,7 @@ func TestInstall(t *testing.T) {
 	home := newHome(t, true)
 	tryAll(t, home, []try{
 		{"install", "", "unslop                     add", "Without a terminal, pf needs --yes"},
-		{"install --dry-run", "", "hard    none", ""},
+		{"install --dry-run", "", "none yet. First use Claude Code once", ""},
 		{"install --skill nope", "", "", `there is no skill "nope"`},
 		{"install --guard root", "", "", "write it as NAME=VALUE"},
 		{"install --guard root=maybe --yes", "", "", "allow, pkexec or block"},
@@ -67,6 +67,41 @@ func TestInstall(t *testing.T) {
 	}
 	os.WriteFile(config.Path(home), []byte("nope = 1\n"), 0o600)
 	tryAll(t, home, []try{{"install --yes", "", "", "there is no setting nope"}})
+}
+
+// TestNoAgent: without a coding agent, pf says what to do first. It does not ask about a setup that would do nothing.
+func TestNoAgent(t *testing.T) {
+	home := newHome(t, true)
+	os.RemoveAll(home + "/.claude")
+	t.Setenv("ACCESSIBLE", "1")
+	if out, err := wizard(home, "1 y"); err != nil || out != noAgent {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, err := pf(home, "install --yes", ""); err != nil || !strings.HasPrefix(out, noAgent) || strings.Contains(out, "Models") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	tryAll(t, home, []try{{"install --guard root=block --yes", "", "guard.root = block", ""}})
+	// A person can choose an agent before it is here.
+	tryAll(t, home, []try{{"config set harnesses claude", "", "", ""}})
+	if out, err := wizard(home, "1 y"); err != nil || !strings.Contains(out, "Done.") || !setup.Applied(home) {
+		t.Errorf("with an agent in the settings: %v\n%s", err, out)
+	}
+}
+
+// TestFirstSteps: the first install says what to do next, and a later one does not.
+func TestFirstSteps(t *testing.T) {
+	home := newHome(t, true)
+	const next, see = "Start a new session", "git push --force --dry-run"
+	if out, err := pf(home, "install --yes", ""); err != nil || !strings.Contains(out, next) || !strings.Contains(out, see) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, err := pf(home, "install --no-skill unslop --yes", ""); err != nil || strings.Contains(out, next) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	tryAll(t, home, []try{{"uninstall --yes", "", "Done.", ""}})
+	if out, err := pf(home, "install --guard force-push=off --yes", ""); err != nil || !strings.Contains(out, next) || strings.Contains(out, see) {
+		t.Errorf("without that rule: %v\n%s", err, out)
+	}
 }
 
 // lines gives a reader that hands out one line at a time, as a terminal does. Something else can happen before each.
@@ -118,11 +153,11 @@ func TestWizard(t *testing.T) {
 	if cfg, err := config.Load(home); err != nil || cfg.String() != want.String() {
 		t.Errorf("%v\n%s", config.Diff(want, cfg), out)
 	}
-	if command := "pf install --guard force-push=off,root=pkexec,signing=on --harness claude --model review=none --yes"; !strings.Contains(out, command) {
+	if command := "| sh -s -- --guard force-push=off,root=pkexec,signing=on --harness claude --model review=none --yes"; !strings.Contains(out, command) {
 		t.Errorf("no %s in\n%s", command, out)
 	}
 	if out, _ := wizard(home, "1"); !strings.Contains(out, "Keep your settings") || !strings.Contains(out, "nothing to do") ||
-		!strings.Contains(out, "pf install --guard") {
+		!strings.Contains(out, "sh -s -- --guard") {
 		t.Error(out)
 	}
 	os.Remove(home + "/.local/bin/pf")
@@ -155,7 +190,7 @@ func TestWizardAsksAboutT3(t *testing.T) {
 		t.Errorf("yes, back, and then without Antigravity: %v\n%s", err, out)
 	}
 	out, err := wizard(home, "1 1 y")
-	if err != nil || !strings.Contains(out, plugin) || !strings.Contains(out, "pf install --t3 --yes") || !mustLoad(t, home).T3 {
+	if err != nil || !strings.Contains(out, plugin) || !strings.Contains(out, "sh -s -- --t3 --yes") || !mustLoad(t, home).T3 {
 		t.Errorf("yes: %v\n%s", err, out)
 	}
 	if out, err := asked(home, []string{"2", "y"}, "configure", "t3"); err != nil || !strings.Contains(out, "pf configure --no-t3 --yes") || mustLoad(t, home).T3 {
@@ -522,13 +557,13 @@ func TestWizardEnds(t *testing.T) {
 func TestEveryAnswerHasAnOption(t *testing.T) {
 	home := newHome(t, false)
 	all := config.SkillNames()
-	for i := range skillLines {
-		if !slices.Contains(all, skillLines[i].name) {
-			t.Errorf("%s is no skill", skillLines[i].name)
+	for i := range setup.SkillLines {
+		if !slices.Contains(all, setup.SkillLines[i].Name) {
+			t.Errorf("%s is no skill", setup.SkillLines[i].Name)
 		}
 	}
-	if len(all) != len(skillLines) {
-		t.Errorf("the wizard shows %d of %d skills", len(skillLines), len(all))
+	if len(all) != len(setup.SkillLines) {
+		t.Errorf("the wizard shows %d of %d skills", len(setup.SkillLines), len(all))
 	}
 	start := newAnswers(home, config.Default())
 	every := *start

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -66,6 +67,23 @@ install, configure, profile, apply, rollback, uninstall and upgrade show their p
 configure, config, models and instructions take --profile NAME, for the settings of one profile. install, configure,
 profile add and apply take --existing, to let a profile use a folder that was there before it.
 `
+
+// short is what a person sees who types only pf.
+const short = `pf sets up your coding agents: hooks, instructions, skills and models.
+
+  pf install      choose what to set up, see the plan, and do it
+  pf configure    change one part of it later
+  pf upgrade      get the newest version
+  pf rollback     undo the last change
+  pf uninstall    take out all that pf added
+
+Each of them shows its plan and asks before it changes anything. All commands and options: pf help
+`
+
+const seeHelp = ". To see what there is: pf help"
+
+// script is the line that installs pf on a machine that does not have it.
+const script = "curl -fsSL https://github.com/jzetterman/pathfinder/releases/latest/download/install.sh | sh -s --"
 
 // configure is the command that changes one part of the settings.
 const configure = "configure"
@@ -147,6 +165,9 @@ func (c cli) run(args []string) error {
 		}
 	}
 	switch {
+	case len(args) == 0:
+		fmt.Fprint(c.out, short)
+		return nil
 	case command == "help" || command == "-h" || command == "--help":
 		fmt.Fprint(c.out, usage)
 		return nil
@@ -203,7 +224,7 @@ func (c cli) run(args []string) error {
 	case command == "config" && len(args) == 4 && args[1] == "set":
 		return c.set(profile, args[2], args[3])
 	}
-	return errors.New("I do not know that command\n\n" + usage)
+	return fmt.Errorf("I do not know `%s`%s", "pf "+strings.Join(args, " "), seeHelp)
 }
 
 func (c cli) set(profile, key, value string) error {
@@ -339,7 +360,7 @@ func (c cli) change(command string, args []string) error {
 		flags.BoolVar(&run.forget, "forget", false, "")
 	}
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
-		return errors.New("I do not know those options\n\n" + usage)
+		return errors.New("I do not know those options" + seeHelp)
 	}
 	if run.only != "" && run.program {
 		return errors.New("--overwrite and --program do not go together")
@@ -449,6 +470,27 @@ func (c cli) load(profile string, unsaved map[string]string) (config.Config, err
 		return config.Parse(text)
 	}
 	return config.Load(c.home)
+}
+
+const noAgent = `pf found no coding agent on this computer. It works with Antigravity, Claude Code, Codex, Grok, Hermes and Pi.
+Install one of them, and then run: pf install
+`
+
+// agents reports whether there is a coding agent that pf can set up: one that is here, or one that these settings name.
+func (c cli) agents(cfg config.Config) bool {
+	return slices.ContainsFunc(setup.Places(c.home, cfg), func(p setup.Place) bool { return p.Found || p.Chosen })
+}
+
+// remains says what is still here after an uninstall, and how to delete it. A program that hooks still call has to stay.
+func (c cli) remains(called bool) (text string) {
+	if !called && setup.Ready(c.home) == nil {
+		text = "The program itself is still here. To delete it: rm " + setup.Program + "\n"
+	}
+	folder := filepath.Dir(config.Path(c.home))
+	if there, _ := os.ReadDir(folder); len(there) > 0 {
+		text += "Your settings and your own skills are still in " + c.short(folder) + ". pf leaves that folder to you.\n"
+	}
+	return text
 }
 
 var errBack = errors.New("the user wants to go back")
@@ -565,7 +607,11 @@ func (c cli) do(run request) error {
 		return fmt.Errorf("by your settings, pf does not add %s", only)
 	}
 	if empty && command == setup.Apply && open == "" {
-		fmt.Fprintln(c.out, "No harness to set up. Choose with `pf config set harnesses antigravity,claude,codex,grok,hermes,pi`, or auto for each one it finds.")
+		if !c.agents(config.Config{}) {
+			fmt.Fprint(c.out, noAgent)
+		} else {
+			fmt.Fprintln(c.out, "Your settings name no agent that is here, so there is none to set up. To take each one that pf finds: pf config set harnesses auto")
+		}
 	}
 	fmt.Fprint(c.out, job.Text)
 	var picks picks // for an install
@@ -573,7 +619,10 @@ func (c cli) do(run request) error {
 	if run.saves {
 		all, _ := config.All(c.home, run.unsaved()) // the plan is made of them
 		picks = c.preview(all)
-		fmt.Fprintf(c.out, "%sModels for work that an agent hands to another agent:\n\n%s\n", c.settingsPlan(run), picks.lines(every))
+		fmt.Fprint(c.out, c.settingsPlan(run))
+		if !empty {
+			fmt.Fprintf(c.out, "Models for work that an agent hands to another agent:\n\n%s\n", picks.lines(every))
+		}
 	}
 	switch {
 	case job.Clears && job.Skipped:
@@ -602,7 +651,9 @@ func (c cli) do(run request) error {
 	case idle:
 		fmt.Fprintln(c.out, "There is nothing to do.")
 		if run.saves { // an apply still saves the models that it finds
-			c.command(run)
+			if !empty {
+				c.command(run)
+			}
 			return skipped
 		}
 	case !run.yes && !c.terminal:
@@ -665,6 +716,7 @@ func (c cli) do(run request) error {
 		now.Settings = run.changed()
 	}
 	now.Forget = forget
+	first := !setup.Applied(c.home)
 	if err := now.Do(); err != nil {
 		return err
 	}
@@ -696,19 +748,26 @@ func (c cli) do(run request) error {
 	case !idle:
 		fmt.Fprintln(c.out, "Done.")
 	}
+	if cfg, err := config.Load(c.home); run.saves && job.Calls && first && setup.Applied(c.home) {
+		fmt.Fprintln(c.out, "Start a new session of your agent, so that it reads all this.")
+		if err == nil && cfg.Guard.ForcePush { // pf blocks it, and without pf it still pushes nothing
+			fmt.Fprintln(c.out, "To see pf at work, ask your agent to run: git push --force --dry-run")
+		}
+	}
 	if run.back && job.Recorded() { // if not, a rollback undoes an older run
-		fmt.Fprintln(c.out, "To take this out of your harnesses again: pf rollback")
+		fmt.Fprintln(c.out, "To take this out of your agents again: pf rollback")
 	}
 	c.command(run)
 	if now.More && !job.Skipped { // it was cut off, and had skipped a file before that
 		return errors.New("a file that pf skipped earlier still has its hooks. Run `pf uninstall` again")
 	}
 	if command == setup.Uninstall && !job.Skipped {
-		if left := now.Left(); len(left) > 0 {
+		left := now.Left()
+		if len(left) > 0 {
 			fmt.Fprintf(c.out, "Some hooks still call pf. Take them out before you delete the program:\n  %s\n",
 				strings.Join(left, "\n  "))
 		}
-		fmt.Fprintf(c.out, "Your settings are still in %s, and the program in %s.\n", "~/.config/pathfinder", setup.Program)
+		fmt.Fprint(c.out, c.remains(len(left) > 0))
 	}
 	return skipped
 }

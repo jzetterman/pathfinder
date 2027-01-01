@@ -26,6 +26,36 @@ free() {
   fi
 }
 
+# path tells how to make the shell find pf. It comes last, so a long plan does not push it off the screen.
+path() {
+  first="$(command -v pf || true)"
+  if [ -n "$first" ] && [ "$first" != "$pf" ]; then
+    printf '\nWhen you type pf, your shell runs another program, %s. Put %s earlier on your PATH.\n' "$first" "$folder"
+  fi
+  [ -z "$first" ] || return 0
+  printf '\nYour shell does not find pf yet, since %s is not on your PATH. ' "$folder"
+  add="echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >>"
+  case "${SHELL:-}" in
+    */zsh) add="$add ~/.zshrc" ;;
+    */bash)
+      file=.bashrc
+      if [ "$os" = darwin ]; then # bash reads only the first of these there, so a new one would hide the others
+        for file in .bash_profile .bash_login .profile .bash_profile; do
+          [ ! -e "$HOME/$file" ] || break
+        done
+      fi
+      add="$add ~/$file"
+      ;;
+    */fish) add='fish_add_path ~/.local/bin' ;;
+    *) add= ;;
+  esac
+  if [ -n "$add" ]; then
+    printf 'To add it, run this and open a new terminal:\n  %s\n' "$add"
+  else
+    printf 'Add it in the settings of your shell, and open a new terminal.\n'
+  fi
+}
+
 main() {
   [ -n "$version" ] || fail "this copy has no version. Take the one from a release: https://github.com/jzetterman/pathfinder/releases"
   [ -n "${HOME:-}" ] || fail "HOME is not set."
@@ -83,14 +113,11 @@ main() {
   rm -rf "$temp"
   printf 'Installed %s\n' "$pf"
 
-  first="$(command -v pf || true)"
-  if [ -z "$first" ]; then
-    printf '%s is not on your PATH. Add it in the settings of your shell. Until then, use the full name.\n' "$folder"
-  elif [ "$first" != "$pf" ]; then
-    printf 'When you type pf, your shell runs another program, %s. Put %s earlier on your PATH.\n' "$first" "$folder"
-  fi
   printf '\n'
-  exec "$pf" install "$@"
+  status=0
+  "$pf" install "$@" || status=$?
+  path
+  exit "$status"
 }
 
 # With half a download, a shell runs nothing: the last brace is missing.
