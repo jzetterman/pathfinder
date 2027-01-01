@@ -310,7 +310,7 @@ func TestReviewers(t *testing.T) {
 		}
 		var got []string
 		for _, key := range r.jobs {
-			if p := r.picks[key]; strings.HasPrefix(key, "review") {
+			if p := r.picks[key]; strings.HasPrefix(key, "review") && !p.Copy {
 				got = append(got, strings.TrimSpace(p.Model+" "+p.Effort))
 			}
 		}
@@ -322,9 +322,11 @@ func TestReviewers(t *testing.T) {
 		}
 		return r
 	}
-	m.cfg.Models = config.Models{Hard: "none", Review: config.Reviewers{"codex/sol high"}, Quick: "none"}
+	set := func(all ...config.Model) { m.cfg.Models.Review = all }
+	m.cfg.Models = config.Models{Hard: "none", Quick: "none"}
+	set("codex/sol high")
 	rows("gpt-6.2-sol high", "review now uses gpt-6.2-sol.")
-	m.cfg.Models.Review = config.Reviewers{"claude/opus high", "codex/sol high"} // the one that was there is the second now
+	set("claude/opus high", "codex/sol high") // the one that was there is the second now
 	text := rows("claude-opus-5-6 high, gpt-6.2-sol high", "review now uses claude-opus-5-6.").markdown()
 	for _, want := range []string{"| review | claude | `claude-opus-5-6` | high |\n| review | codex | `gpt-6.2-sol` | high |\n", "Each of the 2 models for review"} {
 		if !strings.Contains(text, want) {
@@ -334,26 +336,57 @@ func TestReviewers(t *testing.T) {
 	m.codex("gpt-6.2-sol", "gpt-6.3-sol")
 	rows("claude-opus-5-6 high, gpt-6.3-sol high", "review now uses gpt-6.3-sol (was gpt-6.2-sol). "+
 		`To go back: pf config set models.review "claude/opus high, codex/gpt-6.2-sol high"`)
-	m.codex("gpt-6.2-sol") // a shorter list moves neither of them back, also not after the first one went
+
+	// A shorter list moves none of them back, whatever comes, goes or changes its place.
+	m.codex("gpt-6.2-sol")
 	rows("claude-opus-5-6 high, gpt-6.3-sol high", "")
-	m.cfg.Models.Review = config.Reviewers{"codex/sol high"}
+	set("auto")
+	rows("gpt-6.3-sol high", "")
+	set("auto", "codex/sol low")
+	r := rows("gpt-6.3-sol low", "")
+	if !strings.Contains(r.Lines(), "auto picks gpt-6.3-sol too, so it reviews once.") {
+		t.Errorf("it does not say why there is one: %s", r.Lines())
+	}
+	set("auto", "claude/opus")
+	rows("gpt-6.3-sol high, claude-opus-5-6", "review now uses claude-opus-5-6.")
+	set("codex/gpt-6.3-sol high", "codex/sol high")
+	rows("gpt-6.3-sol high", "")
+	rows("gpt-6.3-sol high", "")
+	set("codex/sol high")
 	rows("gpt-6.3-sol high", "")
 
 	// One that does not work leaves the other.
-	m.cfg.Models.Review = config.Reviewers{"codex/sol high", "claude/nova"}
+	set("codex/sol high", "claude/nova")
 	text = rows("gpt-6.3-sol high, ", "").markdown()
-	if !strings.Contains(text, "One model for review is missing, claude/nova: Claude Code has no family nova") || strings.Contains(text, "Do not hand that") && !strings.Contains(text, "No model for hard") {
+	if !strings.Contains(text, "One model for review is missing, claude/nova: Claude Code has no family nova") || strings.Contains(text, "No model for review") {
 		t.Error(text)
 	}
 
-	// auto is no second copy of one that is there.
-	m.cfg.Models.Review = config.Reviewers{"auto", "codex/sol low"}
-	rows("gpt-6.3-sol low", "")
+	// pf's own pick can become a copy of the other one. That is news, once.
 	m.codex("gpt-6.3-sol")
-	m.cfg.Models.Review = config.Reviewers{"auto", "claude/opus"}
-	rows("gpt-6.3-sol high, claude-opus-5-6", "review now uses gpt-6.3-sol.\nreview now uses claude-opus-5-6.")
-	m.cfg.Models.Review = config.Reviewers{"claude/opus", "claude/claude-opus-5-6 high"}
-	rows("claude-opus-5-6", "")
+	set("auto", "claude/opus high")
+	rows("gpt-6.3-sol high, claude-opus-5-6 high", "review now uses claude-opus-5-6.")
+	m.cfg.Guard.BannedModels = config.Names{"sol"}
+	rows("claude-opus-5-6 high", "review: auto now picks claude-opus-5-6 (was gpt-6.3-sol). Another reviewer uses it already, so it reviews once.")
+	rows("claude-opus-5-6 high", "")
+}
+
+// TestSecondReviewer: the command that pf shows adds a model that does not review yet.
+func TestSecondReviewer(t *testing.T) {
+	m := newMachine(t)
+	for _, c := range []struct {
+		harnesses, want string
+		review          config.Reviewers
+	}{
+		{"auto", "claude/opus high", config.Reviewers{"auto"}},
+		{"auto", "codex/sol high", config.Reviewers{"claude/opus"}},
+		{"claude", "claude/sonnet high", config.Reviewers{"auto"}},
+	} {
+		m.cfg.Harnesses, m.cfg.Models.Review = config.Names{c.harnesses}, c.review
+		if text := Preview(m.home, m.cfg).String(); !strings.Contains(text, `pf config add models.review "`+c.want+`"`) {
+			t.Errorf("%v with %s: no %s in\n%s", c.review, c.harnesses, c.want, text)
+		}
+	}
 }
 
 func TestPin(t *testing.T) {
