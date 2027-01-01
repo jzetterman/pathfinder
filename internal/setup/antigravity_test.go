@@ -67,7 +67,7 @@ func TestAntigravity(t *testing.T) {
 		dir := start()
 		before := tree(t, dir)
 		j := apply(t, dir, agyOnly(), "")
-		if j.has(t, "Antigravity: ~/.gemini/config/plugins\n  pathfinder     add\n"); !j.Calls || text(dir+agyFolder+"/hooks.json") != antigravityHooks ||
+		if j.has(t, "Antigravity: ~/.gemini/config/plugins\n  pathfinder     add  calls the hooks\n"); !j.Calls || text(dir+agyFolder+"/hooks.json") != antigravityHooks ||
 			text(dir+agyFolder+"/plugin.json") != antigravityManifest || !strings.Contains(text(dir+agyRules), "pathfinder:begin") ||
 			text(dir+"/.agents/skills/unslop/SKILL.md") == "" || strings.Contains(j.Text, "turned") {
 			t.Errorf("%s: calls: %v\n%s", name, j.Calls, j.Text)

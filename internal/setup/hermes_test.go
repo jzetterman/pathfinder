@@ -53,7 +53,7 @@ func TestHermes(t *testing.T) {
 	dir := hermesHome(t, hermesConfig)
 	before := tree(t, dir)
 	j := apply(t, dir, hermesOnly(), "")
-	if j.has(t, "Hermes: ~/.hermes/config.yaml\n  plugins.enabled  add\n", "Hermes: ~/.hermes/plugins\n  pathfinder     add\n"); !j.Calls ||
+	if j.has(t, "Hermes: ~/.hermes/config.yaml\n  plugins.enabled  add\n", "Hermes: ~/.hermes/plugins\n  pathfinder     add  calls the hooks\n"); !j.Calls ||
 		text(dir+hermesHooks) != hermesPlugin || text(dir+"/.hermes/plugins/pathfinder/plugin.yaml") != hermesManifest ||
 		text(dir+hermesList) != strings.Replace(hermesConfig, "- google\n", "- google\n    - pathfinder\n", 1) ||
 		!strings.HasPrefix(text(dir+soul), "You are Hermes.\n\n<!-- pathfinder:begin") || text(dir+"/.hermes/skills/unslop/SKILL.md") == "" {

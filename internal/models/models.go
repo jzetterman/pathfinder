@@ -366,8 +366,28 @@ func (p Pick) effort() string {
 	return p.Effort
 }
 
+// unread names the harnesses that pf sets up and that have no list of models yet. It gives nothing as soon as some job
+// has a model, or has none for another reason.
+func (r *Report) unread() (titles []string) {
+	for _, name := range r.jobs {
+		if p := r.picks[name]; p.Model != "" || !strings.Contains(p.Note, errNoList.Error()) {
+			return nil
+		}
+	}
+	for _, l := range r.lists {
+		if l.place.Chosen && l.err == errNoList {
+			titles = append(titles, l.place.Title)
+		}
+	}
+	return titles
+}
+
 // Lines gives a line for each job, and one for each new family.
 func (r *Report) Lines() string {
+	if titles := r.unread(); len(titles) > 0 {
+		return fmt.Sprintf("none yet. First use %s once, since pf reads the models from there.\nThen run `pf models`, or let pf look when you start the next session.\n",
+			strings.Join(titles, " or "))
+	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, name := range r.jobs {

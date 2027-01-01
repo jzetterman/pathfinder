@@ -19,6 +19,22 @@ import (
 	"github.com/jzetterman/pathfinder/internal/edit"
 )
 
+// SkillLines says in a few words what each skill of pf's is for, in the order of the wizard. The plan shows it too.
+var SkillLines = []struct{ Name, Line string }{
+	{"peer-review", "a second agent reviews the work"},
+	{"babysit-pr", "follow a pull request until it can merge"},
+	{"full-stop", "take a change to a finished pull request"},
+	{"catch-up", "get back into an old thread"},
+	{"unslop", "write like a person"},
+	{"blast-radius", "what a change could break elsewhere"},
+	{"correct", "make repeated mistakes impossible"},
+	{"create-verification-skill", "drive your app as a user does"},
+	{"context7", "current docs for a library; asks a service"},
+	{"rails-patterns", "Rails 8 idioms"},
+	{"active-record-patterns", "Rails models and queries"},
+	{"rspec-tdd", "tests with RSpec"},
+}
+
 // A skill is a folder of text files, and so is the extension for Pi or Hermes. Unlike a file with hooks, all of it is pf's or none of it is:
 // pf adds, updates and takes out a skill only when each file is as pf wrote it. So there is
 // nothing to merge, and one change holds the whole skill as it was and as it will be.

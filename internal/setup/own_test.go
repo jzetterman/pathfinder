@@ -141,7 +141,10 @@ func TestOwnSkillFirst(t *testing.T) {
 	write(t, dir+"/.claude/skills/unslop/SKILL.md", "better")
 	os.MkdirAll(dir+own, 0o755)
 	os.Rename(dir+"/.claude/skills/unslop", dir+own+"unslop")
-	apply(t, dir, cfg, "").has(t, "unslop         add", "unslop         update")
+	both := apply(t, dir, cfg, "")
+	if both.has(t, "unslop         add", "unslop         update"); strings.Contains(both.Text, "write like a person") {
+		t.Errorf("the plan says of the user's own skill what pf's does:\n%s", both.Text)
+	}
 	if len(links(t, dir)) != 2 {
 		t.Error(links(t, dir))
 	}

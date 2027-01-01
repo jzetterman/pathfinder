@@ -62,7 +62,7 @@ func TestInstallScript(t *testing.T) {
 		pf     string // what is at ~/.local/bin/pf after it: "new", "none" or its text
 	}{
 		{name: "first install", args: []string{"--yes", "--harness", "claude"}, ok: true, pf: "new",
-			want: []string{"Installed ", "is not on your PATH", "Done."}},
+			want: []string{"Installed ", "Done.", "is not on your PATH", ">> ~/.zshrc"}},
 		{name: "without a terminal", args: []string{"--harness", "claude"}, pf: "new", want: []string{"Installed ", "needs --yes"}},
 		{name: "an older pf is there", args: []string{"--dry-run"}, ok: true, pf: "new", before: func(home string) {
 			write(place(home), []byte("\x00path\tgithub.com/jzetterman/pathfinder/cmd/pf\n"), 0o755)
@@ -113,14 +113,16 @@ func TestInstallScript(t *testing.T) {
 			}
 			cmd := exec.Command("sh", append([]string{"-s", "--"}, c.args...)...)
 			cmd.Stdin = bytes.NewReader(c.script)
-			cmd.Env = []string{"HOME=" + home, "TMPDIR=" + temp, "PATH=" + home + "/first:/usr/bin:/bin:/usr/sbin:/sbin", "PF_RELEASES=" + server.URL}
+			cmd.Env = []string{"HOME=" + home, "TMPDIR=" + temp, "SHELL=/bin/zsh", "PATH=" + home + "/first:/usr/bin:/bin:/usr/sbin:/sbin", "PF_RELEASES=" + server.URL}
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != c.ok {
 				t.Errorf("the script gave %v\n%s", err, out)
 			}
-			for _, want := range c.want {
-				if !strings.Contains(string(out), want) {
-					t.Errorf("no %q in:\n%s", want, out)
+			for all := out; len(c.want) > 0; c.want = c.want[1:] {
+				want := c.want[0]
+				_, rest, found := strings.Cut(string(out), want)
+				if out = []byte(rest); !found {
+					t.Errorf("no %q after the one before it:\n%s", want, all)
 				}
 			}
 			switch now, err := os.ReadFile(place(home)); {
@@ -149,7 +151,7 @@ func TestHalfAScript(t *testing.T) {
 	}
 	script := string(text)
 	end := strings.LastIndex(script, "}")
-	for cut := strings.LastIndex(script, "exec "); cut < end; cut++ {
+	for cut := strings.LastIndex(script, `"$pf" install`); cut < end; cut++ {
 		out, err := exec.Command("sh", "-c", script[:cut]).CombinedOutput()
 		if strings.Contains(string(out), "has no version") { // main says this first
 			t.Errorf("a script cut off after %q runs: %v", script[max(0, cut-20):cut], err)

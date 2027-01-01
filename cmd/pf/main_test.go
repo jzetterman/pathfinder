@@ -63,14 +63,14 @@ func TestConfig(t *testing.T) {
 	home := newHome(t, false)
 	tryAll(t, home, []try{
 		{"help", "", "usage: pf", ""},
-		{"nonsense", "", "", "usage: pf"},
-		{"", "", "", "usage: pf"},
+		{"nonsense", "", "", "`pf nonsense`. To see what there is: pf help"},
+		{"", "", short, ""},
 		{"config get guard.root", "", "allow\n", ""},
 		{"config set guard.root block", "", "", ""},
 		{"config get guard.root", "", "block\n", ""},
 		{"config set guard.root maybe", "", "", "allow, pkexec or block"},
 		{"config set harnesses ,", "", "", ""},
-		{"apply --dry-run", "", "No harness", ""},
+		{"apply --dry-run", "", "none to set up", ""},
 		{"config set harnesses claude", "", "", ""},
 		{"config get", "", "harnesses = [\"claude\"]\n", ""},
 	})
@@ -150,12 +150,12 @@ func TestApply(t *testing.T) {
 	}
 	tryAll(t, home, []try{
 		{"rollback --yes", "", "no run to undo", ""},
-		{"apply --dry-run", "", "add\n\nThis was a preview", ""},
-		{"apply", "", "add\n", "needs --yes"},
+		{"apply --dry-run", "", "write like a person\n\nThis was a preview", ""},
+		{"apply", "", "add  ", "needs --yes"},
 		{"apply", "n\n", "Nothing changed", ""},
 		{"apply", "\n", "Nothing changed", ""},
 		{"apply --overwrite claude/nope", "", "", "claude/stop"},
-		{"apply now", "", "", "usage: pf"},
+		{"apply now", "", "", "pf help"},
 	})
 	unchanged("before the yes")
 	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
@@ -294,7 +294,7 @@ func TestUninstall(t *testing.T) {
 		{"apply --yes", "", "Done.", ""},
 		{"uninstall --dry-run", "", "take out", ""},
 		{"uninstall", "", "take out", "needs --yes"},
-		{"uninstall", "y\n", "Done.\nYour settings are still in", ""},
+		{"uninstall", "y\n", "Done.\nThe program itself is still here. To delete it: rm ~/.local/bin/pf\nYour settings and your own skills are still in ~/.config/pathfinder.", ""},
 		{"rollback --yes", "", "no run to undo", ""},
 	})
 	if data, _ := os.ReadFile(home + "/.claude/settings.json"); string(data) != "{}\n" {
@@ -303,6 +303,12 @@ func TestUninstall(t *testing.T) {
 	if _, err := os.Stat(home + "/.local/state/pathfinder"); err == nil {
 		t.Error("pf's folder stayed")
 	}
+	// It names no folder that is not there.
+	os.RemoveAll(home + "/.config")
+	if out, err := pf(home, "uninstall --yes", ""); err != nil || !strings.Contains(out, "rm ~/.local/bin/pf") || strings.Contains(out, ".config") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	tryAll(t, home, []try{{"config set skills.enabled off", "", "", ""}})
 	// With no hook left, the records still go, and pf asks first.
 	tryAll(t, home, []try{{"apply --yes", "", "Done.", ""}})
 	os.WriteFile(home+"/.claude/settings.json", []byte("{}\n"), 0o600)
@@ -362,7 +368,7 @@ func TestUninstall(t *testing.T) {
 	os.WriteFile(home+"/.local/bin/pf", []byte("#!/bin/sh\nexit 2\n"), 0o755)
 	tryAll(t, home, []try{{"rollback --yes", "", "put back as it was", "another program"}})
 	// Without a harness, an apply takes the hooks out, and also needs no pf.
-	tryAll(t, home, []try{{"config set harnesses ,", "", "", ""}, {"apply", "", "No harness", ""}})
+	tryAll(t, home, []try{{"config set harnesses ,", "", "", ""}, {"apply", "", "none to set up", ""}})
 }
 
 // TestLockHeld: a second pf waits for the first, and does nothing when that takes too long.

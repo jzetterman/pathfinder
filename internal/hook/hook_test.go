@@ -789,3 +789,13 @@ func TestLastRound(t *testing.T) {
 	m = newMachine(t, "[guard]\ncommit-text = true\n")
 	m.expect("deny", "printf '%s\\n' 'A pivotal update' > new.txt && git commit -F new.txt")
 }
+
+// TestBlockNamesPf: a person who sees a block has to know what blocked it.
+func TestBlockNamesPf(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "")
+	r := m.guard("git push -f")
+	if !strings.HasPrefix(r.err, "Blocked by pf: a force-push") || !strings.Contains(r.stdout, `"Blocked by pf: a force-push`) {
+		t.Errorf("got %q and %q", r.err, r.stdout)
+	}
+}

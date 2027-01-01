@@ -25,7 +25,7 @@ func (c cli) upgrade(args []string) error {
 	flags.BoolVar(&preview, "dry-run", false, "")
 	flags.BoolVar(&yes, "yes", false, "")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
-		return errors.New("I do not know those options\n\n" + usage)
+		return errors.New("I do not know those options" + seeHelp)
 	}
 	if open, err := setup.Cut(c.home); !check && (err != nil || open != "") {
 		if err == nil {

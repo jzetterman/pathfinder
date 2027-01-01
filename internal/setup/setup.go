@@ -196,6 +196,31 @@ var hooks = []struct {
 	{"session-start", "SessionStart", "", 30, "look for newer models"},
 }
 
+// does says in a few words what a part is for. The plan shows it next to a part that is new.
+var does = map[string]string{
+	"guard":         "blocks tool calls that break a guard rule",
+	"post-edit":     "runs the repo's bin/check-file on edited files",
+	"post-merge":    "can update local main after a merge",
+	"turn-start":    "records the files, so stop sees what changed",
+	"stop":          "runs the repo's bin/check before a turn ends",
+	"session-start": "looks for newer models",
+	block:           "working rules; to read them: pf instructions",
+	extension:       "calls the hooks",
+}
+
+// explained gives what each part is for, by name. One that the user made themselves is not in it.
+func explained(home string) map[string]string {
+	all := maps.Clone(does)
+	for _, skill := range SkillLines {
+		all[skill.Name] = skill.Line
+	}
+	own, _ := ownSkills(ownFolders(home, ""))
+	for _, name := range own {
+		delete(all, name)
+	}
+	return all
+}
+
 // State says what a job does with a part, or why it does nothing.
 type State string
 
@@ -446,7 +471,8 @@ func (h doc) takeOut(path string, wants []want, note *Note) (f File, c change) {
 }
 
 // show writes the files of a job for a person: what changes, and what is not as pf would have it. It only counts the
-// parts that are there already. A file with nothing else goes in unchanged.
+// parts that are there already. A file with nothing else goes in unchanged. The first time that it adds a part, it says
+// what that is for.
 // hint tells how to put back a hook that the user changed.
 func show(home string, files []File, hint bool) (text, unchanged string) {
 	real, err := filepath.EvalSymlinks(home) // the home folder can be a link too
@@ -461,6 +487,7 @@ func show(home string, files []File, hint bool) (text, unchanged string) {
 		}
 		return path
 	}
+	about := explained(home)
 	var b, same strings.Builder
 	for _, f := range files {
 		head := f.Title + ": " + short(f.Path)
@@ -500,7 +527,12 @@ func show(home string, files []File, hint bool) (text, unchanged string) {
 			if p.State == Present {
 				continue
 			}
-			fmt.Fprintf(&b, "  %-*s  %s\n", width, p.Name, p.State)
+			line := fmt.Sprintf("  %-*s  %s", width, p.Name, p.State)
+			if p.State == Add && about[p.Name] != "" {
+				line += "  " + about[p.Name]
+				delete(about, p.Name)
+			}
+			fmt.Fprintln(&b, line)
 			if hint && !f.Out && !f.Twice && (p.State == Changed || p.State == Gone) {
 				fmt.Fprintf(&b, "  %-*s  (pf apply --overwrite %s/%s puts pf's back)\n", width, "", f.id(), p.Name)
 			}
