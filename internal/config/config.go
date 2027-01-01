@@ -155,8 +155,8 @@ const Auto = "auto"
 var Harnesses = []string{Auto, "antigravity", "claude", "codex", "grok", "hermes", "pi"}
 
 // ModelHarnesses are those that can do a job in Models. Hermes and Pi reach one model through several providers, so a
-// name such as "pi/opus" would not tell who gets the bill. Antigravity keeps no list of its models on disk.
-var ModelHarnesses = []string{"claude", "codex", "grok"}
+// name such as "pi/opus" would not tell who gets the bill.
+var ModelHarnesses = []string{"antigravity", "claude", "codex", "grok"}
 
 // Default is what a machine with no settings file gets.
 func Default() Config {

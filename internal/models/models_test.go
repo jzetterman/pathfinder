@@ -110,6 +110,19 @@ func (m *machine) grok(list ...string) {
 	m.write(".grok/models_cache.json", string(data))
 }
 
+// neon writes the list that T3 Code keeps for Antigravity.
+func (m *machine) neon(list ...string) {
+	m.write(".t3/caches/antigravity.json", `{"checkedAt": "2026-01-02T03:04:05.678Z", "models": `+
+		entries(list, func(id string, efforts []string, extra map[string]any) map[string]any {
+			options := []any{}
+			for _, e := range efforts {
+				options = append(options, map[string]string{"id": e})
+			}
+			return map[string]any{"slug": id, "capabilities": map[string]any{"optionDescriptors": []any{
+				map[string]any{"id": "other"}, map[string]any{"id": "thought_level", "options": options}}}}
+		})+`}`)
+}
+
 // expect updates, and compares a job with "model effort". note is a part of the note, or "" for none.
 func (m *machine) expect(job, want, note string) *Report {
 	m.Helper()
@@ -369,6 +382,57 @@ func TestReviewers(t *testing.T) {
 	m.cfg.Guard.BannedModels = config.Names{"sol"}
 	rows("claude-opus-5-6 high", "review: auto now picks claude-opus-5-6 (was gpt-6.3-sol). Another reviewer uses it already, so it reviews once.")
 	rows("claude-opus-5-6 high", "")
+}
+
+// TestAntigravity: it reviews with the newest model in T3 Code's list, and only in the default profile.
+func TestAntigravity(t *testing.T) {
+	m := newMachine(t)
+	m.cfg.Models = config.Models{Hard: "none", Review: config.Reviewers{"antigravity/neon high"}, Quick: "none"}
+	m.expect("review", "", "pf reads the models of Antigravity from T3 Code")
+	if text := Preview(m.home, m.cfg).String(); strings.Contains(text, "antigravity: ") {
+		t.Errorf("a person without Antigravity reads about its list: %s", text)
+	}
+	m.cfg.Models.Review = config.Reviewers{"antigravity/gemini-4-neon high"}
+	m.expect("review", "gemini-4-neon high", "")
+
+	m.cfg.Models.Review = config.Reviewers{"antigravity/neon high", "claude/opus high"}
+	m.neon("gemini-4-neon", "gemini-helium", "gemini-4-carbon low")
+	r := m.expect("review", "gemini-4-neon high", "")
+	if text := r.String(); !strings.Contains(text, "antigravity: neon 4, carbon 4 (list of") {
+		t.Error(text)
+	}
+	m.neon("gemini-4-neon", "gemini-4.5-neon")
+	r = m.expect("review", "gemini-4.5-neon high", "")
+	if !strings.Contains(r.markdown(), "| review | antigravity | `gemini-4.5-neon` | high |") || !strings.Contains(r.News(), "(was gemini-4-neon). To go back: ") {
+		t.Errorf("%s\n%s", r.markdown(), r.News())
+	}
+	m.neon("gemini-4-neon")
+	m.expect("review", "gemini-4.5-neon high", "does not list it now")
+
+	// A pf that knows no Antigravity finds no pick of it, since it would stop at the harness.
+	data, _ := os.ReadFile(state(m.home, "models.json"))
+	var old struct{ Jobs map[string]Pick }
+	if err := json.Unmarshal(data, &old); err != nil || len(old.Jobs) != 3 || strings.Contains(fmt.Sprint(old.Jobs), "antigravity") {
+		t.Errorf("%v %s", err, data)
+	}
+
+	// The shared setting counts in an added profile too. Antigravity would use the account of the default one.
+	m.cfg.Profile, m.cfg.Harnesses = "work", config.Names{"claude"}
+	both := m.cfg.Models
+	m.cfg.Models = config.Models{Hard: "auto", Review: both.Review, Quick: "auto"}
+	if text := Preview(m.home, m.cfg).Lines(); !strings.HasPrefix(text, "none yet. First use Claude Code (work) once") {
+		t.Errorf("no hint in a new profile: %s", text)
+	}
+	m.cfg.Models = both
+	m.write(".claude-work/cache/model-catalog/a-cc.json", `{"fetchedAt": 1, "catalog": {"surface": "cc", "config": {"models": [{"id": "claude-opus-5-6", "runtime": {"effort_levels": ["high"]}}]}}}`)
+	r = m.expect("review", "", "only the default profile has Antigravity")
+	if text := r.markdown(); strings.Contains(text, "ntigravity") || !strings.Contains(text, "| review | claude | `claude-opus-5-6` | high |") {
+		t.Errorf("the agents of the profile read about it: %s", text)
+	}
+	m.cfg.Models.Review = config.Reviewers{"antigravity/neon high"}
+	if text := m.expect("review", "", "only the default profile").markdown(); !strings.Contains(text, "No model for review: only the default profile has Antigravity.") {
+		t.Error(text)
+	}
 }
 
 // TestReviewerHistory: what a reviewer was before says nothing about another one.

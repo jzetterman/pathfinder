@@ -35,6 +35,11 @@ func t3Data(home string) string {
 	return filepath.Join(dir, "userdata")
 }
 
+// T3Models is the file in which T3 Code keeps the models of Antigravity, which has no such list itself.
+func T3Models(home string) string {
+	return filepath.Join(filepath.Dir(t3Data(home)), "caches/antigravity.json")
+}
+
 // T3 reports whether T3 Code is on this machine.
 func T3(home string) bool {
 	info, err := os.Stat(t3Data(home))

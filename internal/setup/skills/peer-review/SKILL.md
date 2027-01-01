@@ -68,6 +68,10 @@ own, such as `review-1.md`. Do not show one what another found. Wait for all of 
 Codex, that means that it does not inherit your conversation. Give it the path of the request and
 of the copy.
 
+**It is `antigravity`, and you have T3 Code's tool `delegate_task`.** Use that, and not the command below. The
+provider is `antigravity`, with the model from the line, and the effort as the option `thought_level`.
+The task is the text of the request, with the full path of the copy. It does not see your conversation.
+
 **It is another harness.** Run its command from the copy, in the background or with a long time
 limit. It takes minutes. If your sandbox blocks the network, ask the user to let this command
 run outside it.
@@ -84,10 +88,14 @@ cd "$dir/work" && claude -p --restricted --safe-mode --strict-mcp-config --tools
 # Grok: it can only read and search
 cd "$dir/work" && grok --prompt-file "$dir/request.md" --tools read_file,grep,list_dir \
   --deny 'MCPTool(*)' --model <model> --effort <effort> > "$dir/review.md"
+
+# Antigravity: without a person, it refuses what needs a yes, such as most commands
+cd "$dir/work" && agy --sandbox --model <model> --effort <effort> -p "$(cat "$dir/request.md")" > "$dir/review.md"
 ```
 
 Leave out `--effort` if the table says `default`. These options prevent accidents. They are not a wall:
-for example, hooks that a company manages still run.
+for example, hooks that a company manages still run. A review through T3 Code has no such options, so
+look at `git status` after it.
 
 If it fails, say so and show the error. Do not change to another model by yourself. A review that
 was cut off is no review. If others worked, use those, and say which one is missing.
