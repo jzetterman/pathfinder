@@ -371,6 +371,64 @@ func TestReviewers(t *testing.T) {
 	rows("claude-opus-5-6 high", "")
 }
 
+// TestReviewerHistory: what a reviewer was before says nothing about another one.
+func TestReviewerHistory(t *testing.T) {
+	m := newMachine(t)
+	m.cfg.Models = config.Models{Hard: "none", Quick: "none"}
+	var news string
+	expect := func(want string, all ...config.Model) {
+		m.Helper()
+		m.cfg.Models.Review = all
+		r, err := Update(m.home, m.cfg)
+		if err != nil {
+			m.Fatal(err)
+		}
+		var got []string
+		for _, key := range r.jobs {
+			if p := r.picks[key]; strings.HasPrefix(key, "review") && !p.Copy {
+				got = append(got, p.Model)
+			}
+		}
+		if news = r.News(); strings.Join(got, ", ") != want {
+			m.Errorf("%v gives %q, not %q", all, got, want)
+		}
+	}
+
+	// A wrong version is not the newest of its family, and it goes when the user takes it out.
+	expect("gpt-6.2-sol", "codex/sol high")
+	expect("gpt-6.2-sol, gpt-9-sol", "codex/sol high", "codex/gpt-9-sol high")
+	expect("gpt-6.2-sol, gpt-9-sol", "codex/sol high", "codex/gpt-9-sol high")
+	expect("gpt-6.2-sol", "codex/sol high")
+	expect("gpt-9-sol", "codex/gpt-9-sol")
+	expect("gpt-6.2-sol", "codex/sol high")
+
+	// Two versions of a family are two reviewers.
+	m.codex("gpt-6.2-sol", "gpt-6.3-sol low")
+	expect("gpt-6.2-sol, gpt-6.3-sol", "auto", "codex/sol low")
+
+	// One that did nothing before is new, so there is nothing to go back to.
+	m.codex("gpt-6.2-sol")
+	m.cfg.Guard.BannedModels = config.Names{"sol"}
+	expect("claude-opus-5-6", "auto", "claude/opus high")
+	m.cfg.Guard.BannedModels = nil
+	expect("gpt-6.2-sol, claude-opus-5-6", "auto", "claude/opus high")
+	if news != "review now uses gpt-6.2-sol." {
+		t.Errorf("the news is %q", news)
+	}
+
+	// The command to go back is one that pf takes.
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol")
+	expect("gpt-6.2-sol, gpt-6.1-sol", "codex/sol high", "codex/gpt-6.1-sol high")
+	m.codex("gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-sol")
+	expect("gpt-6.3-sol, gpt-6.2-sol", "codex/sol high", "codex/gpt-6.2-sol low")
+	expect("gpt-6.3-sol, gpt-6.2-sol", "codex/sol high", "codex/gpt-6.2-sol low")
+	m.codex("gpt-6.3-sol", "gpt-6.4-sol")
+	expect("gpt-6.4-sol, gpt-6.3-sol", "codex/sol high", "codex/gpt-6.3-sol low")
+	if strings.Contains(news, "To go back") {
+		t.Errorf("the command has one model twice: %s", news)
+	}
+}
+
 // TestSecondReviewer: the command that pf shows adds a model that does not review yet.
 func TestSecondReviewer(t *testing.T) {
 	m := newMachine(t)

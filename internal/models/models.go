@@ -27,7 +27,7 @@ type Pick struct {
 	Effort  string `json:"effort,omitempty"`
 	Was     string `json:"was,omitempty"` // the model before this one
 	Note    string `json:"note,omitempty"`
-	For     string `json:"for,omitempty"`  // the setting of this one, for a job with more than one model
+	For     string `json:"for,omitempty"`  // the setting of this one
 	Copy    bool   `json:"copy,omitempty"` // another model of the job is the same one, so this one does nothing
 }
 
@@ -154,6 +154,9 @@ func Preview(home string, cfg config.Config) *Report {
 		picks := r.job(job, old.Jobs)
 		for i, last := range lasts(job, picks, old.Jobs) {
 			pick := &picks[i]
+			if last.Copy && last.Model != pick.Model { // it did nothing before
+				last = Pick{}
+			}
 			if pick.Was = last.Was; last.Model != "" && last.Model != pick.Model {
 				pick.Was = last.Model
 			}
@@ -182,9 +185,7 @@ func Preview(home string, cfg config.Config) *Report {
 func (r *Report) job(job config.Job, old map[string]Pick) (picks []Pick) {
 	for _, setting := range job.Models {
 		pick := r.one(job.Name, setting, old)
-		if len(job.Models) > 1 {
-			pick.For = string(setting)
-		}
+		pick.For = string(setting)
 		picks = append(picks, pick)
 	}
 	for i := range picks {
@@ -208,7 +209,7 @@ func lasts(job config.Job, picks []Pick, old map[string]Pick) []Pick {
 		func(i int, last Pick) bool { return last.Model != "" && last.Model == picks[i].Model },
 		func(i int, last Pick) bool { return sameFamily(last, picks[i]) },
 		func(i int, last Pick) bool { // one took the place of another that is gone
-			return !picks[i].Copy && !slices.ContainsFunc(picks, func(p Pick) bool { return p.Model == last.Model && p.Model != "" })
+			return !picks[i].Copy && !last.Copy && !slices.ContainsFunc(picks, func(p Pick) bool { return p.Model == last.Model && p.Model != "" })
 		},
 	} {
 		for i := range picks {
@@ -238,11 +239,15 @@ func sameFamily(a, b Pick) bool {
 	return a.Model != "" && a.Harness == b.Harness && one == two
 }
 
-// newest gives the newest model of a family that the job had before, as any of its models.
+// newest gives the newest model of a family that the job had before, as any of its models. One that the user named with
+// its version does not count, since that can be a mistake.
 func newest(job string, choice config.Choice, old map[string]Pick) (best Pick) {
 	var top []int
 	for key, pick := range old {
 		family, version := split(pick.Model)
+		if named, _ := config.Model(pick.For).Choice(); named.Pin != "" {
+			continue
+		}
 		if name(key) == job && pick.Harness == choice.Harness && family == choice.Family && slices.Compare(version, top) > 0 {
 			best, top = pick, version
 		}
@@ -258,18 +263,15 @@ func word(text string) string {
 	return first
 }
 
-// isCopy reports whether another model of the job is the same one. What pf picked by itself gives way to what the user
-// chose, also in another version.
+// isCopy reports whether another model of the job is the same one. The first one stays, but what pf picked by itself gives
+// way to what the user chose.
 func isCopy(picks []Pick, i int) bool {
-	p := picks[i]
-	if p.Model == "" {
-		return false
+	others := picks[:i]
+	if picks[i].For == config.Auto {
+		others = picks
 	}
-	return slices.ContainsFunc(picks[:i], func(other Pick) bool {
-		return other.For != config.Auto && other.Harness == p.Harness && other.Model == p.Model
-	}) || p.For == config.Auto && slices.ContainsFunc(picks, func(other Pick) bool {
-		choice, _ := config.Model(other.For).Choice()
-		return other.For != config.Auto && (sameFamily(other, p) && choice.Pin == "" || other.Harness == p.Harness && other.Model == p.Model)
+	return picks[i].Model != "" && slices.ContainsFunc(others, func(other Pick) bool {
+		return other.For != config.Auto && other.Harness == picks[i].Harness && other.Model == picks[i].Model
 	})
 }
 
@@ -296,6 +298,9 @@ func (r *Report) move(j config.Job, i int, p, last Pick) string {
 	}
 	back := config.Reviewers(slices.Clone(j.Models)) // the command sets all of them
 	back[i] = config.Model(strings.TrimSpace(last.Harness + "/" + last.Model + " " + last.Effort))
+	if _, err := config.Set("", "models."+job, back.String()); err != nil { // such as one model twice
+		return text
+	}
 	return fmt.Sprintf("%s To go back: %s models.%s \"%s\"", text, r.set(), job, back)
 }
 
@@ -504,11 +509,12 @@ func (r *Report) Lines() string {
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	for _, key := range r.jobs {
+	for i, key := range r.jobs {
 		name, p := name(key), r.picks[key]
 		if p.Copy {
 			continue
 		}
+		one := !strings.Contains(key, " ") && (i+1 == len(r.jobs) || !strings.Contains(r.jobs[i+1], " "))
 		var notes []string
 		if p.Was != "" {
 			notes = append(notes, "was "+p.Was)
@@ -516,7 +522,7 @@ func (r *Report) Lines() string {
 		if p.Note != "" {
 			notes = append(notes, p.Note)
 		}
-		if p.Model == "" && p.For != "" {
+		if p.Model == "" && !one {
 			notes = append(notes, "your setting names "+p.For)
 		}
 		if p.Model == "" {
