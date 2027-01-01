@@ -152,6 +152,7 @@ type Event struct {
 	Prompt  string
 	Input   map[string]any
 	Reason  string // why the turn ended; only Grok and Antigravity say so
+	Source  string // why the session started, such as "startup" or "compact"; "" when the harness does not say
 	Working bool   // something still works for the agent, which goes on after it; only Antigravity says so
 }
 
@@ -172,6 +173,7 @@ func readEvent(data []byte) (e Event, err error) {
 		Tool    any    `json:"tool_name"`
 		Input   any    `json:"tool_input"`
 		Reason  any    `json:"reason"`
+		Source  any    `json:"source"`
 	}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &raw); err != nil {
@@ -183,6 +185,7 @@ func readEvent(data []byte) (e Event, err error) {
 	e.Prompt, _ = raw.Prompt.(string)
 	e.Input, _ = raw.Input.(map[string]any)
 	e.Reason, _ = raw.Reason.(string)
+	e.Source, _ = raw.Source.(string)
 	// Grok sends a call to an MCP tool as {"tool_name": NAME, "tool_input": what the tool gets}. With another field
 	// next to these, it is not that, and no call can hide the field this way.
 	if inner, ok := e.Input["tool_input"].(map[string]any); ok && len(e.Input) == 2 && e.Input["tool_name"] != nil {

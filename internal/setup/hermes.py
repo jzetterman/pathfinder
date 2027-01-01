@@ -56,6 +56,8 @@ def call(hook, seconds, session, task, **event):
         cwd, here = place(task)
         if not here and hook not in ('guard', 'session-start'):
             return '', False  # the files are in a container or on another machine, and the same path here is another checkout
+        if not here and hook == 'session-start':
+            cwd = '/'  # so it updates no repo of this machine
         event.update(session_id=session or '', cwd=cwd)
         child = subprocess.Popen([PROGRAM, 'hook', hook, '--agent', 'hermes'], text=True, encoding='utf-8', errors='replace',
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -110,7 +112,7 @@ def before_turn(user_message=None, platform=None, is_first_turn=False, task_id=N
     if platform == 'subagent':  # Hermes gives it no SOUL.md, and its work is checked with that of the agent that started it
         return {'context': rules()}
     if is_first_turn:
-        call('session-start', 10, session_id, task_id)
+        call('session-start', 30, session_id, task_id)
     call('turn-start', 15, session_id, task_id, prompt=user_message if isinstance(user_message, str) else '')
     with lock:
         texts = news.pop(session_id, [])

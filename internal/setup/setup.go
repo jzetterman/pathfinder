@@ -203,7 +203,7 @@ var does = map[string]string{
 	"post-merge":    "can update local main after a merge",
 	"turn-start":    "records the files, so stop sees what changed",
 	"stop":          "runs the repo's bin/check before a turn ends",
-	"session-start": "looks for newer models",
+	"session-start": "looks for newer models, and can update local main",
 	block:           "working rules; to read them: pf instructions",
 	extension:       "calls the hooks",
 }

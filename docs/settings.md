@@ -54,6 +54,7 @@ commit-text = false    # block em dashes and stock AI words in commits and pull 
 [hooks]
 check = true           # bin/check and bin/check-file
 sync-main = false      # update local main after a merge
+sync-on-start = false  # update local main when a session starts
 models = true          # look for newer models when a session starts
 
 [models]

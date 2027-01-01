@@ -61,9 +61,10 @@ func (g Guard) Banned(model string) bool {
 
 // Hooks switches the hooks that do work instead of blocking a call.
 type Hooks struct {
-	Check    bool `toml:"check"`     // bin/check and bin/check-file
-	SyncMain bool `toml:"sync-main"` // update local main after a merge
-	Models   bool `toml:"models"`    // look for newer models when a session starts
+	Check       bool `toml:"check"`         // bin/check and bin/check-file
+	SyncMain    bool `toml:"sync-main"`     // update local main after a merge
+	SyncOnStart bool `toml:"sync-on-start"` // update local main when a session starts
+	Models      bool `toml:"models"`        // look for newer models when a session starts
 }
 
 // Instructions is about the text that pf adds to what agents read. An empty line of text is left out.

@@ -32,6 +32,7 @@ var rules = []struct {
 	{"Block stock AI wording in commits and pull requests", func(c *config.Config) *bool { return &c.Guard.CommitText }},
 	{"Run the repo's bin/check before an agent ends its turn", func(c *config.Config) *bool { return &c.Hooks.Check }},
 	{"Update local main after a merge", func(c *config.Config) *bool { return &c.Hooks.SyncMain }},
+	{"Update local main when a session starts", func(c *config.Config) *bool { return &c.Hooks.SyncOnStart }},
 }
 
 // t3 is the part about T3 Code. An install asks about it only where it does something.

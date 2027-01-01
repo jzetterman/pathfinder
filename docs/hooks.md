@@ -9,12 +9,29 @@ the event as JSON on standard input.
 | `post-edit` | After an edit | Runs the repo's `bin/check-file` on the changed files |
 | `turn-start` | When you send a prompt | Records the state of the files, in a repo with `bin/check` |
 | `stop` | Before the agent ends its turn | Runs the repo's `bin/check` if files changed in the checkout where the turn started. A failure sends the agent back, twice at most |
-| `session-start` | When a session starts | Looks for newer [models](models.md), and tells you what changed |
+| `session-start` | When a session starts | Looks for newer [models](models.md), and tells you what changed. Can also update your local main |
 | `post-merge` | After `gh pr merge` | Updates your local main. Leaves it alone if that could lose or half-update a file |
 
 A repo without `bin/check` or `bin/check-file` gets no checks. The checks run without
 variables whose names look like credentials, such as `GH_TOKEN`. They do get the others, so
 a password in `DATABASE_URL` stays visible to them.
+
+## Keep local main up to date
+
+Two [settings](settings.md) do this, and both are off at first. `hooks.sync-main` updates your local main after an agent runs
+`gh pr merge`. `hooks.sync-on-start` does so when a session starts, so it also gets what was merged on the website or on
+another computer. It updates only the repo in which the session starts, also if that is in a worktree.
+
+Both only move main forward to what is on `origin`. They leave it alone if it has commits of its own, or if its checkout has
+changes, files that the update would replace, or a Git filter such as Git LFS. Main is the default branch here, whatever its
+name is.
+
+At the start of a session:
+
+- You hear about it only when main moved or could not be updated.
+- The session waits for it. `pf` gives up if `origin` does not answer in 5 seconds.
+- Git and ssh cannot ask for a password. An SSH agent that asks you to approve each use, such as 1Password's, still does.
+- Nothing happens when a session is compacted or forked, since the agent is then in the middle of its work.
 
 ## What the guard blocks
 

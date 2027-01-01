@@ -63,19 +63,19 @@ func (h *Hook) postMerge(e Event) Result {
 	}
 	switch state := pullState(root, selector); state {
 	case "MERGED":
-		text, err := syncMain(root, true)
+		done, err := syncMain(root, afterMerge)
 		if err != nil {
-			text = "Could not sync the default branch after the merge: " + err.Error() + ". Sync it yourself."
+			return note("Could not sync the default branch after the merge: " + err.Error() + ". Sync it yourself.")
 		}
-		return note(text)
+		return note(done.forAgent())
 	case "OPEN":
 		return note("The pull request is still open, so local main was not synced. Sync it after the merge lands.")
 	case "":
 		// Without a number, `gh pr merge --delete-branch` has already moved to main and
 		// pulled it, so gh finds no pull request. Say so when main matches.
 		if selector == "" {
-			if text, err := syncMain(root, false); err == nil && text != "" {
-				return note(text)
+			if done, err := syncMain(root, onlyLook); err == nil && done.current {
+				return note(done.did)
 			}
 		}
 		return note("Could not confirm the merge with gh, so local main was not synced. Check the pull request, then " +
@@ -188,52 +188,77 @@ var (
 	inTheWay = regexp.MustCompile(`untracked working tree files would be|lose untracked files`)
 )
 
+// syncWay is how syncMain goes about it. A harness stops a hook after the time in setup.hooks, so the limits stay below that.
+type syncWay struct {
+	write          bool          // without it, syncMain changes nothing, and only reports a branch that already matches
+	network, merge time.Duration // the most that each call to origin takes, and the update of a checkout
+	env            []string      // more variables for the calls to origin
+}
+
+var (
+	afterMerge = syncWay{write: true, network: 60 * time.Second, merge: 60 * time.Second}
+	onlyLook   = syncWay{}
+	// The user waits for the start of a session, and a question from Git or ssh would land in the harness's screen.
+	atStart = syncWay{write: true, network: 5 * time.Second, merge: 15 * time.Second,
+		env: []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"}}
+)
+
+// synced is what syncMain did.
+type synced struct {
+	did     string // "" when there is no local copy of the branch
+	advice  string // what an agent should do about it
+	current bool   // the local branch had all of origin's commits already
+}
+
+func (s synced) forAgent() string { return strings.TrimSpace(s.did + " " + s.advice) }
+
 // syncMain fast-forwards the local default branch to origin's and says what it did. A
-// checkout of that branch with uncommitted or untracked files is left alone. With
-// write false it changes nothing, and only reports a branch that already matches.
-func syncMain(root string, write bool) (string, error) {
+// checkout of that branch with uncommitted or untracked files is left alone.
+func syncMain(root string, way syncWay) (synced, error) {
+	env := append(cleanEnv(), way.env...)
 	branch := "main"
 	if head, err := gitLine(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		_, branch, _ = strings.Cut(head, "/")
-	} else if write { // the clone has no record of it, so ask origin
-		out, err := gitEnv(cleanEnv(), 60*time.Second, root, "ls-remote", "--symref", "origin", "HEAD")
+	} else if way.write { // the clone has no record of it, so ask origin
+		out, err := gitEnv(env, way.network, root, "ls-remote", "--symref", "origin", "HEAD")
 		if err != nil {
-			return "", err
+			return synced{}, err
 		}
 		if found := originHead.FindStringSubmatch(out); found != nil {
 			branch = found[1]
 		}
 	}
-	if write {
+	if way.write {
 		// An empty --refmap ignores remote.origin.fetch, which could name a local branch. A
 		// submodule has its own, so the fetch stays out of submodules.
-		if _, err := gitEnv(cleanEnv(), 60*time.Second, root, "fetch", "--quiet", "--no-recurse-submodules", "--refmap=", "origin",
+		if _, err := gitEnv(env, way.network, root, "fetch", "--quiet", "--no-recurse-submodules", "--refmap=", "origin",
 			"+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
-			return "", err
+			return synced{}, err
 		}
 	}
 	remote, err := gitLine(root, "rev-parse", "refs/remotes/origin/"+branch)
 	if err != nil {
-		return "", err
+		return synced{}, err
 	}
 	local, err := gitLine(root, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
-		return "", nil // no local copy to keep in step
+		return synced{}, nil // no local copy to keep in step
 	}
 	at := " (" + clip(remote, 7) + ")."
 	if local == remote {
-		return "Local " + branch + " already matches origin/" + branch + at, nil
+		return synced{did: "Local " + branch + " already matches origin/" + branch + at, current: true}, nil
 	}
-	if !write {
-		return "", nil
+	if !way.write {
+		return synced{}, nil
 	}
 	if _, err := git(root, "merge-base", "--is-ancestor", local, remote); err != nil {
-		return "Local " + branch + " has commits that are not on origin/" + branch + ", so it was not synced. Tell the " +
-			"user before you touch it.", nil
+		_, notAhead := git(root, "merge-base", "--is-ancestor", remote, local)
+		return synced{did: "Local " + branch + " has commits that are not on origin/" + branch + ", so it was not synced.",
+			advice: "Tell the user before you touch it.", current: notAhead == nil}, nil
 	}
 	list, err := git(root, "worktree", "list", "--porcelain")
 	if err != nil {
-		return "", err
+		return synced{}, err
 	}
 	checkout := ""
 	for block := range strings.SplitSeq(list, "\n\n") {
@@ -250,33 +275,34 @@ func syncMain(root string, write bool) (string, error) {
 		// A filter such as Git LFS's may need a sign-in, and one that fails leaves the
 		// files half updated.
 		if usesFilter(checkout, local, remote) {
-			return "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git filter, such " +
-				"as Git LFS, so it was not synced. A filter that fails leaves the files half updated. If that checkout is " +
-				"yours, check that the filter works there, then run " + safe + ".", nil
+			return synced{did: "Local " + branch + " is checked out at " + checkout + ", and its files go through a Git " +
+				"filter, such as Git LFS, so it was not synced. A filter that fails leaves the files half updated.",
+				advice: "If that checkout is yours, check that the filter works there, then run " + safe + "."}, nil
 		}
 		// The untracked files are asked for, so status.showUntrackedFiles=no cannot hide
 		// one. status does not list ignored files; merge stops before it replaces one.
 		changed, statusErr := gitEnv(scriptEnv(), 30*time.Second, checkout, "status", "--porcelain", "--untracked-files=normal")
 		if statusErr != nil {
-			return "", statusErr
+			return synced{}, statusErr
 		}
 		if strings.TrimSpace(changed) != "" {
-			return "Local " + branch + " is checked out at " + checkout + " with uncommitted changes, so it was not " +
-				"synced. If that checkout is yours, sync it after you commit. If not, leave it alone and tell the user " +
-				"that its " + branch + " is behind origin/" + branch + ".", nil
+			return synced{did: "Local " + branch + " is checked out at " + checkout + " with uncommitted changes, so it " +
+				"was not synced.",
+				advice: "If that checkout is yours, sync it after you commit. If not, leave it alone and tell the user " +
+					"that its " + branch + " is behind origin/" + branch + "."}, nil
 		}
 		// In English, so inTheWay can read the answer.
-		_, err = gitEnv(append(scriptEnv(), "LC_ALL=C"), 60*time.Second, checkout, "merge", "--ff-only", "--no-squash",
+		_, err = gitEnv(append(scriptEnv(), "LC_ALL=C"), way.merge, checkout, "merge", "--ff-only", "--no-squash",
 			"--no-overwrite-ignore", "--quiet", remote)
 		if err != nil && inTheWay.MatchString(err.Error()) {
-			return "Local " + branch + " is checked out at " + checkout + ", where the sync would replace ignored files, so " +
-				"it was not synced: " + err.Error() + " (The list may be cut short.) If that checkout is yours, move the " +
-				"files away, then run " + safe + " there; a plain git pull would replace any that are left. If not, leave " +
-				"it alone and tell the user.", nil
+			return synced{did: "Local " + branch + " is checked out at " + checkout + ", where the sync would replace " +
+				"ignored files, so it was not synced: " + err.Error() + " (The list may be cut short.)",
+				advice: "If that checkout is yours, move the files away, then run " + safe + " there; a plain git pull " +
+					"would replace any that are left. If not, leave it alone and tell the user."}, nil
 		}
 	}
 	if err != nil {
-		return "", err
+		return synced{}, err
 	}
-	return "Synced local " + branch + " to origin/" + branch + at, nil
+	return synced{did: "Synced local " + branch + " to origin/" + branch + at}, nil
 }

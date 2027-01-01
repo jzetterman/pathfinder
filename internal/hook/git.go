@@ -71,7 +71,9 @@ func gitInput(input string, env []string, limit time.Duration, dir string, args 
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("it took longer than %s", limit)
+		} else if errors.As(err, &exit) {
 			err = errors.New(clip(strings.TrimSpace(string(exit.Stderr)), 300))
 		}
 		return "", fmt.Errorf("git %s failed: %w", args[0], err)
